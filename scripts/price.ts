@@ -8,7 +8,7 @@
 // older than 24h (Blend v2.0.0 pool/src/pool/pool.rs:126-128), so this also
 // re-stamps PUSD at $1.00.
 
-import { PUSD_PRICE, parse7, printHealth } from "./lib/demo.ts";
+import { ensureFreshPrices, PUSD_PRICE, parse7, printHealth } from "./lib/demo.ts";
 import { fmt7, invoke, loadKey, loadState, sv, txLink } from "./lib/net.ts";
 
 async function main(): Promise<void> {
@@ -21,6 +21,7 @@ async function main(): Promise<void> {
   const admin = loadKey("admin");
   if (!admin) throw new Error("no .keys/admin.json");
 
+  await ensureFreshPrices(st, admin);
   const oracle = st.contracts.demo_oracle;
   const xlm = await invoke(admin, oracle, "set_price", [sv.addr(st.assets.xlm!.sac), sv.i128(price)]);
   console.log(`XLM -> $${fmt7(price)}  ${txLink(xlm.hash)}`);

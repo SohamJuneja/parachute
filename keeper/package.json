@@ -10,6 +10,7 @@
     "@stellar/stellar-sdk": "17.4.0"
   },
   "scripts": {
-    "probe": "node src/probe.ts"
+    "probe": "node src/probe.ts",
+    "keeper": "node src/keeper.ts"
   }
 }

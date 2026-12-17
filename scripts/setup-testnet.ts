@@ -18,7 +18,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { Address, Asset, Keypair, Operation } from "@stellar/stellar-sdk";
-import { PUSD_PRICE, printHealth, XLM_PRICE_0 } from "./lib/demo.ts";
+import { ensureFreshPrices, PUSD_PRICE, printHealth, XLM_PRICE_0 } from "./lib/demo.ts";
 import {
   accountExists,
   accountOwnerSigner,
@@ -256,6 +256,8 @@ async function main(): Promise<void> {
     record(st, "price_xlm_initial", (await invoke(admin, oracle, "set_price", [sv.addr(XLM), sv.i128(XLM_PRICE_0)])).hash);
     record(st, "price_pusd_initial", (await invoke(admin, oracle, "set_price", [sv.addr(PUSD), sv.i128(PUSD_PRICE)])).hash);
   });
+  // Prices from an earlier run may be stale: the oracle stamps them when set.
+  await ensureFreshPrices(st, admin);
 
   const reserveList = await read<string[]>(A, pool, "get_reserve_list");
   for (const [asset, cfg, label] of [

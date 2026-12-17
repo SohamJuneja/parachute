@@ -3,12 +3,18 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.18" },
-  "workspaces": ["keeper"],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "workspaces": [
+    "keeper"
+  ],
   "scripts": {
     "setup:testnet": "node scripts/setup-testnet.ts",
     "price": "node scripts/price.ts",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "keeper": "node keeper/src/keeper.ts",
+    "ledger-time": "node scripts/ledger-time.ts"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.4.0"

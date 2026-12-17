@@ -245,21 +245,33 @@ export async function invokeOp(source: Keypair, op: xdr.Operation, label: string
   return sendAndPoll(ready, label);
 }
 
+/** A failed submission, with the diagnostic events needed to name the error. */
+export class TxFailed extends Error {
+  readonly hash: string | undefined;
+  readonly events: xdr.DiagnosticEvent[];
+  constructor(message: string, hash: string | undefined, events: xdr.DiagnosticEvent[]) {
+    super(message);
+    this.hash = hash;
+    this.events = events;
+  }
+}
+
 export async function sendAndPoll(tx: ReturnType<TransactionBuilder["build"]>, label: string): Promise<Sent> {
   const sent = await server.sendTransaction(tx);
   if (sent.status === "ERROR" || sent.status === "TRY_AGAIN_LATER") {
-    throw new Error(`${label}: send ${sent.status}: ${sent.errorResult ? sent.errorResult.toXDR("base64") : ""}`);
+    const events = sent.diagnosticEvents ?? [];
+    throw new TxFailed(`${label}: send ${sent.status}: ${sent.errorResult ? sent.errorResult.toXDR("base64") : ""}`, sent.hash, events);
   }
   const res = await server.pollTransaction(sent.hash, { attempts: 60, sleepStrategy: () => 1000 });
   if (res.status !== "SUCCESS") {
-    const diag = "diagnosticEventsXdr" in res && res.diagnosticEventsXdr ? res.diagnosticEventsXdr.map((d) => d.toXDR("base64")).join("\n") : "";
-    throw new Error(`${label}: tx ${sent.hash} ${res.status}\n${diag}`);
+    const events = "diagnosticEventsXdr" in res && res.diagnosticEventsXdr ? res.diagnosticEventsXdr : [];
+    throw new TxFailed(`${label}: tx ${sent.hash} ${res.status}`, sent.hash, events);
   }
   return {
     hash: sent.hash,
     ledger: res.ledger,
     ret: res.returnValue,
-    feeCharged: (res as unknown as { feeCharged?: string }).feeCharged ?? "",
+    feeCharged: res.resultXdr.feeCharged.toString(),
   };
 }
 
