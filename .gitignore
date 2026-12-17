@@ -1,0 +1,22 @@
+# Build output
+target/
+**/target/
+
+# JS tooling
+node_modules/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.secret
+*.secret.*
+
+# Stellar CLI identities and local config (keys live under .stellar/identity/)
+.stellar/
+**/identity/
+*.identity
+*.identity.toml
+
+# Soroban test snapshots
+contracts/**/test_snapshots/
