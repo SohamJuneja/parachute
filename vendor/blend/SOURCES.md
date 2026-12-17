@@ -8,7 +8,8 @@ They are used only by `contracts/guard/tests/blend_spike.rs`.
 - Repository: https://github.com/blend-capital/blend-contracts-v2
 - Tag: `v2.0.0`, commit `c19abee5b9be4f49e0cda9057e87d343e5dcc095` (2025-04-14)
 - All three per-contract release tags below point at that same commit (checked with `gh api repos/blend-capital/blend-contracts-v2/git/ref/tags/<tag>`).
-- License: AGPL-3.0 (see the upstream repo)
+- License at the `v2.0.0` tag: AGPL-3.0 (crate manifests and LICENSE at that commit). Upstream `main` was relicensed to MIT on 2026-10-26 (commit `f0331f17`, PR #66). That commit changes no contract code.
+- As of 2026-12-17 there is no v2.1 tag or branch. `main` is 7 commits ahead of `v2.0.0`, all docs, audits, license and .gitignore.
 
 ## Files
 
@@ -48,7 +49,8 @@ SDK 22.0.7 is older than 30. Result under this workspace (`soroban-sdk 30.0.0`, 
 
 - All three wasms load through `soroban_sdk::contractimport!` and the generated clients and types compile with no errors or warnings.
 - All three register and execute in the SDK 30 `Env::default()` host (default resource limits left on): `env.register` (backstop with constructor), `env.register_at` (pool factory with constructor), `upload_contract_wasm` (pool), and pool deployment from inside the factory wasm.
-- `submit`, `get_positions`, `get_reserve` and `new_auction` all run. Blend's `panic_with_error!` codes come back intact as `soroban_sdk::Error::from_contract_error(1211)`.
+- Full lending path runs: backstop `deposit` and `pool_data`, pool `set_status(0)` (Active), two reserves, lender supply, collateralized borrow, interest accrual, a price crash, and a user liquidation `new_auction` read back with `get_auction`.
+- Blend's `panic_with_error!` codes come back intact, e.g. `soroban_sdk::Error::from_contract_error(1205)` (InvalidHf) and `1204` (StatusNotAllowed).
 - No SDK or protocol mismatch error was raised.
 
-Caveat: the test replaces the Comet LP token behind the backstop with a mock (`get_total_supply`, `get_balance`). `comet.wasm` at this tag is a separate artifact built with soroban-sdk 20.5.0 (per its embedded meta). It is not vendored here and has not been tested under SDK 30.
+Caveat: the test replaces the Comet LP token behind the backstop and the SEP-40 oracle with small mocks. `comet.wasm` at this tag is a separate artifact built with soroban-sdk 20.5.0 (per its embedded meta). It is not vendored here and has not been tested under SDK 30.
