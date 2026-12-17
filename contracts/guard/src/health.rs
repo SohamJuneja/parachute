@@ -111,6 +111,27 @@ pub fn d_tokens_for_borrow(amount: i128, reserve: &ReserveState) -> i128 {
     mul_div_ceil(amount, SCALAR_12, reserve.d_rate)
 }
 
+/// dTokens burnt by a Repay of `amount` underlying (actions.rs:424 calls
+/// `to_d_token_down`, reserve.rs:218-220): floor(amount * 1e12 / d_rate).
+pub fn d_tokens_burnt_by_repay(amount: i128, reserve: &ReserveState) -> i128 {
+    mul_div_floor(amount, SCALAR_12, reserve.d_rate)
+}
+
+/// Underlying owed for `d_tokens` (reserve.rs:174-176): ceil(d_tokens * d_rate / 1e12).
+pub fn asset_from_d_tokens(d_tokens: i128, reserve: &ReserveState) -> i128 {
+    mul_div_ceil(d_tokens, reserve.d_rate, SCALAR_12)
+}
+
+/// ceil(x * y / z) for callers outside this module (same rounding as Blend).
+pub fn mul_div_up(x: i128, y: i128, z: i128) -> i128 {
+    mul_div_ceil(x, y, z)
+}
+
+/// floor(x * y / z) for callers outside this module (same rounding as Blend).
+pub fn mul_div_down(x: i128, y: i128, z: i128) -> i128 {
+    mul_div_floor(x, y, z)
+}
+
 fn lookup(pairs: &[(u32, i128)], index: u32) -> Option<i128> {
     pairs.iter().find(|(i, _)| *i == index).map(|(_, v)| *v)
 }

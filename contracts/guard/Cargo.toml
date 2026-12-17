@@ -13,3 +13,6 @@ soroban-sdk = { workspace = true }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
+account = { path = "../account" }
+rescue_delegate = { path = "../rescue_delegate" }
+ed25519-dalek = "2.2.0"
