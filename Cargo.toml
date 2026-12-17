@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["contracts/*"]
+members = [
+    "contracts/account",
+    "contracts/guard",
+    "contracts/rescue_delegate",
+    "contracts/mocks/*",
+]
 
 [workspace.package]
 edition = "2021"

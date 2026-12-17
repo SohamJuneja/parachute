@@ -1,0 +1,20 @@
+{
+  "name": "parachute",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "workspaces": ["keeper"],
+  "scripts": {
+    "setup:testnet": "node scripts/setup-testnet.ts",
+    "price": "node scripts/price.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "17.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.0.2"
+  }
+}

@@ -41,69 +41,10 @@ mod pool_factory {
     soroban_sdk::contractimport!(file = "../../vendor/blend/v2.0.0/pool-factory_v2.0.0.wasm");
 }
 
-// ---------- mocks (same as blend_spike.rs) ----------
+// ---------- mocks: the crates deployed to testnet (contracts/mocks/*) ----------
 
-mod mock_comet {
-    use soroban_sdk::{contract, contractimpl, contracttype, Address, Env};
-    #[contracttype]
-    enum Key {
-        Supply,
-        Underlying(Address),
-        Balance(Address),
-    }
-    #[contract]
-    pub struct MockComet;
-    #[contractimpl]
-    impl MockComet {
-        pub fn set_pool(e: Env, supply: i128, blnd: Address, blnd_amt: i128, usdc: Address, usdc_amt: i128) {
-            e.storage().instance().set(&Key::Supply, &supply);
-            e.storage().instance().set(&Key::Underlying(blnd), &blnd_amt);
-            e.storage().instance().set(&Key::Underlying(usdc), &usdc_amt);
-        }
-        pub fn mint(e: Env, to: Address, amount: i128) {
-            let bal = Self::balance(e.clone(), to.clone());
-            e.storage().instance().set(&Key::Balance(to), &(bal + amount));
-        }
-        pub fn get_total_supply(e: Env) -> i128 {
-            e.storage().instance().get(&Key::Supply).unwrap_or(0)
-        }
-        pub fn get_balance(e: Env, token: Address) -> i128 {
-            e.storage().instance().get(&Key::Underlying(token)).unwrap_or(0)
-        }
-        pub fn balance(e: Env, id: Address) -> i128 {
-            e.storage().instance().get(&Key::Balance(id)).unwrap_or(0)
-        }
-        pub fn transfer(e: Env, from: Address, to: Address, amount: i128) {
-            from.require_auth();
-            let fb = Self::balance(e.clone(), from.clone());
-            assert!(amount >= 0 && fb >= amount);
-            e.storage().instance().set(&Key::Balance(from), &(fb - amount));
-            let tb = Self::balance(e.clone(), to.clone());
-            e.storage().instance().set(&Key::Balance(to), &(tb + amount));
-        }
-    }
-}
-
-mod mock_oracle {
-    use super::pool::{Asset, PriceData};
-    use soroban_sdk::{contract, contractimpl, Address, Env};
-    #[contract]
-    pub struct MockOracle;
-    #[contractimpl]
-    impl MockOracle {
-        pub fn set_price(e: Env, asset: Address, price: i128) {
-            e.storage().instance().set(&asset, &price);
-        }
-        pub fn decimals(_e: Env) -> u32 {
-            7
-        }
-        pub fn lastprice(e: Env, asset: Asset) -> Option<PriceData> {
-            let Asset::Stellar(addr) = asset else { return None };
-            let price: Option<i128> = e.storage().instance().get(&addr);
-            price.map(|price| PriceData { price, timestamp: e.ledger().timestamp() })
-        }
-    }
-}
+use demo_oracle::{DemoOracle, DemoOracleClient};
+use mock_comet::{MockComet, MockCometClient};
 
 /// An account contract that approves anything. Used as a keeper-controlled
 /// spender (test 6) and as an unregistered delegate (test 8).
@@ -205,7 +146,14 @@ impl World {
         pool::Client::new(&self.env, &self.pool)
     }
     fn set_xlm(&self, price: i128) {
-        mock_oracle::MockOracleClient::new(&self.env, &self.oracle).set_price(&self.xlm, &price);
+        DemoOracleClient::new(&self.env, &self.oracle).set_price(&self.xlm, &price);
+    }
+    /// demo_oracle stamps a price when it is set, and the pool rejects prices
+    /// older than 24h (pool/src/pool/pool.rs:126-128): re-stamp after time jumps.
+    fn restamp_prices(&self, xlm_price: i128) {
+        let oc = DemoOracleClient::new(&self.env, &self.oracle);
+        oc.set_price(&self.xlm, &xlm_price);
+        oc.set_price(&self.usdc, &1_0000000);
     }
     fn usdc_balance(&self, a: &Address) -> i128 {
         TokenClient::new(&self.env, &self.usdc).balance(a)
@@ -231,11 +179,11 @@ fn blend_world() -> World {
     let usdc = env.register_stellar_asset_contract_v2(admin.clone()).address();
     let xlm = env.register_stellar_asset_contract_v2(admin.clone()).address();
 
-    let comet_id = env.register(mock_comet::MockComet, ());
-    let comet = mock_comet::MockCometClient::new(&env, &comet_id);
+    let comet_id = env.register(MockComet, ());
+    let comet = MockCometClient::new(&env, &comet_id);
     comet.set_pool(&(100_000 * S7), &blnd, &(2_000_000 * S7), &usdc, &(50_000 * S7));
-    let oracle = env.register(mock_oracle::MockOracle, ());
-    let oc = mock_oracle::MockOracleClient::new(&env, &oracle);
+    let oracle = env.register(DemoOracle, ());
+    let oc = DemoOracleClient::new(&env, &oracle);
     oc.set_price(&xlm, &0_3000000);
     oc.set_price(&usdc, &1_0000000);
 
@@ -484,10 +432,11 @@ fn rig(w: &World) -> Rig {
     let guard = Address::generate(env);
     let delegate = env.register(RescueDelegate, (guard.clone(), w.pool.clone(), w.usdc.clone()));
     env.register_at(&guard, Guard, (w.pool.clone(), w.oracle.clone(), w.usdc.clone(), delegate.clone()));
-    let account = env.register(account::Account, (owner_pk, delegate.clone()));
+    let account = env.register(account::Account, (owner_pk, Some(delegate.clone())));
     open_position(w, &account);
     GuardClient::new(env, &guard).register(&account, &TRIGGER, &TARGET, &CAP);
     env.ledger().with_mut(|l| l.timestamp += 30 * DAY); // 30 days of interest, as in blend_spike
+    w.restamp_prices(0_3000000);
     env.set_auths(&[]); // enforcing mode from here on
     Rig { guard, delegate, account, owner_key }
 }
@@ -720,7 +669,7 @@ fn design_a_keeper_amount_fee_and_attacks() {
     // while the victim is armed.
     let attacker_key = SigningKey::from_bytes(&[66u8; 32]);
     let attacker_pk = BytesN::from_array(env, &attacker_key.verifying_key().to_bytes());
-    let attacker = env.register(account::Account, (attacker_pk, delegate_id.clone()));
+    let attacker = env.register(account::Account, (attacker_pk, Some(delegate_id.clone())));
     let hostile = req(env, REPAY, &w.usdc, armed);
     let with_pull = submit_invocation(&w, &account, &attacker, &attacker, &hostile, Some((&w.usdc, armed)));
     let no_pull = submit_invocation(&w, &account, &attacker, &attacker, &hostile, None);
@@ -964,8 +913,8 @@ fn i128_scale_positions_give_typed_error_not_panic() {
     let admin = Address::generate(&env);
     let usdc = env.register_stellar_asset_contract_v2(admin.clone()).address();
     let xlm = env.register_stellar_asset_contract_v2(admin.clone()).address();
-    let oracle = env.register(mock_oracle::MockOracle, ());
-    let oc = mock_oracle::MockOracleClient::new(&env, &oracle);
+    let oracle = env.register(DemoOracle, ());
+    let oc = DemoOracleClient::new(&env, &oracle);
     oc.set_price(&xlm, &0_3000000);
     oc.set_price(&usdc, &1_0000000);
 
@@ -1032,7 +981,7 @@ fn design_a2_merged_guard_and_delegate_reentry() {
     let owner_pk = BytesN::from_array(env, &owner_key.verifying_key().to_bytes());
 
     let merged_id = env.register(merged::MergedGuard, (w.pool.clone(), w.usdc.clone()));
-    let account = env.register(account::Account, (owner_pk, merged_id.clone()));
+    let account = env.register(account::Account, (owner_pk, Some(merged_id.clone())));
     open_position(&w, &account);
     env.set_auths(&[]);
 
@@ -1048,4 +997,48 @@ fn design_a2_merged_guard_and_delegate_reentry() {
         println!("  event: {}", first_line(e));
     }
     assert!(reentry.is_some(), "expected the host to refuse re-entry into the merged contract");
+}
+
+/// The testnet "twin": the same account contract deployed with no rescue
+/// delegate. A delegated entry naming the real rescue delegate is refused with
+/// UnknownDelegate (102), while the owner's own signature still works.
+#[test]
+fn twin_without_delegate_refuses_delegated_auth() {
+    let w = blend_world();
+    let r = rig(&w);
+    let env = &w.env;
+    let twin_key = SigningKey::from_bytes(&[7u8; 32]);
+    let twin_pk = BytesN::from_array(env, &twin_key.verifying_key().to_bytes());
+    let twin = env.register(account::Account, (twin_pk, None::<Address>));
+    open_position(&w, &twin);
+    w.restamp_prices(0_3000000);
+    assert_eq!(account::AccountClient::new(env, &twin).rescue_delegate(), None);
+    env.set_auths(&[]);
+
+    // guard.health works for any account, registered or not, and matches quote.hf.
+    let g = GuardClient::new(env, &r.guard);
+    assert_eq!(g.try_quote(&twin).err(), Some(Ok(GuardError::NotRegistered)));
+    println!("health at $0.30: protected {} twin {}", fmt7(g.health(&r.account)), fmt7(g.health(&twin)));
+    w.set_xlm(0_2450000);
+    let (hp, ht) = (g.health(&r.account), g.health(&twin));
+    println!("health at $0.245: protected {} twin {}", fmt7(hp), fmt7(ht));
+    assert_eq!(hp, g.quote(&r.account).hf);
+    assert!(ht < TRIGGER);
+
+    let amount = 100 * S7;
+    let reqs = req(env, REPAY, &w.usdc, amount);
+    let root = submit_invocation(&w, &twin, &twin, &twin, &reqs, Some((&w.usdc, amount)));
+    env.set_auths(&[delegated_entry(&w, &twin, &[&r.delegate], root)]);
+    let (res, ev) = expect_fail(env, "twin delegated", || w.pool().try_submit(&twin, &twin, &twin, &reqs));
+    assert!(res.is_err());
+    assert_code(&ev, 102, "twin delegated");
+
+    // The owner path is unaffected.
+    let before = w.pool().get_positions(&twin).liabilities.get(1).unwrap();
+    let root = submit_invocation(&w, &twin, &twin, &twin, &reqs, Some((&w.usdc, amount)));
+    env.set_auths(&[owner_entry(&w, &twin, &twin_key, root)]);
+    w.pool().submit(&twin, &twin, &twin, &reqs);
+    let after = w.pool().get_positions(&twin).liabilities.get(1).unwrap();
+    println!("twin owner repay: d_tokens {} -> {}", before, after);
+    assert!(after < before);
 }

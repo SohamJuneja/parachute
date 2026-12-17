@@ -5,6 +5,8 @@
 //! - Rescue: if delegates are attached to the auth entry, each must be the
 //!   registered rescue delegate (unknown ones are rejected before anything is
 //!   forwarded), then auth is delegated to it with `delegate_auth`.
+//! - An account deployed with no rescue delegate (the testnet "twin") refuses
+//!   every delegated entry with UnknownDelegate, so only its owner can act.
 //!
 //! Pattern from stellar/soroban-examples modular_account/src/lib.rs:47-81.
 
@@ -34,13 +36,19 @@ pub struct Account;
 
 #[contractimpl]
 impl Account {
-    pub fn __constructor(env: Env, owner: BytesN<32>, rescue_delegate: Address) {
+    pub fn __constructor(env: Env, owner: BytesN<32>, rescue_delegate: Option<Address>) {
         env.storage().instance().set(&Key::Owner, &owner);
-        env.storage().instance().set(&Key::RescueDelegate, &rescue_delegate);
+        if let Some(d) = rescue_delegate {
+            env.storage().instance().set(&Key::RescueDelegate, &d);
+        }
     }
 
-    pub fn rescue_delegate(env: Env) -> Address {
-        env.storage().instance().get(&Key::RescueDelegate).unwrap()
+    pub fn owner(env: Env) -> BytesN<32> {
+        env.storage().instance().get(&Key::Owner).unwrap()
+    }
+
+    pub fn rescue_delegate(env: Env) -> Option<Address> {
+        env.storage().instance().get(&Key::RescueDelegate)
     }
 }
 
@@ -58,10 +66,10 @@ impl CustomAccountInterface for Account {
     ) -> Result<(), AccountError> {
         let delegates = env.custom_account().get_delegated_signers();
         if !delegates.is_empty() {
-            let registered: Address = env.storage().instance().get(&Key::RescueDelegate).unwrap();
+            let registered: Option<Address> = env.storage().instance().get(&Key::RescueDelegate);
             // Validate every delegate before forwarding to any of them.
             for d in delegates.iter() {
-                if d != registered {
+                if Some(&d) != registered.as_ref() {
                     return Err(AccountError::UnknownDelegate);
                 }
             }

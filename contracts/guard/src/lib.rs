@@ -182,6 +182,15 @@ impl Guard {
         env.storage().persistent().get(&Key::Account(account))
     }
 
+    /// Read-only HF (7 decimals) of any account with a debt in the guard's pool,
+    /// registered or not, from live positions and the oracle. Same math as
+    /// `rescue`; used by the testnet scripts to show the protected account and
+    /// its unprotected twin side by side.
+    pub fn health(env: Env, account: Address) -> Result<i128, GuardError> {
+        let cfg = config(&env);
+        Snapshot::load(&env, &cfg, &account)?.eval(&cfg)?.hf7()
+    }
+
     /// Read-only helper for keepers: needed amount, suggested amount, fee.
     pub fn quote(env: Env, account: Address) -> Result<RescueQuote, GuardError> {
         let cfg = config(&env);

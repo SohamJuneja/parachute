@@ -28,93 +28,10 @@ mod pool_factory {
     soroban_sdk::contractimport!(file = "../../vendor/blend/v2.0.0/pool-factory_v2.0.0.wasm");
 }
 
-/// Stand-in for the Comet BLND:USDC 80/20 LP token behind the backstop.
-///
-/// The backstop calls, on the backstop token:
-/// - get_total_supply, get_balance(blnd), get_balance(usdc) in load_pool_backstop_data
-///   (backstop/src/backstop/pool.rs:37-40), reached from the pool's set_status
-/// - transfer(from, backstop, amount) in execute_deposit (backstop/src/backstop/deposit.rs:19-20)
-mod mock_comet {
-    use soroban_sdk::{contract, contractimpl, contracttype, Address, Env};
-
-    #[contracttype]
-    enum Key {
-        Supply,
-        Underlying(Address),
-        Balance(Address),
-    }
-
-    #[contract]
-    pub struct MockComet;
-
-    #[contractimpl]
-    impl MockComet {
-        /// Test helper: set LP total supply and the underlying held by the LP.
-        pub fn set_pool(e: Env, supply: i128, blnd: Address, blnd_amt: i128, usdc: Address, usdc_amt: i128) {
-            e.storage().instance().set(&Key::Supply, &supply);
-            e.storage().instance().set(&Key::Underlying(blnd), &blnd_amt);
-            e.storage().instance().set(&Key::Underlying(usdc), &usdc_amt);
-        }
-
-        /// Test helper: credit LP tokens.
-        pub fn mint(e: Env, to: Address, amount: i128) {
-            let bal = Self::balance(e.clone(), to.clone());
-            e.storage().instance().set(&Key::Balance(to), &(bal + amount));
-        }
-
-        pub fn get_total_supply(e: Env) -> i128 {
-            e.storage().instance().get(&Key::Supply).unwrap_or(0)
-        }
-
-        pub fn get_balance(e: Env, token: Address) -> i128 {
-            e.storage().instance().get(&Key::Underlying(token)).unwrap_or(0)
-        }
-
-        pub fn balance(e: Env, id: Address) -> i128 {
-            e.storage().instance().get(&Key::Balance(id)).unwrap_or(0)
-        }
-
-        pub fn transfer(e: Env, from: Address, to: Address, amount: i128) {
-            from.require_auth();
-            let fb = Self::balance(e.clone(), from.clone());
-            assert!(amount >= 0 && fb >= amount, "insufficient LP balance");
-            e.storage().instance().set(&Key::Balance(from), &(fb - amount));
-            let tb = Self::balance(e.clone(), to.clone());
-            e.storage().instance().set(&Key::Balance(to), &(tb + amount));
-        }
-    }
-}
-
-/// Minimal SEP-40 price feed. The pool calls exactly two oracle functions:
-/// - decimals()                         pool/src/pool/pool.rs:106-107 (load_price_decimals)
-/// - lastprice(Asset::Stellar(asset))   pool/src/pool/pool.rs:123-125 (load_price)
-///   and rejects prices older than 24h or <= 0 (pool.rs:126-128).
-/// Asset and PriceData are the exact spec types exported by the pool wasm.
-mod mock_oracle {
-    use super::pool::{Asset, PriceData};
-    use soroban_sdk::{contract, contractimpl, Address, Env};
-
-    #[contract]
-    pub struct MockOracle;
-
-    #[contractimpl]
-    impl MockOracle {
-        /// Test helper.
-        pub fn set_price(e: Env, asset: Address, price: i128) {
-            e.storage().instance().set(&asset, &price);
-        }
-
-        pub fn decimals(_e: Env) -> u32 {
-            7
-        }
-
-        pub fn lastprice(e: Env, asset: Asset) -> Option<PriceData> {
-            let Asset::Stellar(addr) = asset else { return None };
-            let price: Option<i128> = e.storage().instance().get(&addr);
-            price.map(|price| PriceData { price, timestamp: e.ledger().timestamp() })
-        }
-    }
-}
+// Mocks: the same crates that are deployed to testnet.
+// contracts/mocks/mock_comet (backstop LP token) and contracts/mocks/demo_oracle (SEP-40).
+use demo_oracle::{DemoOracle, DemoOracleClient};
+use mock_comet::{MockComet, MockCometClient};
 
 const S7: i128 = SCALAR_7;
 const XLM_PRICE: i128 = 0_3000000; // $0.30, 7 decimals
@@ -205,12 +122,12 @@ fn blend_v2_borrow_crash_liquidation_under_sdk30() {
     let xlm = env.register_stellar_asset_contract_v2(admin.clone()).address();
 
     // Backstop token: 100k LP backed by 2,000,000 BLND + 50,000 USDC.
-    let comet_id = env.register(mock_comet::MockComet, ());
-    let comet = mock_comet::MockCometClient::new(&env, &comet_id);
+    let comet_id = env.register(MockComet, ());
+    let comet = MockCometClient::new(&env, &comet_id);
     comet.set_pool(&(100_000 * S7), &blnd, &(2_000_000 * S7), &usdc, &(50_000 * S7));
 
-    let oracle_id = env.register(mock_oracle::MockOracle, ());
-    let oracle = mock_oracle::MockOracleClient::new(&env, &oracle_id);
+    let oracle_id = env.register(DemoOracle, ());
+    let oracle = DemoOracleClient::new(&env, &oracle_id);
     oracle.set_price(&xlm, &XLM_PRICE);
     oracle.set_price(&usdc, &USDC_PRICE);
 
@@ -316,6 +233,10 @@ fn blend_v2_borrow_crash_liquidation_under_sdk30() {
 
     // ---- Step 6: let interest accrue so b_rate and d_rate move off 1e12 ----
     env.ledger().with_mut(|l| l.timestamp += 30 * DAY);
+    // demo_oracle stamps prices when set, and the pool rejects prices older than
+    // 24h (pool/src/pool/pool.rs:126-128), so re-stamp both after the time jump.
+    oracle.set_price(&xlm, &XLM_PRICE);
+    oracle.set_price(&usdc, &USDC_PRICE);
     let usdc_res = pool.get_reserve(&usdc);
     let reserves = [state(&pool.get_reserve(&xlm)), state(&usdc_res)];
     println!(

@@ -535,6 +535,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
+name = "demo_oracle"
+version = "0.0.0"
+dependencies = [
+ "soroban-sdk",
+]
+
+[[package]]
 name = "der"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -846,7 +853,9 @@ name = "guard"
 version = "0.0.0"
 dependencies = [
  "account",
+ "demo_oracle",
  "ed25519-dalek",
+ "mock_comet",
  "rescue_delegate",
  "soroban-sdk",
 ]
@@ -1200,6 +1209,13 @@ dependencies = [
  "pkcs8 0.11.0",
  "shake",
  "signature 3.0.0",
+]
+
+[[package]]
+name = "mock_comet"
+version = "0.0.0"
+dependencies = [
+ "soroban-sdk",
 ]
 
 [[package]]

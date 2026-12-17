@@ -1,0 +1,119 @@
+{
+  "network": {
+    "rpc": "https://soroban-testnet.stellar.org",
+    "passphrase": "Test SDF Network ; September 2015"
+  },
+  "runId": "e9d6bb066fce9265",
+  "createdAt": "2026-12-17T19:29:36.571Z",
+  "accounts": {
+    "admin": "GB4QUYJYQTEQCX6VLTCZU3YJVDUGOANILROFZMUWYKGT6SFNDLRDJ5E2",
+    "issuer": "GA5R2F5VXS4JBX55QX27LXFQE4ADWUAC6FLYCH6Q5AN4UF4MD7A5JXVS",
+    "lender": "GBTXVPVPMNISPDSPVO6AB4PCV5MW5WG3OB3L2J2SHICMPNXG5WJ5MATB",
+    "user_owner": "GAYBAHWR4NB5NWDHRCQYFGUEIRA7N6GIUW2WEYX4IVZ5YUUUFALYB4ZU",
+    "keeper": "GCPACPQU2LNCG5QLWQ2QO44YVLPYSIFDY5EHRM4JZYLEPDVE74FDS5MB",
+    "liquidator": "GCBTWY3GZPQHQ4HA2BNHJTND7WUD3HJG4WCBPYEL6WPVBYNYAIPDY356",
+    "twin_owner": "GA5QXI2NF6RNQ2V5MJ5YGYPCXRFQVNNJKK3LVJ45TXSZRT3EJLPNTHJG"
+  },
+  "assets": {
+    "xlm": {
+      "code": "native",
+      "sac": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC"
+    },
+    "pusd": {
+      "code": "PUSD",
+      "issuer": "GA5R2F5VXS4JBX55QX27LXFQE4ADWUAC6FLYCH6Q5AN4UF4MD7A5JXVS",
+      "sac": "CBD7YSCYJSA6BQPFTY2FWYHDHZODC4TFJIGFSPAI5D2YQLZG456EHYYI"
+    },
+    "pblnd": {
+      "code": "PBLND",
+      "issuer": "GA5R2F5VXS4JBX55QX27LXFQE4ADWUAC6FLYCH6Q5AN4UF4MD7A5JXVS",
+      "sac": "CDJTRERCDFSTS7R66AHBGPUA3Y2WHVRRLPXCY235MGPK4JXFL2R46CLH"
+    }
+  },
+  "wasm": {
+    "backstop": "c1f4502a757e25c611f5a159bc1ab0eef64085adac6c68123dca66e87faffbc2",
+    "pool_factory": "31328050548831f63d2b72e37bcfd0bb7371b7907135755dbe09ed434d755ca9",
+    "pool": "a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e",
+    "mock_comet": "52112aa28989a3aa6071965673eb43126ecd1ecd2a31ee1bdd1fdb780a64430b",
+    "demo_oracle": "d4651a4000a9c3e8cab4c958cee44929271cfd45b51086261e5303e24c9ccb50",
+    "account": "8935b5b1ae4f5dd83201183391699b641c23e628e618e8b7ea54a3c41d5d6677",
+    "rescue_delegate": "8e6eeb5696141f37b4f7784eb9e9312cd01466576a6af40267bb9221693f22c9",
+    "guard": "3e8bbc60d4c1e81b4cf7efd58ec3979ca427ad5cd0a90f7981fd99b3c8fc6d93"
+  },
+  "deployedWasm": {
+    "mock_comet": "52112aa28989a3aa6071965673eb43126ecd1ecd2a31ee1bdd1fdb780a64430b",
+    "demo_oracle": "d4651a4000a9c3e8cab4c958cee44929271cfd45b51086261e5303e24c9ccb50",
+    "backstop": "c1f4502a757e25c611f5a159bc1ab0eef64085adac6c68123dca66e87faffbc2",
+    "pool_factory": "31328050548831f63d2b72e37bcfd0bb7371b7907135755dbe09ed434d755ca9",
+    "rescue_delegate": "8e6eeb5696141f37b4f7784eb9e9312cd01466576a6af40267bb9221693f22c9",
+    "guard": "3e8bbc60d4c1e81b4cf7efd58ec3979ca427ad5cd0a90f7981fd99b3c8fc6d93",
+    "protected_account": "8935b5b1ae4f5dd83201183391699b641c23e628e618e8b7ea54a3c41d5d6677",
+    "twin_account": "8935b5b1ae4f5dd83201183391699b641c23e628e618e8b7ea54a3c41d5d6677"
+  },
+  "contracts": {
+    "mock_comet": "CCSDL5IEH2SBNSXYGPPFB6YK4OMAU6N5XLR66Z23AZI2XGLRTGR2BLKD",
+    "demo_oracle": "CDOVZO2H5MMHE2553CY22K6BMZEAHPIUELIDHAP5GXDEZFNQLXPZGNTF",
+    "backstop": "CAXQRLV7DFQIY6F3F36ZNECJFMOAUKOR44Y4EMBXFS3O2566YFKQROIC",
+    "pool_factory": "CDNPINDVIWZJ6KVU24MUK4ZRZECPWALT36ZDEX5Y4JKUUWHFHSBHQ2WS",
+    "pool": "CARPQ5CVXWG3CHCDPVLIY37VGKB5GDXB4G36BDQZYFVVGFMPDSWMG3FD",
+    "rescue_delegate": "CAGYUZD3HTUJ4HYWANIBP5CUMT7ZGZRI25SBD4VO6K4VN5QD3BMBY5XQ",
+    "guard": "CCJXMTSZMBTEEPZDGXNBLVG2QZBQ4Y4FEHSGV6DDBUCNKWV7OG3PQUCP",
+    "protected_account": "CC6IY4YRQRD772BYBQZNX2JAACYTWEOW52ANNAG3QCCDCMDNLWMN3QFK",
+    "twin_account": "CBPMKTSP232WM6QQC3KTEINVROCAJWFSPEONWK7KLZ3BEDJPFJ5X6WFO"
+  },
+  "users": {
+    "protected": {
+      "account": "CC6IY4YRQRD772BYBQZNX2JAACYTWEOW52ANNAG3QCCDCMDNLWMN3QFK",
+      "owner": "GAYBAHWR4NB5NWDHRCQYFGUEIRA7N6GIUW2WEYX4IVZ5YUUUFALYB4ZU",
+      "delegate": "CAGYUZD3HTUJ4HYWANIBP5CUMT7ZGZRI25SBD4VO6K4VN5QD3BMBY5XQ",
+      "guard": {
+        "trigger": "10500000",
+        "target": "11500000",
+        "cap": "5000000000"
+      }
+    },
+    "twin": {
+      "account": "CBPMKTSP232WM6QQC3KTEINVROCAJWFSPEONWK7KLZ3BEDJPFJ5X6WFO",
+      "owner": "GA5QXI2NF6RNQ2V5MJ5YGYPCXRFQVNNJKK3LVJ45TXSZRT3EJLPNTHJG",
+      "delegate": null,
+      "guard": null
+    }
+  },
+  "txs": {
+    "sac_pusd": "4225dc7aacb7967511ef590409dafd999c9aecbd2ed4777ec0df81232088d173",
+    "sac_pblnd": "50a37b644a678da45b116c97e2fbac9700fbf8d0b52beca85ab94344886bcd51",
+    "upload_guard": "4e083b9384a2bbce439ef4b43fd9ac09143c50e653f5248490062cb0e95b56d3",
+    "deploy_mock_comet": "e02d2fe20ebb076e307f6610d4564681e99976aa9c1d6fa30234e46224fdc8c8",
+    "deploy_demo_oracle": "4a8ea154aaadb107f8466fbb63c77de457977b6c04fea5c47e4ff34726f8ecd0",
+    "deploy_backstop": "7260a1f354d8683960fdfb2899a405f8143b527eabde8a2c64e9fb86a0b5eed2",
+    "deploy_pool_factory": "ceee2666c4abc5d1391cad9079f9a8644821faca2d97db5dc4879005c61c290e",
+    "deploy_pool": "1817977fe2227e4ac03b246f87ebb73799e4426a7b813a8ea54f0ca060746b03",
+    "deploy_rescue_delegate": "839da9c898c64722da241d09d35e1229f40572466b548f888d1d3b7d927987fe",
+    "deploy_guard": "e2f104deb41ac73029ec26bc14a777e55f93673804c05bd3330cdcf8864ebbd8",
+    "deploy_protected_account": "1992c5ed236db760fa9528a800a43e4b445514bf64724ab966e5255514d0e88a",
+    "deploy_twin_account": "03681f7d5b3587c5ad1adc4dd79242bc82d8d7938f118bbda5229b6d8b239bda",
+    "price_xlm_initial": "2a0e704c016e15c4c1f2d433fd7af103dfc6556eac8cdf9ddd97eb02699c4b5b",
+    "price_pusd_initial": "80304d666b821978102dd74479041b328b6816a58bf29785aafea3efc3c76db6",
+    "queue_reserve_xlm": "8473eff902a6f6417e0d4ccc9cb71de65ccb841f2630887c87acba6e5a7309f9",
+    "set_reserve_xlm": "d3a6077545f65384e90b6c57cb7d31e44190b160e447c835c9ec3c1afe7ae9d0",
+    "queue_reserve_pusd": "3774b191d824dcad10cb9a5cd1be685f957387307bf25dd0b0baf8ffcf241c9c",
+    "set_reserve_pusd": "7d43b07ed553d03f03d2d00096d5156b750996e77cd938a1cc3a49504d93d7c8",
+    "backstop_deposit": "22b42c498c46a2142ebacd93063c33ee37d72a268c51e3e0d2827a29bcc3b804",
+    "set_status_0": "4cce0011b12b10fbf0ddf65cf6565468f830341a34057ec15b9b91f4378bb259",
+    "lender_supply": "b3f8830bd6f205cb22466e7a373fa51c5a3b3d3e68ecbc7fe0eaa63b8860859e",
+    "supply_collateral_protected": "1db192ffcc7fa5dfcef3eea7ac7dca1fc7de45365260def617cd7ba07d8e70f8",
+    "borrow_protected": "59b4c2a59e825887487b9c1718dbc9dad12d3df61e5d59de7cd8d73b29cc481e",
+    "spend_protected": "2cc4bcea172a67debca8021d4aabe4d4dd3eb83317bc1c25a621c69f117a847e",
+    "guard_register_protected": "389d1d1f5d134a9152cf414bde4d7e9af356c7e01bc610aeb49307e178dafe4c",
+    "supply_collateral_twin": "a7b761cd90614110857cfab5ca320bea42d7e95e3623278be52001adfa384ed0",
+    "borrow_twin": "e15158984419fe3ad5242596f5c76c52f0a1b9a1b7c1764b86027a6bd6e279e9",
+    "spend_twin": "54a48ddba1fbc66b1fd305fb1bbb0797c3a1af7d44baef6a2b4a1af0d91d7455"
+  },
+  "done": {
+    "comet_pool": true,
+    "initial_prices": true,
+    "backstop_deposit": true,
+    "lender_supply": true
+  },
+  "updatedAt": "2026-12-17T19:33:49.804Z"
+}
