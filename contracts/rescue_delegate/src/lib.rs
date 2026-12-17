@@ -3,9 +3,14 @@
 //!
 //! A delegated signer for Parachute accounts. An account forwards its
 //! `__check_auth` here via `env.custom_account().delegate_auth(..)` when a keeper
-//! attaches this contract as a delegate. This contract approves only a single,
-//! freshly armed Blend repay of the configured debt asset, in the exact shape
-//! `pool.submit(account, account, account, [Repay..])`, and burns the arm.
+//! attaches this contract as a delegate. An arm, set by the Guard inside
+//! `guard.rescue` and valid only in the ledger it was set, authorizes exactly two
+//! contexts, each at most once:
+//!
+//! 1. Repay: `pool.submit(account, account, account, [Repay(debt_asset, <= amount)])`
+//!    with its only sub-invocation `debt_asset.transfer(account, pool, total)`.
+//! 2. Fee:   `debt_asset.transfer(account, keeper, fee)`, exact keeper and exact fee,
+//!    only after the repay was authorized.
 //!
 //! Only the configured Guard can arm (`guard.require_auth()` in `arm`).
 
@@ -13,7 +18,7 @@ use soroban_sdk::{
     auth::{Context, ContractContext, CustomAccountInterface},
     contract, contracterror, contractimpl, contracttype,
     crypto::Hash,
-    Address, Env, Symbol, TryFromVal, Val, Vec,
+    panic_with_error, Address, Env, Symbol, TryFromVal, Val, Vec,
 };
 
 /// Blend v2 `Request` (pool/src/pool/actions.rs:14-18). Same field names, so the
@@ -41,8 +46,11 @@ pub struct Config {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arm {
     pub amount: i128,
+    pub fee: i128,
+    pub keeper: Address,
     pub ledger: u32,
-    pub consumed: bool,
+    pub repay_used: bool,
+    pub fee_used: bool,
 }
 
 #[contracttype]
@@ -68,6 +76,10 @@ pub enum RescueError {
     UnexpectedContext = 211,
     BadArgs = 212,
     NonPositive = 213,
+    WrongFeeRecipient = 215,
+    FeeMismatch = 216,
+    FeeBeforeRepay = 217,
+    FeeConsumed = 218,
 }
 
 const ARM_TTL: u32 = 100;
@@ -81,14 +93,22 @@ impl RescueDelegate {
         env.storage().instance().set(&Key::Config, &Config { guard, pool, debt_asset });
     }
 
-    /// Arm one repay of up to `amount` for `account`, valid in this ledger only.
-    pub fn arm(env: Env, account: Address, amount: i128) {
+    /// Arm one repay of up to `amount` and one fee transfer of exactly `fee` to
+    /// `keeper`, for `account`, valid in this ledger only.
+    pub fn arm(env: Env, account: Address, amount: i128, fee: i128, keeper: Address) {
         let cfg = config(&env);
         cfg.guard.require_auth();
-        if amount <= 0 {
-            soroban_sdk::panic_with_error!(&env, RescueError::NonPositive);
+        if amount <= 0 || fee < 0 {
+            panic_with_error!(&env, RescueError::NonPositive);
         }
-        let arm = Arm { amount, ledger: env.ledger().sequence(), consumed: false };
+        let arm = Arm {
+            amount,
+            fee,
+            keeper,
+            ledger: env.ledger().sequence(),
+            repay_used: false,
+            fee_used: false,
+        };
         let key = Key::Arm(account);
         env.storage().temporary().set(&key, &arm);
         env.storage().temporary().extend_ttl(&key, ARM_TTL, ARM_TTL);
@@ -115,77 +135,131 @@ impl CustomAccountInterface for RescueDelegate {
         auth_contexts: Vec<Context>,
     ) -> Result<(), RescueError> {
         let cfg = config(&env);
-
-        // Root context: pool.submit(from, spender, to, requests) on the configured pool.
         let root = match auth_contexts.get(0) {
             Some(Context::Contract(c)) => c,
             Some(_) => return Err(RescueError::WrongRoot),
             None => return Err(RescueError::NoContext),
         };
-        if root.contract != cfg.pool || root.fn_name != Symbol::new(&env, "submit") || root.args.len() != 4 {
-            return Err(RescueError::WrongRoot);
+        if root.contract == cfg.pool && root.fn_name == Symbol::new(&env, "submit") {
+            check_repay(&env, &cfg, &root, &auth_contexts)
+        } else if root.contract == cfg.debt_asset && root.fn_name == Symbol::new(&env, "transfer") {
+            check_fee(&env, &cfg, &root, &auth_contexts)
+        } else {
+            Err(RescueError::WrongRoot)
         }
-        let from: Address = arg(&env, &root, 0)?;
-        let spender: Address = arg(&env, &root, 1)?;
-        let to: Address = arg(&env, &root, 2)?;
-        let requests: Vec<Request> = arg(&env, &root, 3)?;
-        if from != spender || from != to {
-            return Err(RescueError::WrongParties);
-        }
-        let account = from;
-
-        // Arm: exists, set in this ledger, not consumed.
-        let key = Key::Arm(account.clone());
-        let mut arm: Arm = env.storage().temporary().get(&key).ok_or(RescueError::NotArmed)?;
-        if arm.ledger != env.ledger().sequence() {
-            return Err(RescueError::ArmStale);
-        }
-        if arm.consumed {
-            return Err(RescueError::ArmConsumed);
-        }
-
-        // Requests: Repay of the debt asset only, positive, total <= armed amount.
-        if requests.is_empty() {
-            return Err(RescueError::BadArgs);
-        }
-        let mut total: i128 = 0;
-        for r in requests.iter() {
-            if r.request_type != REQUEST_REPAY {
-                return Err(RescueError::WrongRequestType);
-            }
-            if r.address != cfg.debt_asset {
-                return Err(RescueError::WrongAsset);
-            }
-            if r.amount <= 0 {
-                return Err(RescueError::NonPositive);
-            }
-            total = total.checked_add(r.amount).ok_or(RescueError::BadArgs)?;
-        }
-        if total > arm.amount {
-            return Err(RescueError::OverArmed);
-        }
-
-        // Sub-invocations: only debt_asset.transfer(account, pool, total).
-        for i in 1..auth_contexts.len() {
-            let c = match auth_contexts.get_unchecked(i) {
-                Context::Contract(c) => c,
-                _ => return Err(RescueError::UnexpectedContext),
-            };
-            if c.contract != cfg.debt_asset || c.fn_name != Symbol::new(&env, "transfer") || c.args.len() != 3 {
-                return Err(RescueError::UnexpectedContext);
-            }
-            let t_from: Address = arg(&env, &c, 0)?;
-            let t_to: Address = arg(&env, &c, 1)?;
-            let t_amount: i128 = arg(&env, &c, 2)?;
-            if t_from != account || t_to != cfg.pool || t_amount != total {
-                return Err(RescueError::BadTransfer);
-            }
-        }
-
-        arm.consumed = true;
-        env.storage().temporary().set(&key, &arm);
-        Ok(())
     }
+}
+
+/// Context 1: pool.submit(account, account, account, [Repay..]) + its token pull.
+fn check_repay(env: &Env, cfg: &Config, root: &ContractContext, contexts: &Vec<Context>) -> Result<(), RescueError> {
+    if root.args.len() != 4 {
+        return Err(RescueError::WrongRoot);
+    }
+    let from: Address = arg(env, root, 0)?;
+    let spender: Address = arg(env, root, 1)?;
+    let to: Address = arg(env, root, 2)?;
+    let requests: Vec<Request> = arg(env, root, 3)?;
+
+    // LOAD-BEARING. Blend's submit always requires `spender` auth and, when
+    // `from != spender`, also `from` auth (pool/src/contract.rs:459-462). Tokens
+    // are pulled from `spender` (pool/src/pool/submit.rs:237-239) and anything the
+    // pool pays out, including an over-repay refund (actions.rs:426-431), goes to
+    // `to` (submit.rs:242-244). This delegate cannot see which account delegated
+    // to it, so it identifies the account by `from` and the arm is keyed on it.
+    // If spender or to could differ, a third party (its own account as spender,
+    // itself as to) could get the victim's `from` auth approved through the
+    // victim's arm: it would consume the victim's one rescue, choose who pays and
+    // who receives outflows, and pass Blend's two-auth requirement with an auth it
+    // controls. Requiring from == spender == to binds every party to the armed
+    // account.
+    if from != spender || from != to {
+        return Err(RescueError::WrongParties);
+    }
+    let account = from;
+
+    let key = Key::Arm(account.clone());
+    let mut arm: Arm = env.storage().temporary().get(&key).ok_or(RescueError::NotArmed)?;
+    if arm.ledger != env.ledger().sequence() {
+        return Err(RescueError::ArmStale);
+    }
+    if arm.repay_used {
+        return Err(RescueError::ArmConsumed);
+    }
+
+    if requests.is_empty() {
+        return Err(RescueError::BadArgs);
+    }
+    let mut total: i128 = 0;
+    for r in requests.iter() {
+        if r.request_type != REQUEST_REPAY {
+            return Err(RescueError::WrongRequestType);
+        }
+        if r.address != cfg.debt_asset {
+            return Err(RescueError::WrongAsset);
+        }
+        if r.amount <= 0 {
+            return Err(RescueError::NonPositive);
+        }
+        total = total.checked_add(r.amount).ok_or(RescueError::BadArgs)?;
+    }
+    if total > arm.amount {
+        return Err(RescueError::OverArmed);
+    }
+
+    for i in 1..contexts.len() {
+        let c = match contexts.get_unchecked(i) {
+            Context::Contract(c) => c,
+            _ => return Err(RescueError::UnexpectedContext),
+        };
+        if c.contract != cfg.debt_asset || c.fn_name != Symbol::new(env, "transfer") || c.args.len() != 3 {
+            return Err(RescueError::UnexpectedContext);
+        }
+        let t_from: Address = arg(env, &c, 0)?;
+        let t_to: Address = arg(env, &c, 1)?;
+        let t_amount: i128 = arg(env, &c, 2)?;
+        if t_from != account || t_to != cfg.pool || t_amount != total {
+            return Err(RescueError::BadTransfer);
+        }
+    }
+
+    arm.repay_used = true;
+    env.storage().temporary().set(&key, &arm);
+    Ok(())
+}
+
+/// Context 2: debt_asset.transfer(account, keeper, fee), nothing nested.
+fn check_fee(env: &Env, _cfg: &Config, root: &ContractContext, contexts: &Vec<Context>) -> Result<(), RescueError> {
+    if contexts.len() != 1 {
+        return Err(RescueError::UnexpectedContext);
+    }
+    if root.args.len() != 3 {
+        return Err(RescueError::BadArgs);
+    }
+    let account: Address = arg(env, root, 0)?;
+    let to: Address = arg(env, root, 1)?;
+    let amount: i128 = arg(env, root, 2)?;
+
+    let key = Key::Arm(account);
+    let mut arm: Arm = env.storage().temporary().get(&key).ok_or(RescueError::NotArmed)?;
+    if arm.ledger != env.ledger().sequence() {
+        return Err(RescueError::ArmStale);
+    }
+    if to != arm.keeper {
+        return Err(RescueError::WrongFeeRecipient);
+    }
+    if arm.fee <= 0 || amount != arm.fee {
+        return Err(RescueError::FeeMismatch);
+    }
+    if arm.fee_used {
+        return Err(RescueError::FeeConsumed);
+    }
+    if !arm.repay_used {
+        return Err(RescueError::FeeBeforeRepay);
+    }
+
+    arm.fee_used = true;
+    env.storage().temporary().set(&key, &arm);
+    Ok(())
 }
 
 fn config(env: &Env) -> Config {

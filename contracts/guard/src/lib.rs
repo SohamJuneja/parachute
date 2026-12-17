@@ -1,22 +1,23 @@
 #![no_std]
 //! Guard (spike): conditional rescue of a Parachute account's Blend debt.
 //!
-//! `rescue(account)` is permissionless (any keeper). Before the pool is on the
-//! call stack it reads Blend positions and reserves plus the SEP-40 oracle,
-//! computes HF with `health` (a pure mirror of Blend's math), and refuses with a
-//! typed error unless HF < the account's trigger. It then sizes a repay that
-//! brings HF to the account's target (capped by the account's debt asset
-//! balance and the per-rescue cap), arms the rescue delegate for exactly that
-//! amount, and calls `pool.submit(account, account, account, [Repay])`. The
-//! account's auth for that submit is delegated to the rescue delegate, which
-//! only approves an armed repay of that shape.
+//! `rescue(account, keeper, amount)` is permissionless. The keeper chooses the
+//! repay amount (so its pinned auth entry survives interest accrual between
+//! simulation and inclusion); the guard bounds it. Before the pool is on the
+//! call stack the guard reads Blend positions and reserves plus the SEP-40
+//! oracle and computes HF with `health` (a pure mirror of Blend's math). It
+//! refuses with a typed error unless every bound holds, then arms the rescue
+//! delegate for exactly (amount, fee, keeper), calls
+//! `pool.submit(account, account, account, [Repay amount])`, and pays the
+//! keeper `usdc.transfer(account, keeper, fee)`.
 
+pub mod fee;
 pub mod health;
 
-use health::{Positions, Prices, ReserveState, SCALAR_7};
+use health::{HealthError, Positions, Prices, ReserveState, SCALAR_7};
 use soroban_sdk::{
-    contract, contractclient, contracterror, contractimpl, contracttype, panic_with_error,
-    token::TokenClient, vec, Address, Env,
+    contract, contractclient, contracterror, contractimpl, contracttype, token::TokenClient, vec,
+    Address, Env,
 };
 
 /// Blend v2.0.0 pool interface and types, generated from the vendored wasm spec.
@@ -33,7 +34,7 @@ pub trait Oracle {
 
 #[contractclient(name = "RescueDelegateClient")]
 pub trait RescueDelegateApi {
-    fn arm(env: Env, account: Address, amount: i128);
+    fn arm(env: Env, account: Address, amount: i128, fee: i128, keeper: Address);
 }
 
 /// Blend v2 RequestType::Repay (pool/src/pool/actions.rs:29).
@@ -44,6 +45,10 @@ const MAX_PRICE_AGE: u64 = 24 * 60 * 60;
 const MAX_RES: usize = 8;
 /// Upward refinement steps (1 stroop each) after the closed-form repay estimate.
 const REFINE_STEPS: u32 = 16;
+/// A keeper may repay up to needed_to_target * (1 + NEEDED_SLACK_BPS / 10000).
+/// 100 bps = 1%: absorbs drift between the keeper's quote and inclusion while
+/// keeping an over-repay bounded.
+pub const NEEDED_SLACK_BPS: i128 = 100;
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,12 +68,17 @@ pub struct AccountConfig {
     pub cap: i128,
 }
 
-/// HF values with 7 decimals.
+/// Read-only helper for keepers. HF values with 7 decimals.
+/// `needed`: repay that brings HF to target (uncapped). `amount`: suggested repay,
+/// min(needed, cap, what the balance can pay including the fee). `fee` is for `amount`.
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RescueQuote {
     pub hf: i128,
-    pub repay: i128,
+    pub needed: i128,
+    pub amount: i128,
+    pub fee_bps: i128,
+    pub fee: i128,
     pub hf_after: i128,
 }
 
@@ -79,6 +89,8 @@ pub struct RescueReport {
     pub hf_before: i128,
     pub hf_after: i128,
     pub repaid: i128,
+    pub fee_bps: i128,
+    pub fee: i128,
 }
 
 #[contracterror]
@@ -93,7 +105,28 @@ pub enum GuardError {
     TooManyPositions = 306,
     BadConfig = 307,
     MissingPrice = 308,
+    NonPositiveAmount = 309,
+    AboveCap = 310,
+    InsufficientBalance = 311,
+    AboveNeeded = 312,
+    MathOverflow = 313,
+    MathDivByZero = 314,
 }
+
+impl From<HealthError> for GuardError {
+    fn from(e: HealthError) -> Self {
+        match e {
+            HealthError::Overflow => GuardError::MathOverflow,
+            HealthError::DivByZero => GuardError::MathDivByZero,
+            HealthError::MissingPrice => GuardError::MissingPrice,
+        }
+    }
+}
+
+/// Internal helper alias only. Contract fns spell out `Result<_, GuardError>`:
+/// `#[contractimpl]` recognizes `Result` by name, and an alias makes the
+/// generated client and spec treat the return as a plain value.
+type GResult<T> = Result<T, GuardError>;
 
 #[contracttype]
 enum Key {
@@ -115,11 +148,12 @@ impl Guard {
     /// Account opts in with its trigger, target and per-rescue cap.
     pub fn register(env: Env, account: Address, trigger: i128, target: i128, cap: i128) -> Result<(), GuardError> {
         account.require_auth();
-        if trigger < SCALAR_7 || target <= trigger || cap <= 0 {
+        if trigger <= fee::HF_FLOOR || target <= trigger || cap <= 0 {
             return Err(GuardError::BadConfig);
         }
-        let key = Key::Account(account);
-        env.storage().persistent().set(&key, &AccountConfig { trigger, target, cap });
+        env.storage()
+            .persistent()
+            .set(&Key::Account(account), &AccountConfig { trigger, target, cap });
         Ok(())
     }
 
@@ -127,37 +161,77 @@ impl Guard {
         env.storage().persistent().get(&Key::Account(account))
     }
 
-    /// What `rescue` would do now. Keepers use this to build the auth entry.
+    /// Read-only helper for keepers: needed amount, suggested amount, fee.
     pub fn quote(env: Env, account: Address) -> Result<RescueQuote, GuardError> {
         let cfg = config(&env);
         let acfg = account_cfg(&env, &account)?;
         let snap = Snapshot::load(&env, &cfg, &account)?;
-        snap.quote(&env, &cfg, &acfg, &account)
+        let ev = snap.eval(&cfg)?;
+        let hf7 = ev.hf7()?;
+        if hf7 >= acfg.trigger {
+            return Err(GuardError::HfAboveTrigger);
+        }
+        let needed = snap.needed(&ev, &acfg)?;
+        let bps = fee::fee_bps(hf7, acfg.trigger);
+        let balance = TokenClient::new(&env, &cfg.debt_asset).balance(&account);
+        let affordable = max_affordable(balance, bps)?;
+        let amount = needed.min(acfg.cap).min(affordable);
+        if amount <= 0 {
+            return Err(GuardError::NothingToRepay);
+        }
+        let fee = fee::fee_for(amount, bps).ok_or(GuardError::MathOverflow)?;
+        let hf_after = to7(snap.hf_after_repay(&ev, amount)?, ev.os)?;
+        Ok(RescueQuote { hf: hf7, needed, amount, fee_bps: bps, fee, hf_after })
     }
 
-    /// Permissionless conditional rescue.
-    pub fn rescue(env: Env, account: Address) -> Result<RescueReport, GuardError> {
+    /// Permissionless conditional rescue with a keeper-chosen amount.
+    pub fn rescue(env: Env, account: Address, keeper: Address, amount: i128) -> Result<RescueReport, GuardError> {
         let cfg = config(&env);
         let acfg = account_cfg(&env, &account)?;
 
         // All reads happen before the pool is on the call stack.
         let snap = Snapshot::load(&env, &cfg, &account)?;
-        let q = snap.quote(&env, &cfg, &acfg, &account)?;
+        let ev = snap.eval(&cfg)?;
+        let hf7 = ev.hf7()?;
+        if hf7 >= acfg.trigger {
+            return Err(GuardError::HfAboveTrigger);
+        }
+        if amount <= 0 {
+            return Err(GuardError::NonPositiveAmount);
+        }
+        if amount > acfg.cap {
+            return Err(GuardError::AboveCap);
+        }
+        let bps = fee::fee_bps(hf7, acfg.trigger);
+        let fee = fee::fee_for(amount, bps).ok_or(GuardError::MathOverflow)?;
+        let balance = TokenClient::new(&env, &cfg.debt_asset).balance(&account);
+        let spendable = balance.checked_sub(fee).ok_or(GuardError::MathOverflow)?;
+        if amount > spendable {
+            return Err(GuardError::InsufficientBalance);
+        }
+        let needed = snap.needed(&ev, &acfg)?;
+        let bound = health::mul_div_down(needed, fee::BPS_DENOM + NEEDED_SLACK_BPS, fee::BPS_DENOM)?;
+        if amount > bound {
+            return Err(GuardError::AboveNeeded);
+        }
 
-        RescueDelegateClient::new(&env, &cfg.rescue_delegate).arm(&account, &q.repay);
+        RescueDelegateClient::new(&env, &cfg.rescue_delegate).arm(&account, &amount, &fee, &keeper);
         blend::Client::new(&env, &cfg.pool).submit(
             &account,
             &account,
             &account,
             &vec![
                 &env,
-                blend::Request { request_type: REQUEST_REPAY, address: cfg.debt_asset.clone(), amount: q.repay },
+                blend::Request { request_type: REQUEST_REPAY, address: cfg.debt_asset.clone(), amount },
             ],
         );
+        if fee > 0 {
+            TokenClient::new(&env, &cfg.debt_asset).transfer(&account, &keeper, &fee);
+        }
 
         let after = Snapshot::load(&env, &cfg, &account)?;
-        let hf_after = after.hf7();
-        Ok(RescueReport { hf_before: q.hf, hf_after, repaid: q.repay })
+        let hf_after = after.eval(&cfg)?.hf7()?;
+        Ok(RescueReport { hf_before: hf7, hf_after, repaid: amount, fee_bps: bps, fee })
     }
 }
 
@@ -165,11 +239,35 @@ fn config(env: &Env) -> GuardConfig {
     env.storage().instance().get(&Key::Config).unwrap()
 }
 
-fn account_cfg(env: &Env, account: &Address) -> Result<AccountConfig, GuardError> {
+fn account_cfg(env: &Env, account: &Address) -> GResult<AccountConfig> {
     env.storage()
         .persistent()
         .get(&Key::Account(account.clone()))
         .ok_or(GuardError::NotRegistered)
+}
+
+/// Largest `a` with a + fee(a) <= balance.
+fn max_affordable(balance: i128, bps: i128) -> GResult<i128> {
+    if balance <= 0 {
+        return Ok(0);
+    }
+    let mut a = health::mul_div_down(balance, fee::BPS_DENOM, fee::BPS_DENOM + bps)?;
+    for _ in 0..4 {
+        let f = fee::fee_for(a, bps).ok_or(GuardError::MathOverflow)?;
+        if a.checked_add(f).ok_or(GuardError::MathOverflow)? <= balance {
+            break;
+        }
+        a -= 1;
+    }
+    Ok(a)
+}
+
+fn to7(hf: i128, oracle_scalar: i128) -> GResult<i128> {
+    if hf == i128::MAX {
+        Ok(hf)
+    } else {
+        Ok(health::mul_div_down(hf, SCALAR_7, oracle_scalar)?)
+    }
 }
 
 /// Everything HF needs, read from Blend and the oracle.
@@ -185,10 +283,31 @@ struct Snapshot {
     decimals: u32,
 }
 
+/// HF evaluation of a snapshot, plus where the debt sits.
+struct Eval {
+    /// HF in oracle decimals.
+    hf: i128,
+    c: i128,
+    l: i128,
+    os: i128,
+    /// Slot of the debt reserve in `Snapshot.reserves`.
+    k: usize,
+    /// Slot of the debt in `Snapshot.liab`.
+    li: usize,
+    d: i128,
+    owed: i128,
+}
+
+impl Eval {
+    fn hf7(&self) -> GResult<i128> {
+        to7(self.hf, self.os)
+    }
+}
+
 const EMPTY_RES: ReserveState = ReserveState { index: 0, decimals: 0, c_factor: 0, l_factor: 0, b_rate: 0, d_rate: 0 };
 
 impl Snapshot {
-    fn load(env: &Env, cfg: &GuardConfig, account: &Address) -> Result<Snapshot, GuardError> {
+    fn load(env: &Env, cfg: &GuardConfig, account: &Address) -> GResult<Snapshot> {
         let pool = blend::Client::new(env, &cfg.pool);
         let oracle = OracleClient::new(env, &cfg.oracle);
         let positions = pool.get_positions(account);
@@ -207,16 +326,20 @@ impl Snapshot {
         };
         for (i, b) in positions.collateral.iter() {
             if b > 0 {
+                if s.nc >= MAX_RES {
+                    return Err(GuardError::TooManyPositions);
+                }
                 s.coll[s.nc] = (i, b);
                 s.nc += 1;
-                if s.nc >= MAX_RES { return Err(GuardError::TooManyPositions); }
             }
         }
         for (i, d) in positions.liabilities.iter() {
             if d > 0 {
+                if s.nl >= MAX_RES {
+                    return Err(GuardError::TooManyPositions);
+                }
                 s.liab[s.nl] = (i, d);
                 s.nl += 1;
-                if s.nl >= MAX_RES { return Err(GuardError::TooManyPositions); }
             }
         }
         let now = env.ledger().timestamp();
@@ -225,13 +348,15 @@ impl Snapshot {
             if s.reserves[..s.n].iter().any(|r| r.index == idx) {
                 continue;
             }
-            if s.n >= MAX_RES { return Err(GuardError::TooManyPositions); }
+            if s.n >= MAX_RES {
+                return Err(GuardError::TooManyPositions);
+            }
             let asset = list.get(idx).ok_or(GuardError::MissingPrice)?;
             let r = pool.get_reserve(&asset);
             let pd = oracle
                 .lastprice(&blend::Asset::Stellar(asset.clone()))
                 .ok_or(GuardError::MissingPrice)?;
-            if pd.price <= 0 || pd.timestamp + MAX_PRICE_AGE < now {
+            if pd.price <= 0 || pd.timestamp.saturating_add(MAX_PRICE_AGE) < now {
                 return Err(GuardError::StalePrice);
             }
             s.reserves[s.n] = ReserveState {
@@ -253,88 +378,58 @@ impl Snapshot {
         Prices { decimals: self.decimals, by_index: &self.prices[..self.n] }
     }
 
-    fn hf_with_liab(&self, liab: &[(u32, i128)]) -> i128 {
-        health::health_factor(
-            Positions { collateral: &self.coll[..self.nc], liabilities: liab },
-            &self.reserves[..self.n],
-            self.prices(),
-        )
+    fn positions<'a>(&'a self, liab: &'a [(u32, i128)]) -> Positions<'a> {
+        Positions { collateral: &self.coll[..self.nc], liabilities: liab }
     }
 
-    fn oracle_scalar(&self) -> i128 {
-        10i128.pow(self.decimals)
-    }
-
-    /// HF with 7 decimals (i128::MAX when there is no debt).
-    fn hf7(&self) -> i128 {
-        to7(self.hf_with_liab(&self.liab[..self.nl]), self.oracle_scalar())
-    }
-
-    fn quote(&self, env: &Env, cfg: &GuardConfig, acfg: &AccountConfig, account: &Address) -> Result<RescueQuote, GuardError> {
-        let os = self.oracle_scalar();
-        let (c, l) = health::effective_totals(
-            Positions { collateral: &self.coll[..self.nc], liabilities: &self.liab[..self.nl] },
-            &self.reserves[..self.n],
-            self.prices(),
-        );
+    fn eval(&self, cfg: &GuardConfig) -> GResult<Eval> {
+        let os = health::pow10(self.decimals)?;
+        let (c, l) = health::effective_totals(self.positions(&self.liab[..self.nl]), &self.reserves[..self.n], self.prices())?;
         if l == 0 {
             return Err(GuardError::NoDebt);
         }
-        let hf = health::mul_div_down(c, os, l);
-        let trigger = health::mul_div_down(acfg.trigger, os, SCALAR_7);
-        let target = health::mul_div_down(acfg.target, os, SCALAR_7);
-        if hf >= trigger {
-            return Err(GuardError::HfAboveTrigger);
-        }
-
-        // Debt reserve and the account's dTokens in it.
+        let hf = health::mul_div_down(c, os, l)?;
         let k = (0..self.n)
             .find(|&k| self.assets[k].as_ref() == Some(&cfg.debt_asset))
             .ok_or(GuardError::NoDebt)?;
-        let res = self.reserves[k];
-        let price = self.prices[k].1;
-        let li = (0..self.nl).find(|&j| self.liab[j].0 == res.index).ok_or(GuardError::NoDebt)?;
+        let li = (0..self.nl)
+            .find(|&j| self.liab[j].0 == self.reserves[k].index)
+            .ok_or(GuardError::NoDebt)?;
         let d = self.liab[li].1;
+        let owed = health::asset_from_d_tokens(d, &self.reserves[k])?;
+        Ok(Eval { hf, c, l, os, k, li, d, owed })
+    }
 
-        // Closed form: effective liability that gives HF == target, converted
-        // back through price, reserve scalar and l_factor (all rounded up).
-        let target_l = health::mul_div_down(c, os, target);
-        let delta_eff_base = l - target_l;
-        let rscalar = 10i128.pow(res.decimals);
-        let eff_asset = health::mul_div_up(delta_eff_base, rscalar, price);
-        let estimate = health::mul_div_up(eff_asset, i128::from(res.l_factor), SCALAR_7);
-
-        let balance = TokenClient::new(env, &cfg.debt_asset).balance(account);
-        let owed = health::asset_from_d_tokens(d, &res);
-        let max = acfg.cap.min(balance).min(owed);
-        if max <= 0 {
-            return Err(GuardError::NothingToRepay);
-        }
-
+    /// HF (oracle decimals) after a Repay of `r` of the debt asset.
+    fn hf_after_repay(&self, ev: &Eval, r: i128) -> GResult<i128> {
         let mut liab = self.liab;
-        let hf_after = |r: i128, liab: &mut [(u32, i128); MAX_RES]| {
-            liab[li].1 = d - health::d_tokens_burnt_by_repay(r, &res);
-            self.hf_with_liab(&liab[..self.nl])
-        };
-        let mut repay = estimate.clamp(1, max);
-        let mut after = hf_after(repay, &mut liab);
+        let burnt = health::d_tokens_burnt_by_repay(r, &self.reserves[ev.k])?;
+        liab[ev.li].1 = ev.d.saturating_sub(burnt).max(0);
+        Ok(health::health_factor(self.positions(&liab[..self.nl]), &self.reserves[..self.n], self.prices())?)
+    }
+
+    /// Repay that brings HF to the account's target, at most what is owed.
+    fn needed(&self, ev: &Eval, acfg: &AccountConfig) -> GResult<i128> {
+        let target = health::mul_div_down(acfg.target, ev.os, SCALAR_7)?;
+        // Closed form: effective liability giving HF == target, converted back
+        // through price, reserve scalar and l_factor (all rounded up).
+        let target_l = health::mul_div_down(ev.c, ev.os, target)?;
+        let delta = ev.l.checked_sub(target_l).ok_or(GuardError::MathOverflow)?;
+        if delta <= 0 {
+            return Ok(0);
+        }
+        let res = &self.reserves[ev.k];
+        let price = self.prices[ev.k].1;
+        let rscalar = health::pow10(res.decimals)?;
+        let eff_asset = health::mul_div_up(delta, rscalar, price)?;
+        let estimate = health::mul_div_up(eff_asset, i128::from(res.l_factor), SCALAR_7)?;
+
+        let mut r = estimate.clamp(1, ev.owed.max(1));
         let mut steps = 0;
-        while after < target && repay < max && steps < REFINE_STEPS {
-            repay += 1;
-            after = hf_after(repay, &mut liab);
+        while r < ev.owed && steps < REFINE_STEPS && self.hf_after_repay(ev, r)? < target {
+            r += 1;
             steps += 1;
         }
-        if repay <= 0 {
-            panic_with_error!(env, GuardError::NothingToRepay);
-        }
-        Ok(RescueQuote { hf: to7(hf, os), repay, hf_after: to7(after, os) })
-    }
-}
-
-fn to7(hf: i128, oracle_scalar: i128) -> i128 {
-    if hf == i128::MAX {
-        hf
-    } else {
-        health::mul_div_down(hf, SCALAR_7, oracle_scalar)
+        Ok(r)
     }
 }

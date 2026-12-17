@@ -177,6 +177,7 @@ fn hf(coll: &[(u32, i128)], liab: &[(u32, i128)], reserves: &[ReserveState], pri
         reserves,
         Prices { decimals: 7, by_index: prices },
     )
+    .unwrap()
 }
 
 fn fmt7(v: i128) -> std::string::String {
@@ -300,7 +301,8 @@ fn blend_v2_borrow_crash_liquidation_under_sdk30() {
         Positions { collateral: &coll, liabilities: &[] },
         &reserves,
         Prices { decimals: 7, by_index: &prices },
-    );
+    )
+    .unwrap();
     // Borrow limit in USDC: effective collateral * l_factor / price.
     let limit_usdc = coll_base * i128::from(usdc_cfg.l_factor) / S7 * S7 / USDC_PRICE;
     let borrow_amt = limit_usdc * 80 / 100;
@@ -332,7 +334,7 @@ fn blend_v2_borrow_crash_liquidation_under_sdk30() {
 
     // A borrow past the limit: Blend rejects with InvalidHf, the mirror puts it under 1.0.
     let extra = 500 * S7;
-    let d_extra = health::d_tokens_for_borrow(extra, &reserves[1]);
+    let d_extra = health::d_tokens_for_borrow(extra, &reserves[1]).unwrap();
     let liab_over = [(1u32, liab[0].1 + d_extra)];
     let hf_over = hf(&coll, &liab_over, &reserves, &prices);
     println!("HF if user borrowed {} more: {}", fmt7(extra), fmt7(hf_over));
@@ -347,7 +349,7 @@ fn blend_v2_borrow_crash_liquidation_under_sdk30() {
     xlm_admin.mint(&borrower2, &(1_000 * S7));
     pool.submit(&borrower2, &borrower2, &borrower2, &req(&env, SUPPLY_COLLATERAL, &xlm, 1_000 * S7));
     let coll2 = pairs(&pool.get_positions(&borrower2).collateral);
-    let hf_for = |amt: i128| hf(&coll2, &[(1, health::d_tokens_for_borrow(amt, &reserves[1]))], &reserves, &prices);
+    let hf_for = |amt: i128| hf(&coll2, &[(1, health::d_tokens_for_borrow(amt, &reserves[1]).unwrap())], &reserves, &prices);
     let (mut lo, mut hi) = (1i128, 1_000 * S7);
     while lo < hi {
         let mid = (lo + hi + 1) / 2;
@@ -357,7 +359,7 @@ fn blend_v2_borrow_crash_liquidation_under_sdk30() {
     let p2 = pool.submit(&borrower2, &borrower2, &borrower2, &req(&env, BORROW, &usdc, max_amt));
     let liab2 = pairs(&p2.liabilities);
     let hf2 = hf(&coll2, &liab2, &reserves, &prices);
-    let hf2_plus = hf(&coll2, &[(1, liab2[0].1 + health::d_tokens_for_borrow(1, &reserves[1]))], &reserves, &prices);
+    let hf2_plus = hf(&coll2, &[(1, liab2[0].1 + health::d_tokens_for_borrow(1, &reserves[1]).unwrap())], &reserves, &prices);
     println!("boundary: max borrow {} accepted, mirror HF {}; +1 stroop mirror HF {}", fmt7(max_amt), fmt7(hf2), fmt7(hf2_plus));
     assert!(hf2 >= MIN_HF && hf2_plus < MIN_HF);
     assert_eq!(

@@ -12,7 +12,7 @@
 #![cfg(test)]
 
 use ed25519_dalek::{Signer, SigningKey};
-use guard::{Guard, GuardClient, GuardError, RescueReport};
+use guard::{Guard, GuardClient, GuardError};
 use rescue_delegate::{RescueDelegate, RescueDelegateClient};
 use soroban_sdk::{
     auth::{Context, CustomAccountInterface},
@@ -458,192 +458,495 @@ fn first_line(s: &str) -> &str {
 }
 
 fn fmt7(v: i128) -> std::string::String {
-    std::format!("{}.{:07}", v / S7, (v % S7).abs())
+    let sign = if v < 0 { "-" } else { "" };
+    std::format!("{}{}.{:07}", sign, (v / S7).abs(), (v % S7).abs())
 }
 
-// ---------- DESIGN A ----------
+// ---------- rescue rig ----------
 
-#[test]
-fn design_a_conditional_rescue_via_delegated_auth() {
-    let w = blend_world();
+const TRIGGER: i128 = 1_0500000;
+const TARGET: i128 = 1_1500000;
+const CAP: i128 = 500 * S7;
+
+struct Rig {
+    guard: Address,
+    delegate: Address,
+    account: Address,
+    owner_key: SigningKey,
+}
+
+/// Guard, delegate and account for the scenario position, then enforcing mode.
+fn rig(w: &World) -> Rig {
     let env = &w.env;
-
     let owner_key = SigningKey::from_bytes(&[42u8; 32]);
     let owner_pk = BytesN::from_array(env, &owner_key.verifying_key().to_bytes());
-
     // Guard and delegate reference each other: reserve the guard address first.
-    let guard_id = Address::generate(env);
-    let delegate_id = env.register(RescueDelegate, (guard_id.clone(), w.pool.clone(), w.usdc.clone()));
-    env.register_at(&guard_id, Guard, (w.pool.clone(), w.oracle.clone(), w.usdc.clone(), delegate_id.clone()));
-    let account = env.register(account::Account, (owner_pk, delegate_id.clone()));
+    let guard = Address::generate(env);
+    let delegate = env.register(RescueDelegate, (guard.clone(), w.pool.clone(), w.usdc.clone()));
+    env.register_at(&guard, Guard, (w.pool.clone(), w.oracle.clone(), w.usdc.clone(), delegate.clone()));
+    let account = env.register(account::Account, (owner_pk, delegate.clone()));
+    open_position(w, &account);
+    GuardClient::new(env, &guard).register(&account, &TRIGGER, &TARGET, &CAP);
+    env.ledger().with_mut(|l| l.timestamp += 30 * DAY); // 30 days of interest, as in blend_spike
+    env.set_auths(&[]); // enforcing mode from here on
+    Rig { guard, delegate, account, owner_key }
+}
+
+/// `usdc.transfer(account, keeper, fee)`: the guard's fee payment.
+fn fee_invocation(w: &World, account: &Address, keeper: &Address, fee: i128) -> SorobanAuthorizedInvocation {
+    let env = &w.env;
+    invocation(env, &w.usdc, "transfer", std::vec![sc(env, account.clone()), sc(env, keeper.clone()), sc(env, fee)], std::vec![])
+}
+
+/// Everything a keeper attaches for `guard.rescue(account, keeper, amount)`:
+/// two entries for the account, both delegated to the rescue delegate
+/// (one when fee == 0).
+fn rescue_entries(w: &World, r: &Rig, keeper: &Address, amount: i128, fee: i128) -> std::vec::Vec<SorobanAuthorizationEntry> {
+    let reqs = req(&w.env, REPAY, &w.usdc, amount);
+    let a = &r.account;
+    let mut v = std::vec![delegated_entry(w, a, &[&r.delegate], submit_invocation(w, a, a, a, &reqs, Some((&w.usdc, amount))))];
+    if fee > 0 {
+        v.push(delegated_entry(w, a, &[&r.delegate], fee_invocation(w, a, keeper, fee)));
+    }
+    v
+}
+
+// ---------- DESIGN A, hardened ----------
+
+#[test]
+fn design_a_keeper_amount_fee_and_attacks() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = rig(&w);
+    let (account, delegate_id, guard_id) = (r.account.clone(), r.delegate.clone(), r.guard.clone());
     let guard = GuardClient::new(env, &guard_id);
     let delegate = RescueDelegateClient::new(env, &delegate_id);
-
-    open_position(&w, &account);
-    guard.register(&account, &1_0500000, &1_1500000, &(500 * S7)); // trigger 1.05, target 1.15, cap 500
-    env.ledger().with_mut(|l| l.timestamp += 30 * DAY); // 30 days of interest, as in blend_spike
-
-    // From here on: enforcing mode, no mocks.
-    env.set_auths(&[]);
+    let usdc = TokenClient::new(env, &w.usdc);
+    let keeper = Address::generate(env);
     let keeper_spender = env.register(OpenAccount, ());
     let stranger_delegate = env.register(OpenAccount, ());
 
-    // 1. Healthy at $0.30: the guard refuses with a typed error.
-    let r1 = guard.try_rescue(&account);
-    println!("[1 healthy] {:?}", r1);
-    assert_eq!(r1.err(), Some(Ok(GuardError::HfAboveTrigger)));
+    // 1. Healthy at $0.30: refused by the guard.
+    assert_eq!(guard.try_rescue(&account, &keeper, &(100 * S7)).err(), Some(Ok(GuardError::HfAboveTrigger)));
+    println!("[1 healthy] rescue -> HfAboveTrigger (302)");
 
-    // Price drop to $0.245.
     w.set_xlm(0_2450000);
     let q = guard.quote(&account);
-    println!("quote at $0.245: hf={} repay={} predicted hf_after={}", fmt7(q.hf), fmt7(q.repay), fmt7(q.hf_after));
-    assert!(q.hf < 1_0500000);
+    println!(
+        "quote at $0.245: hf={} needed={} amount={} fee_bps={} fee={} predicted hf_after={}",
+        fmt7(q.hf), fmt7(q.needed), fmt7(q.amount), q.fee_bps, fmt7(q.fee), fmt7(q.hf_after)
+    );
+    assert_eq!(q.hf, 1_0191530);
+    assert_eq!(q.fee_bps, 132);
+    assert_eq!(q.amount, q.needed);
+
+    // Bounds, all refused before anything is armed.
+    let bound = q.needed * (10_000 + guard::NEEDED_SLACK_BPS) / 10_000;
+    let cases: [(&str, i128, GuardError); 5] = [
+        ("N3 amount 0", 0, GuardError::NonPositiveAmount),
+        ("amount -1", -1, GuardError::NonPositiveAmount),
+        ("N2 needed*1.01 + 1 stroop", bound + 1, GuardError::AboveNeeded),
+        ("above cap", CAP + 1, GuardError::AboveCap),
+        ("above balance - fee", 399 * S7, GuardError::InsufficientBalance),
+    ];
+    for (label, amount, want) in cases {
+        let got = guard.try_rescue(&account, &keeper, &amount);
+        println!("[{label}] amount={} -> {:?} ({})", fmt7(amount), got, want as u32);
+        assert_eq!(got.err(), Some(Ok(want)));
+    }
+    assert!(delegate.get_arm(&account).is_none());
 
     // 3. Keeper calls pool.submit directly with delegate credentials, no arm.
-    let reqs = req(env, REPAY, &w.usdc, q.repay);
-    let root = submit_invocation(&w, &account, &account, &account, &reqs, Some((&w.usdc, q.repay)));
+    let reqs = req(env, REPAY, &w.usdc, q.amount);
+    let root = submit_invocation(&w, &account, &account, &account, &reqs, Some((&w.usdc, q.amount)));
     env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], root)]);
-    let (r, ev) = expect_fail(env, "3 no arm", || w.pool().try_submit(&account, &account, &account, &reqs));
-    assert!(r.is_err());
-    assert_code(&ev, 201, "3 no arm"); // RescueError::NotArmed
+    let (res, ev) = expect_fail(env, "3 no arm", || w.pool().try_submit(&account, &account, &account, &reqs));
+    assert!(res.is_err());
+    assert_code(&ev, 201, "3 no arm");
 
     // 8. Unregistered delegate attached.
-    let root = submit_invocation(&w, &account, &account, &account, &reqs, Some((&w.usdc, q.repay)));
+    let root = submit_invocation(&w, &account, &account, &account, &reqs, Some((&w.usdc, q.amount)));
     env.set_auths(&[delegated_entry(&w, &account, &[&stranger_delegate], root)]);
-    let (r, ev) = expect_fail(env, "8 unknown delegate", || w.pool().try_submit(&account, &account, &account, &reqs));
-    assert!(r.is_err());
-    assert_code(&ev, 102, "8 unknown delegate"); // AccountError::UnknownDelegate
+    let (res, ev) = expect_fail(env, "8 unknown delegate", || w.pool().try_submit(&account, &account, &account, &reqs));
+    assert!(res.is_err());
+    assert_code(&ev, 102, "8 unknown delegate");
 
-    // 2. Real rescue: keeper builds the entry from the quote and calls guard.rescue.
-    let root = submit_invocation(&w, &account, &account, &account, &reqs, Some((&w.usdc, q.repay)));
-    env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], root)]);
-    let bal_before = w.usdc_balance(&account);
-    let report: RescueReport = guard.rescue(&account);
-    // Exact authorization the account gave (read right after the call; any
-    // later call resets env.auths()). Delegation is not a separate entry.
+    // 2. Rescue with the keeper's amount; keeper attaches two entries.
+    env.set_auths(&rescue_entries(&w, &r, &keeper, q.amount, q.fee));
+    let acct_before = w.usdc_balance(&account);
+    let report = guard.rescue(&account, &keeper, &q.amount);
     let auths = env.auths();
-    let expected_tree = AuthorizedInvocation {
-        function: AuthorizedFunction::Contract((
-            w.pool.clone(),
-            Symbol::new(env, "submit"),
-            (account.clone(), account.clone(), account.clone(), reqs.clone()).into_val(env),
-        )),
-        sub_invocations: std::vec![AuthorizedInvocation {
-            function: AuthorizedFunction::Contract((
-                w.usdc.clone(),
-                Symbol::new(env, "transfer"),
-                (account.clone(), w.pool.clone(), q.repay).into_val(env),
-            )),
-            sub_invocations: std::vec![],
-        }],
-    };
-    assert_eq!(auths, std::vec![(account.clone(), expected_tree)]);
-    println!("[2 rescue] env.auths(): account authorized pool.submit(account, account, account, [Repay USDC]) -> usdc.transfer(account, pool, repay)");
-    let bal_after = w.usdc_balance(&account);
+    let expected = std::vec![
+        (
+            account.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((
+                    w.pool.clone(),
+                    Symbol::new(env, "submit"),
+                    (account.clone(), account.clone(), account.clone(), reqs.clone()).into_val(env),
+                )),
+                sub_invocations: std::vec![AuthorizedInvocation {
+                    function: AuthorizedFunction::Contract((
+                        w.usdc.clone(),
+                        Symbol::new(env, "transfer"),
+                        (account.clone(), w.pool.clone(), q.amount).into_val(env),
+                    )),
+                    sub_invocations: std::vec![],
+                }],
+            },
+        ),
+        (
+            account.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((
+                    w.usdc.clone(),
+                    Symbol::new(env, "transfer"),
+                    (account.clone(), keeper.clone(), q.fee).into_val(env),
+                )),
+                sub_invocations: std::vec![],
+            },
+        ),
+    ];
+    assert_eq!(auths, expected);
+    let acct_after = w.usdc_balance(&account);
+    let keeper_got = usdc.balance(&keeper);
     println!(
-        "[2 rescue] HF {} -> {}, repaid {} USDC, account USDC {} -> {}",
-        fmt7(report.hf_before), fmt7(report.hf_after), fmt7(report.repaid), fmt7(bal_before), fmt7(bal_after)
+        "[2 rescue] HF {} -> {}, repaid {}, fee_bps {}, fee {}, account USDC {} -> {}, keeper got {}",
+        fmt7(report.hf_before), fmt7(report.hf_after), fmt7(report.repaid), report.fee_bps,
+        fmt7(report.fee), fmt7(acct_before), fmt7(acct_after), fmt7(keeper_got)
     );
-    assert_eq!(bal_before - bal_after, report.repaid);
-    assert!(report.hf_before < 1_0500000);
-    assert!(report.hf_after >= 1_1500000 || bal_after == 0);
+    assert_eq!(keeper_got, q.fee); // F1 keeper gets the fee
+    assert_eq!(acct_before - acct_after, q.amount + q.fee);
+    assert!(report.hf_after >= TARGET || acct_after == 0);
     let arm = delegate.get_arm(&account).unwrap();
-    assert!(arm.consumed);
-    assert_eq!(arm.amount, report.repaid);
+    assert!(arm.repay_used && arm.fee_used);
 
-    // 7. Reuse of the consumed arm, directly against the pool.
+    // F4. A second fee transfer with the same (keeper, fee) is refused.
+    env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], fee_invocation(&w, &account, &keeper, q.fee))]);
+    let (res, ev) = expect_fail(env, "F4 second fee", || usdc.try_transfer(&account, &keeper, &q.fee));
+    assert!(res.is_err());
+    assert_code(&ev, 218, "F4 second fee");
+
+    // 7. Reusing the consumed repay context.
     let small = req(env, REPAY, &w.usdc, 1 * S7);
     let root = submit_invocation(&w, &account, &account, &account, &small, Some((&w.usdc, 1 * S7)));
     env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], root)]);
-    let (r, ev) = expect_fail(env, "7 consumed arm", || w.pool().try_submit(&account, &account, &account, &small));
-    assert!(r.is_err());
-    assert_code(&ev, 203, "7 consumed arm"); // RescueError::ArmConsumed
-    // And a second guard.rescue is refused by the guard itself (HF now above trigger).
+    let (res, ev) = expect_fail(env, "7 consumed arm", || w.pool().try_submit(&account, &account, &account, &small));
+    assert!(res.is_err());
+    assert_code(&ev, 203, "7 consumed arm");
     env.set_auths(&[]);
-    assert_eq!(guard.try_rescue(&account).err(), Some(Ok(GuardError::HfAboveTrigger)));
+    assert_eq!(guard.try_rescue(&account, &keeper, &(1 * S7)).err(), Some(Ok(GuardError::HfAboveTrigger)));
 
-    // 4-6 need an outstanding arm, which the real guard never leaves behind
-    // (it arms and submits in one invocation). Simulate one by mocking only the
-    // guard's authorization of `arm`, then attack the delegate directly.
+    // An outstanding, unused arm, simulated by mocking only the guard's auth of
+    // `arm` (the real guard never leaves one behind).
     let armed = 100 * S7;
+    let armed_fee = 1 * S7;
     env.mock_auths(&[MockAuth {
         address: &guard_id,
         invoke: &MockAuthInvoke {
             contract: &delegate_id,
             fn_name: "arm",
-            args: (account.clone(), armed).into_val(env),
+            args: (account.clone(), armed, armed_fee, keeper.clone()).into_val(env),
             sub_invokes: &[],
         },
     }]);
-    delegate.arm(&account, &armed);
-    assert!(!delegate.get_arm(&account).unwrap().consumed);
+    delegate.arm(&account, &armed, &armed_fee, &keeper);
+
+    // F5. Fee before the repay.
+    env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], fee_invocation(&w, &account, &keeper, armed_fee))]);
+    let (res, ev) = expect_fail(env, "F5 fee before repay", || usdc.try_transfer(&account, &keeper, &armed_fee));
+    assert!(res.is_err());
+    assert_code(&ev, 217, "F5 fee before repay");
+
+    // F2. Fee to an address other than the armed keeper.
+    let other = Address::generate(env);
+    env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], fee_invocation(&w, &account, &other, armed_fee))]);
+    let (res, ev) = expect_fail(env, "F2 fee to other", || usdc.try_transfer(&account, &other, &armed_fee));
+    assert!(res.is_err());
+    assert_code(&ev, 215, "F2 fee to other");
+
+    // F3. Fee above the armed fee.
+    env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], fee_invocation(&w, &account, &keeper, armed_fee + 1))]);
+    let (res, ev) = expect_fail(env, "F3 fee above armed", || usdc.try_transfer(&account, &keeper, &(armed_fee + 1)));
+    assert!(res.is_err());
+    assert_code(&ev, 216, "F3 fee above armed");
 
     // 4a. Borrow.
     let borrow = req(env, BORROW, &w.usdc, 10 * S7);
     let root = submit_invocation(&w, &account, &account, &account, &borrow, None);
     env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], root)]);
-    let (r, ev) = expect_fail(env, "4a borrow", || w.pool().try_submit(&account, &account, &account, &borrow));
-    assert!(r.is_err());
-    assert_code(&ev, 207, "4a borrow"); // WrongRequestType
+    let (res, ev) = expect_fail(env, "4a borrow", || w.pool().try_submit(&account, &account, &account, &borrow));
+    assert!(res.is_err());
+    assert_code(&ev, 207, "4a borrow");
 
     // 4b. WithdrawCollateral.
     let wd = req(env, WITHDRAW_COLLATERAL, &w.xlm, 10 * S7);
     let root = submit_invocation(&w, &account, &account, &account, &wd, None);
     env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], root)]);
-    let (r, ev) = expect_fail(env, "4b withdraw", || w.pool().try_submit(&account, &account, &account, &wd));
-    assert!(r.is_err());
+    let (res, ev) = expect_fail(env, "4b withdraw", || w.pool().try_submit(&account, &account, &account, &wd));
+    assert!(res.is_err());
     assert_code(&ev, 207, "4b withdraw");
 
     // 5. Repay over the armed amount.
     let over = req(env, REPAY, &w.usdc, armed + 1);
     let root = submit_invocation(&w, &account, &account, &account, &over, Some((&w.usdc, armed + 1)));
     env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], root)]);
-    let (r, ev) = expect_fail(env, "5 over arm", || w.pool().try_submit(&account, &account, &account, &over));
-    assert!(r.is_err());
-    assert_code(&ev, 209, "5 over arm"); // OverArmed
+    let (res, ev) = expect_fail(env, "5 over arm", || w.pool().try_submit(&account, &account, &account, &over));
+    assert!(res.is_err());
+    assert_code(&ev, 209, "5 over arm");
 
     // 6a. `to` is the keeper.
     let ok = req(env, REPAY, &w.usdc, armed);
     let root = submit_invocation(&w, &account, &account, &keeper_spender, &ok, Some((&w.usdc, armed)));
     env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], root)]);
-    let (r, ev) = expect_fail(env, "6a to=keeper", || w.pool().try_submit(&account, &account, &keeper_spender, &ok));
-    assert!(r.is_err());
-    assert_code(&ev, 206, "6a to=keeper"); // WrongParties
+    let (res, ev) = expect_fail(env, "6a to=keeper", || w.pool().try_submit(&account, &account, &keeper_spender, &ok));
+    assert!(res.is_err());
+    assert_code(&ev, 206, "6a to=keeper");
 
-    // 6b. `spender` is the keeper (keeper authorizes its own part; the account's
-    // part is delegated and must be refused).
+    // 6b. `spender` is the keeper.
     let keeper_root = submit_invocation(&w, &account, &keeper_spender, &account, &ok, Some((&w.usdc, armed)));
     let account_root = submit_invocation(&w, &account, &keeper_spender, &account, &ok, None);
-    env.set_auths(&[
-        open_entry(&w, &keeper_spender, keeper_root),
-        delegated_entry(&w, &account, &[&delegate_id], account_root),
-    ]);
-    let (r, ev) = expect_fail(env, "6b spender=keeper", || w.pool().try_submit(&account, &keeper_spender, &account, &ok));
-    assert!(r.is_err());
+    env.set_auths(&[open_entry(&w, &keeper_spender, keeper_root), delegated_entry(&w, &account, &[&delegate_id], account_root)]);
+    let (res, ev) = expect_fail(env, "6b spender=keeper", || w.pool().try_submit(&account, &keeper_spender, &account, &ok));
+    assert!(res.is_err());
     assert_code(&ev, 206, "6b spender=keeper");
 
-    // The outstanding arm is still unconsumed: every refusal rolled back.
-    assert!(!delegate.get_arm(&account).unwrap().consumed);
+    // H. Hostile account: a second Parachute-style account the attacker owns,
+    // also delegating to the rescue delegate, tries
+    // pool.submit(from = victim, spender = attacker, to = attacker, [Repay])
+    // while the victim is armed.
+    let attacker_key = SigningKey::from_bytes(&[66u8; 32]);
+    let attacker_pk = BytesN::from_array(env, &attacker_key.verifying_key().to_bytes());
+    let attacker = env.register(account::Account, (attacker_pk, delegate_id.clone()));
+    let hostile = req(env, REPAY, &w.usdc, armed);
+    let with_pull = submit_invocation(&w, &account, &attacker, &attacker, &hostile, Some((&w.usdc, armed)));
+    let no_pull = submit_invocation(&w, &account, &attacker, &attacker, &hostile, None);
 
-    // 9. Owner's own ed25519-signed submit (supply more collateral) still works.
+    // H1: both the attacker's and the victim's parts go through the rescue delegate.
+    env.set_auths(&[
+        delegated_entry(&w, &attacker, &[&delegate_id], with_pull.clone()),
+        delegated_entry(&w, &account, &[&delegate_id], no_pull.clone()),
+    ]);
+    let (res, ev) = expect_fail(env, "H1 hostile, attacker delegated", || w.pool().try_submit(&account, &attacker, &attacker, &hostile));
+    assert!(res.is_err());
+    assert_code(&ev, 206, "H1 hostile, attacker delegated");
+    print_failed_account(&ev, "H1", &account, &attacker);
+
+    // H2: the attacker signs its own spender part with its owner key; only the
+    // victim's `from` part goes through the delegate.
+    env.set_auths(&[
+        owner_entry(&w, &attacker, &attacker_key, with_pull),
+        delegated_entry(&w, &account, &[&delegate_id], no_pull),
+    ]);
+    let (res, ev) = expect_fail(env, "H2 hostile, attacker signed", || w.pool().try_submit(&account, &attacker, &attacker, &hostile));
+    assert!(res.is_err());
+    assert_code(&ev, 206, "H2 hostile, attacker signed");
+    print_failed_account(&ev, "H2", &account, &attacker);
+
+    // Every refusal rolled back: the victim's arm is untouched.
+    let arm = delegate.get_arm(&account).unwrap();
+    assert!(!arm.repay_used && !arm.fee_used);
+
+    // 9. Owner's own ed25519-signed submit still works.
     let pos_before = w.pool().get_positions(&account).collateral.get(0).unwrap();
     let more = req(env, SUPPLY_COLLATERAL, &w.xlm, 500 * S7);
     let root = submit_invocation(&w, &account, &account, &account, &more, Some((&w.xlm, 500 * S7)));
-    env.set_auths(&[owner_entry(&w, &account, &owner_key, root)]);
+    env.set_auths(&[owner_entry(&w, &account, &r.owner_key, root)]);
     w.pool().submit(&account, &account, &account, &more);
     let pos_after = w.pool().get_positions(&account).collateral.get(0).unwrap();
     println!("[9 owner] XLM collateral bTokens {} -> {}", fmt7(pos_before), fmt7(pos_after));
     assert_eq!(pos_after - pos_before, 500 * S7);
 
-    // 9b. Sanity: the same request signed by a different key is refused, so
-    // enforcing mode really is on.
+    // 9b. Wrong key refused (enforcing mode is really on).
     let wrong = SigningKey::from_bytes(&[9u8; 32]);
     let root = submit_invocation(&w, &account, &account, &account, &more, Some((&w.xlm, 500 * S7)));
     env.set_auths(&[owner_entry(&w, &account, &wrong, root)]);
-    let (r, ev) = expect_fail(env, "9b wrong key", || w.pool().try_submit(&account, &account, &account, &more));
-    assert!(r.is_err());
-    let hit = ev.iter().find(|e| e.contains("ed25519") || e.contains("Crypto")).cloned();
-    println!("[9b wrong key] diagnostic: {}", hit.as_deref().map(first_line).unwrap_or("(none matched)"));
+    let (res, ev) = expect_fail(env, "9b wrong key", || w.pool().try_submit(&account, &account, &account, &more));
+    assert!(res.is_err());
+    assert!(ev.iter().any(|e| e.contains("failed ED25519 verification")));
+}
+
+/// Which account's auth failed, per the host's "failed account authentication" event.
+fn print_failed_account(ev: &[std::string::String], label: &str, victim: &Address, attacker: &Address) {
+    let line = ev.iter().find(|e| e.contains("failed account authentication")).cloned().unwrap_or_default();
+    let who = if line.contains(&std::format!("{:?}", victim).replace("Contract(", "").replace(')', "")) {
+        "victim"
+    } else if line.contains(&std::format!("{:?}", attacker).replace("Contract(", "").replace(')', "")) {
+        "attacker"
+    } else {
+        "unparsed"
+    };
+    println!("[{label}] failed account authentication -> {who}: {}", first_line(&line));
+}
+
+// ---------- item 1: quote survives interest drift ----------
+
+#[test]
+fn keeper_quote_survives_10_ledgers_of_interest() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = rig(&w);
+    let guard = GuardClient::new(env, &r.guard);
+    let keeper = Address::generate(env);
+    w.set_xlm(0_2450000);
+
+    let q = guard.quote(&r.account);
+    let d_rate_0 = w.pool().get_reserve(&w.usdc).data.d_rate;
+    let entries = rescue_entries(&w, &r, &keeper, q.amount, q.fee);
+
+    // 10 ledgers later (5 s each), interest accrues on the debt.
+    env.ledger().with_mut(|l| {
+        l.sequence_number += 10;
+        l.timestamp += 50;
+    });
+    let q2 = guard.quote(&r.account);
+    let d_rate_1 = w.pool().get_reserve(&w.usdc).data.d_rate;
+    println!(
+        "[drift] d_rate {} -> {}; needed {} -> {}; fee_bps {} -> {}; hf {} -> {}",
+        d_rate_0, d_rate_1, fmt7(q.needed), fmt7(q2.needed), q.fee_bps, q2.fee_bps, fmt7(q.hf), fmt7(q2.hf)
+    );
+    assert!(d_rate_1 > d_rate_0);
+    assert!(q2.needed > q.needed); // a guard-computed R would no longer match the old entry
+
+    env.set_auths(&entries);
+    let report = guard.rescue(&r.account, &keeper, &q.amount);
+    println!(
+        "[drift] rescue with the old quote: OK, repaid {} fee {}, HF {} -> {}",
+        fmt7(report.repaid), fmt7(report.fee), fmt7(report.hf_before), fmt7(report.hf_after)
+    );
+    assert_eq!(report.repaid, q.amount);
+    assert_eq!(report.fee, q.fee);
+}
+
+// ---------- known limitation: the fee is pinned in the auth entry ----------
+
+#[test]
+fn known_limitation_fee_pin_breaks_on_price_tick() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = rig(&w);
+    let guard = GuardClient::new(env, &r.guard);
+    let keeper = Address::generate(env);
+    w.set_xlm(0_2450000);
+    let q = guard.quote(&r.account);
+    let entries = rescue_entries(&w, &r, &keeper, q.amount, q.fee);
+
+    // A 0.04% oracle tick between simulation and inclusion.
+    w.set_xlm(0_2449000);
+    let q2 = guard.quote(&r.account);
+    println!(
+        "[price tick] hf {} -> {}, fee_bps {} -> {}, fee for the same amount {} -> {}",
+        fmt7(q.hf), fmt7(q2.hf), q.fee_bps, q2.fee_bps, fmt7(q.fee), fmt7(q2.amount.min(q.amount) * q2.fee_bps / 10_000)
+    );
+    assert_ne!(q.fee_bps, q2.fee_bps);
+
+    env.set_auths(&entries);
+    let (res, ev) = expect_fail(env, "price tick", || guard.try_rescue(&r.account, &keeper, &q.amount));
+    assert!(res.is_err());
+    for e in ev.iter().filter(|e| e.contains("Error(Auth")).take(3) {
+        println!("[price tick] diagnostic: {}", first_line(e));
+    }
+}
+
+// ---------- item 4: i128-scale balances ----------
+
+mod mock_pool {
+    use super::pool::{Positions, Reserve};
+    use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, Vec};
+    #[contracttype]
+    enum K {
+        Pos,
+        List,
+        Res(Address),
+    }
+    #[contract]
+    pub struct MockPool;
+    #[contractimpl]
+    impl MockPool {
+        pub fn set(e: Env, positions: Positions, reserves: Vec<Reserve>) {
+            let mut list = Vec::new(&e);
+            for r in reserves.iter() {
+                list.push_back(r.asset.clone());
+                e.storage().instance().set(&K::Res(r.asset.clone()), &r);
+            }
+            e.storage().instance().set(&K::List, &list);
+            e.storage().instance().set(&K::Pos, &positions);
+        }
+        pub fn get_positions(e: Env, _address: Address) -> Positions {
+            e.storage().instance().get(&K::Pos).unwrap()
+        }
+        pub fn get_reserve_list(e: Env) -> Vec<Address> {
+            e.storage().instance().get(&K::List).unwrap()
+        }
+        pub fn get_reserve(e: Env, asset: Address) -> Reserve {
+            e.storage().instance().get(&K::Res(asset)).unwrap()
+        }
+    }
+}
+
+#[test]
+fn i128_scale_positions_give_typed_error_not_panic() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let admin = Address::generate(&env);
+    let usdc = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let xlm = env.register_stellar_asset_contract_v2(admin.clone()).address();
+    let oracle = env.register(mock_oracle::MockOracle, ());
+    let oc = mock_oracle::MockOracleClient::new(&env, &oracle);
+    oc.set_price(&xlm, &0_3000000);
+    oc.set_price(&usdc, &1_0000000);
+
+    let reserve = |asset: &Address, index: u32, c_factor: u32, l_factor: u32| pool::Reserve {
+        asset: asset.clone(),
+        config: pool::ReserveConfig {
+            index,
+            decimals: 7,
+            c_factor,
+            l_factor,
+            util: 0_5000000,
+            max_util: 0_9500000,
+            r_base: 0_0100000,
+            r_one: 0_0500000,
+            r_two: 0_5000000,
+            r_three: 1_5000000,
+            reactivity: 0_0000020,
+            supply_cap: i128::MAX,
+            enabled: true,
+        },
+        data: pool::ReserveData {
+            b_rate: 1_000_000_000_000,
+            b_supply: i128::MAX,
+            backstop_credit: 0,
+            d_rate: 1_000_000_000_000,
+            d_supply: i128::MAX,
+            ir_mod: 1_0000000,
+            last_time: 0,
+        },
+        scalar: 1_0000000,
+    };
+    let huge = i128::MAX / 3;
+    let pool_id = env.register(mock_pool::MockPool, ());
+    mock_pool::MockPoolClient::new(&env, &pool_id).set(
+        &pool::Positions {
+            collateral: soroban_sdk::map![&env, (0u32, huge)],
+            liabilities: soroban_sdk::map![&env, (1u32, huge)],
+            supply: soroban_sdk::map![&env],
+        },
+        &vec![&env, reserve(&xlm, 0, 0_7500000, 0), reserve(&usdc, 1, 0_9000000, 0_9500000)],
+    );
+
+    let guard_id = env.register(Guard, (pool_id.clone(), oracle.clone(), usdc.clone(), Address::generate(&env)));
+    let guard = GuardClient::new(&env, &guard_id);
+    let account = Address::generate(&env);
+    guard.register(&account, &TRIGGER, &TARGET, &CAP);
+    StellarAssetClient::new(&env, &usdc).mint(&account, &(1_000 * S7));
+    env.set_auths(&[]);
+
+    let q = guard.try_quote(&account);
+    let res = guard.try_rescue(&account, &Address::generate(&env), &(100 * S7));
+    println!("[i128 scale] quote -> {q:?}; rescue -> {res:?}");
+    assert_eq!(q.err(), Some(Ok(GuardError::MathOverflow)));
+    assert_eq!(res.err(), Some(Ok(GuardError::MathOverflow)));
 }
 
 // ---------- DESIGN A2 ----------
