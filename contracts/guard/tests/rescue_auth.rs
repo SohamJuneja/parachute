@@ -498,7 +498,7 @@ fn fee_invocation(w: &World, account: &Address, keeper: &Address, fee: i128) -> 
     invocation(env, &w.usdc, "transfer", std::vec![sc(env, account.clone()), sc(env, keeper.clone()), sc(env, fee)], std::vec![])
 }
 
-/// Everything a keeper attaches for `guard.rescue(account, keeper, amount)`:
+/// Everything a keeper attaches for `guard.rescue(account, keeper, amount, fee)`:
 /// two entries for the account, both delegated to the rescue delegate
 /// (one when fee == 0).
 fn rescue_entries(w: &World, r: &Rig, keeper: &Address, amount: i128, fee: i128) -> std::vec::Vec<SorobanAuthorizationEntry> {
@@ -527,31 +527,32 @@ fn design_a_keeper_amount_fee_and_attacks() {
     let stranger_delegate = env.register(OpenAccount, ());
 
     // 1. Healthy at $0.30: refused by the guard.
-    assert_eq!(guard.try_rescue(&account, &keeper, &(100 * S7)).err(), Some(Ok(GuardError::HfAboveTrigger)));
+    assert_eq!(guard.try_rescue(&account, &keeper, &(100 * S7), &0).err(), Some(Ok(GuardError::HfAboveTrigger)));
     println!("[1 healthy] rescue -> HfAboveTrigger (302)");
 
     w.set_xlm(0_2450000);
     let q = guard.quote(&account);
-    println!(
-        "quote at $0.245: hf={} needed={} amount={} fee_bps={} fee={} predicted hf_after={}",
-        fmt7(q.hf), fmt7(q.needed), fmt7(q.amount), q.fee_bps, fmt7(q.fee), fmt7(q.hf_after)
-    );
+    print_quote("quote at $0.245", &q);
     assert_eq!(q.hf, 1_0191530);
     assert_eq!(q.fee_bps, 132);
-    assert_eq!(q.amount, q.needed);
+    assert_eq!(q.amount, q.needed_amount);
+    assert_eq!(q.max_fee, q.amount * 132 / 10_000);
+    assert_eq!(q.suggested_fee, q.max_fee * 90 / 100);
 
     // Bounds, all refused before anything is armed.
-    let bound = q.needed * (10_000 + guard::NEEDED_SLACK_BPS) / 10_000;
-    let cases: [(&str, i128, GuardError); 5] = [
-        ("N3 amount 0", 0, GuardError::NonPositiveAmount),
-        ("amount -1", -1, GuardError::NonPositiveAmount),
-        ("N2 needed*1.01 + 1 stroop", bound + 1, GuardError::AboveNeeded),
-        ("above cap", CAP + 1, GuardError::AboveCap),
-        ("above balance - fee", 399 * S7, GuardError::InsufficientBalance),
+    let bound = q.needed_amount * (10_000 + guard::NEEDED_SLACK_BPS) / 10_000;
+    let cases: [(&str, i128, i128, GuardError); 7] = [
+        ("N3 amount 0", 0, 0, GuardError::NonPositiveAmount),
+        ("amount -1", -1, 0, GuardError::NonPositiveAmount),
+        ("N2 needed*1.01 + 1 stroop", bound + 1, 0, GuardError::AboveNeeded),
+        ("above cap", CAP + 1, 0, GuardError::AboveCap),
+        ("negative fee", q.amount, -1, GuardError::NegativeFee),
+        ("fee over bound (max_fee + 1)", q.amount, q.max_fee + 1, GuardError::FeeAboveBound),
+        ("amount + fee > balance", 399 * S7, 5 * S7, GuardError::InsufficientBalance),
     ];
-    for (label, amount, want) in cases {
-        let got = guard.try_rescue(&account, &keeper, &amount);
-        println!("[{label}] amount={} -> {:?} ({})", fmt7(amount), got, want as u32);
+    for (label, amount, fee, want) in cases {
+        let got = guard.try_rescue(&account, &keeper, &amount, &fee);
+        println!("[{label}] amount={} fee={} -> {:?} ({})", fmt7(amount), fmt7(fee), got, want as u32);
         assert_eq!(got.err(), Some(Ok(want)));
     }
     assert!(delegate.get_arm(&account).is_none());
@@ -572,9 +573,10 @@ fn design_a_keeper_amount_fee_and_attacks() {
     assert_code(&ev, 102, "8 unknown delegate");
 
     // 2. Rescue with the keeper's amount; keeper attaches two entries.
-    env.set_auths(&rescue_entries(&w, &r, &keeper, q.amount, q.fee));
+    let fee = q.suggested_fee;
+    env.set_auths(&rescue_entries(&w, &r, &keeper, q.amount, fee));
     let acct_before = w.usdc_balance(&account);
-    let report = guard.rescue(&account, &keeper, &q.amount);
+    let report = guard.rescue(&account, &keeper, &q.amount, &fee);
     let auths = env.auths();
     let expected = std::vec![
         (
@@ -601,7 +603,7 @@ fn design_a_keeper_amount_fee_and_attacks() {
                 function: AuthorizedFunction::Contract((
                     w.usdc.clone(),
                     Symbol::new(env, "transfer"),
-                    (account.clone(), keeper.clone(), q.fee).into_val(env),
+                    (account.clone(), keeper.clone(), fee).into_val(env),
                 )),
                 sub_invocations: std::vec![],
             },
@@ -615,15 +617,16 @@ fn design_a_keeper_amount_fee_and_attacks() {
         fmt7(report.hf_before), fmt7(report.hf_after), fmt7(report.repaid), report.fee_bps,
         fmt7(report.fee), fmt7(acct_before), fmt7(acct_after), fmt7(keeper_got)
     );
-    assert_eq!(keeper_got, q.fee); // F1 keeper gets the fee
-    assert_eq!(acct_before - acct_after, q.amount + q.fee);
+    assert_eq!(keeper_got, fee); // F1 keeper gets the fee it named
+    assert_eq!(report.fee, fee);
+    assert_eq!(acct_before - acct_after, q.amount + fee);
     assert!(report.hf_after >= TARGET || acct_after == 0);
     let arm = delegate.get_arm(&account).unwrap();
     assert!(arm.repay_used && arm.fee_used);
 
     // F4. A second fee transfer with the same (keeper, fee) is refused.
-    env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], fee_invocation(&w, &account, &keeper, q.fee))]);
-    let (res, ev) = expect_fail(env, "F4 second fee", || usdc.try_transfer(&account, &keeper, &q.fee));
+    env.set_auths(&[delegated_entry(&w, &account, &[&delegate_id], fee_invocation(&w, &account, &keeper, fee))]);
+    let (res, ev) = expect_fail(env, "F4 second fee", || usdc.try_transfer(&account, &keeper, &fee));
     assert!(res.is_err());
     assert_code(&ev, 218, "F4 second fee");
 
@@ -635,7 +638,7 @@ fn design_a_keeper_amount_fee_and_attacks() {
     assert!(res.is_err());
     assert_code(&ev, 203, "7 consumed arm");
     env.set_auths(&[]);
-    assert_eq!(guard.try_rescue(&account, &keeper, &(1 * S7)).err(), Some(Ok(GuardError::HfAboveTrigger)));
+    assert_eq!(guard.try_rescue(&account, &keeper, &(1 * S7), &0).err(), Some(Ok(GuardError::HfAboveTrigger)));
 
     // An outstanding, unused arm, simulated by mocking only the guard's auth of
     // `arm` (the real guard never leaves one behind).
@@ -792,7 +795,7 @@ fn keeper_quote_survives_10_ledgers_of_interest() {
 
     let q = guard.quote(&r.account);
     let d_rate_0 = w.pool().get_reserve(&w.usdc).data.d_rate;
-    let entries = rescue_entries(&w, &r, &keeper, q.amount, q.fee);
+    let entries = rescue_entries(&w, &r, &keeper, q.amount, q.suggested_fee);
 
     // 10 ledgers later (5 s each), interest accrues on the debt.
     env.ledger().with_mut(|l| {
@@ -803,25 +806,34 @@ fn keeper_quote_survives_10_ledgers_of_interest() {
     let d_rate_1 = w.pool().get_reserve(&w.usdc).data.d_rate;
     println!(
         "[drift] d_rate {} -> {}; needed {} -> {}; fee_bps {} -> {}; hf {} -> {}",
-        d_rate_0, d_rate_1, fmt7(q.needed), fmt7(q2.needed), q.fee_bps, q2.fee_bps, fmt7(q.hf), fmt7(q2.hf)
+        d_rate_0, d_rate_1, fmt7(q.needed_amount), fmt7(q2.needed_amount), q.fee_bps, q2.fee_bps, fmt7(q.hf), fmt7(q2.hf)
     );
     assert!(d_rate_1 > d_rate_0);
-    assert!(q2.needed > q.needed); // a guard-computed R would no longer match the old entry
+    assert!(q2.needed_amount > q.needed_amount); // a guard-computed R would no longer match the old entry
 
     env.set_auths(&entries);
-    let report = guard.rescue(&r.account, &keeper, &q.amount);
+    let report = guard.rescue(&r.account, &keeper, &q.amount, &q.suggested_fee);
     println!(
         "[drift] rescue with the old quote: OK, repaid {} fee {}, HF {} -> {}",
         fmt7(report.repaid), fmt7(report.fee), fmt7(report.hf_before), fmt7(report.hf_after)
     );
     assert_eq!(report.repaid, q.amount);
-    assert_eq!(report.fee, q.fee);
+    assert_eq!(report.fee, q.suggested_fee);
 }
 
-// ---------- known limitation: the fee is pinned in the auth entry ----------
+// ---------- keeper-named fee vs price ticks ----------
 
+fn print_quote(label: &str, q: &guard::RescueQuote) {
+    println!(
+        "[{label}] hf={} needed_amount={} amount={} fee_bps={} max_fee={} suggested_fee={} hf_after={}",
+        fmt7(q.hf), fmt7(q.needed_amount), fmt7(q.amount), q.fee_bps, fmt7(q.max_fee), fmt7(q.suggested_fee), fmt7(q.hf_after)
+    );
+}
+
+/// Last round this failed (fee pinned from a guard-computed curve). Now the
+/// keeper names the fee and a downtick only raises the bound.
 #[test]
-fn known_limitation_fee_pin_breaks_on_price_tick() {
+fn price_tick_down_suggested_fee_succeeds() {
     let w = blend_world();
     let env = &w.env;
     let r = rig(&w);
@@ -829,23 +841,84 @@ fn known_limitation_fee_pin_breaks_on_price_tick() {
     let keeper = Address::generate(env);
     w.set_xlm(0_2450000);
     let q = guard.quote(&r.account);
-    let entries = rescue_entries(&w, &r, &keeper, q.amount, q.fee);
+    print_quote("down: quote at $0.2450", &q);
+    let entries = rescue_entries(&w, &r, &keeper, q.amount, q.suggested_fee);
 
-    // A 0.04% oracle tick between simulation and inclusion.
-    w.set_xlm(0_2449000);
+    w.set_xlm(0_2449000); // -0.04% between simulation and inclusion
     let q2 = guard.quote(&r.account);
-    println!(
-        "[price tick] hf {} -> {}, fee_bps {} -> {}, fee for the same amount {} -> {}",
-        fmt7(q.hf), fmt7(q2.hf), q.fee_bps, q2.fee_bps, fmt7(q.fee), fmt7(q2.amount.min(q.amount) * q2.fee_bps / 10_000)
-    );
-    assert_ne!(q.fee_bps, q2.fee_bps);
+    print_quote("down: live at $0.2449", &q2);
+    assert!(q2.fee_bps > q.fee_bps);
 
     env.set_auths(&entries);
-    let (res, ev) = expect_fail(env, "price tick", || guard.try_rescue(&r.account, &keeper, &q.amount));
-    assert!(res.is_err());
-    for e in ev.iter().filter(|e| e.contains("Error(Auth")).take(3) {
-        println!("[price tick] diagnostic: {}", first_line(e));
-    }
+    let report = guard.rescue(&r.account, &keeper, &q.amount, &q.suggested_fee);
+    println!(
+        "[down] rescue OK: repaid {} fee {} (bound now {} bps), HF {} -> {}",
+        fmt7(report.repaid), fmt7(report.fee), report.fee_bps, fmt7(report.hf_before), fmt7(report.hf_after)
+    );
+    assert_eq!(report.fee, q.suggested_fee);
+    assert_eq!(TokenClient::new(env, &w.usdc).balance(&keeper), q.suggested_fee);
+}
+
+/// An uptick lowers the bound: the old max_fee is refused, the suggested fee clears.
+#[test]
+fn price_tick_up_old_max_fee_refused_suggested_fee_succeeds() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = rig(&w);
+    let guard = GuardClient::new(env, &r.guard);
+    let keeper = Address::generate(env);
+    w.set_xlm(0_2450000);
+    let q = guard.quote(&r.account);
+    print_quote("up: quote at $0.2450", &q);
+
+    w.set_xlm(0_2451000); // +0.04%
+    let q2 = guard.quote(&r.account);
+    print_quote("up: live at $0.2451", &q2);
+    let live_max = q.amount * q2.fee_bps / 10_000;
+    assert!(q2.fee_bps < q.fee_bps);
+    assert!(q.max_fee > live_max && q.suggested_fee <= live_max);
+
+    env.set_auths(&rescue_entries(&w, &r, &keeper, q.amount, q.max_fee));
+    let refused = guard.try_rescue(&r.account, &keeper, &q.amount, &q.max_fee);
+    println!("[up] old max_fee {} vs live bound {} -> {:?}", fmt7(q.max_fee), fmt7(live_max), refused);
+    assert_eq!(refused.err(), Some(Ok(GuardError::FeeAboveBound)));
+
+    env.set_auths(&rescue_entries(&w, &r, &keeper, q.amount, q.suggested_fee));
+    let report = guard.rescue(&r.account, &keeper, &q.amount, &q.suggested_fee);
+    println!(
+        "[up] suggested_fee {} -> OK, repaid {}, HF {} -> {}",
+        fmt7(report.fee), fmt7(report.repaid), fmt7(report.hf_before), fmt7(report.hf_after)
+    );
+    assert_eq!(report.fee, q.suggested_fee);
+}
+
+/// A keeper may waive the fee: one auth entry, no fee transfer.
+#[test]
+fn zero_fee_single_entry_succeeds() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = rig(&w);
+    let guard = GuardClient::new(env, &r.guard);
+    let keeper = Address::generate(env);
+    w.set_xlm(0_2450000);
+    let q = guard.quote(&r.account);
+
+    let entries = rescue_entries(&w, &r, &keeper, q.amount, 0);
+    assert_eq!(entries.len(), 1);
+    env.set_auths(&entries);
+    let before = w.usdc_balance(&r.account);
+    let report = guard.rescue(&r.account, &keeper, &q.amount, &0);
+    let auths = env.auths();
+    println!(
+        "[fee 0] entries built: {}, authorizations used: {}, repaid {}, HF {} -> {}",
+        entries.len(), auths.len(), fmt7(report.repaid), fmt7(report.hf_before), fmt7(report.hf_after)
+    );
+    assert_eq!(auths.len(), 1);
+    assert_eq!(report.fee, 0);
+    assert_eq!(before - w.usdc_balance(&r.account), q.amount);
+    assert_eq!(TokenClient::new(env, &w.usdc).balance(&keeper), 0);
+    let arm = RescueDelegateClient::new(env, &r.delegate).get_arm(&r.account).unwrap();
+    assert!(arm.repay_used && !arm.fee_used && arm.fee == 0);
 }
 
 // ---------- item 4: i128-scale balances ----------
@@ -943,7 +1016,7 @@ fn i128_scale_positions_give_typed_error_not_panic() {
     env.set_auths(&[]);
 
     let q = guard.try_quote(&account);
-    let res = guard.try_rescue(&account, &Address::generate(&env), &(100 * S7));
+    let res = guard.try_rescue(&account, &Address::generate(&env), &(100 * S7), &0);
     println!("[i128 scale] quote -> {q:?}; rescue -> {res:?}");
     assert_eq!(q.err(), Some(Ok(GuardError::MathOverflow)));
     assert_eq!(res.err(), Some(Ok(GuardError::MathOverflow)));

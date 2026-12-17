@@ -49,6 +49,8 @@ const REFINE_STEPS: u32 = 16;
 /// 100 bps = 1%: absorbs drift between the keeper's quote and inclusion while
 /// keeping an over-repay bounded.
 pub const NEEDED_SLACK_BPS: i128 = 100;
+/// `quote` suggests this share of the current max fee (see `RescueQuote`).
+pub const SUGGESTED_FEE_PCT: i128 = 90;
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,16 +71,33 @@ pub struct AccountConfig {
 }
 
 /// Read-only helper for keepers. HF values with 7 decimals.
-/// `needed`: repay that brings HF to target (uncapped). `amount`: suggested repay,
-/// min(needed, cap, what the balance can pay including the fee). `fee` is for `amount`.
+///
+/// - `needed_amount`: repay that brings HF to the account's target (uncapped).
+/// - `amount`: suggested repay, min(needed_amount, cap, what the balance can pay
+///   including `max_fee`).
+/// - `fee_bps`, `max_fee`: the curve at the HF measured now, and the largest fee
+///   `rescue` would accept for `amount` right now.
+/// - `suggested_fee`: `SUGGESTED_FEE_PCT` (90%) of `max_fee`, rounded down.
+///
+/// Why bid under the max: the keeper's auth entry pins the fee it names, and
+/// `rescue` re-checks it against `amount * fee_bps(hf_now) / 10000` at inclusion.
+/// A price downtick lowers HF and raises that bound, so any bid survives it. A
+/// price uptick raises HF and lowers the bound; a bid at the old `max_fee` is
+/// then refused (`FeeAboveBound`), while a bid with headroom still clears.
+/// The headroom is 10% of the current bps, so it shrinks toward the trigger.
+/// With the default curve (175 bps over trigger minus 1.0000100) and trigger
+/// 1.05: at HF 1.019 (132 bps) it absorbs about a 0.36% collateral price uptick;
+/// near the trigger (25 bps) only about 0.07%. An uptick that lifts HF to the
+/// trigger ends the rescue anyway (`HfAboveTrigger`).
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RescueQuote {
     pub hf: i128,
-    pub needed: i128,
+    pub needed_amount: i128,
     pub amount: i128,
     pub fee_bps: i128,
-    pub fee: i128,
+    pub max_fee: i128,
+    pub suggested_fee: i128,
     pub hf_after: i128,
 }
 
@@ -111,6 +130,8 @@ pub enum GuardError {
     AboveNeeded = 312,
     MathOverflow = 313,
     MathDivByZero = 314,
+    NegativeFee = 315,
+    FeeAboveBound = 316,
 }
 
 impl From<HealthError> for GuardError {
@@ -171,21 +192,23 @@ impl Guard {
         if hf7 >= acfg.trigger {
             return Err(GuardError::HfAboveTrigger);
         }
-        let needed = snap.needed(&ev, &acfg)?;
+        let needed_amount = snap.needed(&ev, &acfg)?;
         let bps = fee::fee_bps(hf7, acfg.trigger);
         let balance = TokenClient::new(&env, &cfg.debt_asset).balance(&account);
         let affordable = max_affordable(balance, bps)?;
-        let amount = needed.min(acfg.cap).min(affordable);
+        let amount = needed_amount.min(acfg.cap).min(affordable);
         if amount <= 0 {
             return Err(GuardError::NothingToRepay);
         }
-        let fee = fee::fee_for(amount, bps).ok_or(GuardError::MathOverflow)?;
+        let max_fee = fee::fee_for(amount, bps).ok_or(GuardError::MathOverflow)?;
+        let suggested_fee = max_fee.checked_mul(SUGGESTED_FEE_PCT).ok_or(GuardError::MathOverflow)? / 100;
         let hf_after = to7(snap.hf_after_repay(&ev, amount)?, ev.os)?;
-        Ok(RescueQuote { hf: hf7, needed, amount, fee_bps: bps, fee, hf_after })
+        Ok(RescueQuote { hf: hf7, needed_amount, amount, fee_bps: bps, max_fee, suggested_fee, hf_after })
     }
 
-    /// Permissionless conditional rescue with a keeper-chosen amount.
-    pub fn rescue(env: Env, account: Address, keeper: Address, amount: i128) -> Result<RescueReport, GuardError> {
+    /// Permissionless conditional rescue with a keeper-chosen amount and a
+    /// keeper-named fee. HF is always measured here, never taken from the caller.
+    pub fn rescue(env: Env, account: Address, keeper: Address, amount: i128, fee: i128) -> Result<RescueReport, GuardError> {
         let cfg = config(&env);
         let acfg = account_cfg(&env, &account)?;
 
@@ -202,11 +225,19 @@ impl Guard {
         if amount > acfg.cap {
             return Err(GuardError::AboveCap);
         }
+        if fee < 0 {
+            return Err(GuardError::NegativeFee);
+        }
+        // The fee bound comes from HF measured above, from live positions and
+        // the oracle, before the pool is on the stack.
         let bps = fee::fee_bps(hf7, acfg.trigger);
-        let fee = fee::fee_for(amount, bps).ok_or(GuardError::MathOverflow)?;
+        let max_fee = fee::fee_for(amount, bps).ok_or(GuardError::MathOverflow)?;
+        if fee > max_fee {
+            return Err(GuardError::FeeAboveBound);
+        }
         let balance = TokenClient::new(&env, &cfg.debt_asset).balance(&account);
-        let spendable = balance.checked_sub(fee).ok_or(GuardError::MathOverflow)?;
-        if amount > spendable {
+        let total = amount.checked_add(fee).ok_or(GuardError::MathOverflow)?;
+        if total > balance {
             return Err(GuardError::InsufficientBalance);
         }
         let needed = snap.needed(&ev, &acfg)?;
