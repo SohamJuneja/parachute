@@ -70,6 +70,8 @@ export function createKey(name: string): Keypair {
 
 // ---------- state ----------
 
+export type UserRecord = { account: string; owner: string; delegate: string | null; guard: Record<string, string> | null };
+
 export type Deployment = {
   network: { rpc: string; passphrase: string };
   runId: string;
@@ -81,7 +83,9 @@ export type Deployment = {
   /** wasm hash each contract was deployed with */
   deployedWasm: Record<string, string>;
   contracts: Record<string, string>;
-  users: Record<string, { account: string; owner: string; delegate: string | null; guard: Record<string, string> | null }>;
+  users: Record<string, UserRecord>;
+  /** The latest `npm run demo` accounts (fresh each run). */
+  demo?: { id: string; mode: string; startedAt: string; users: Record<string, UserRecord> };
   txs: Record<string, string>;
   done: Record<string, boolean>;
 };
@@ -313,3 +317,39 @@ export async function accountExists(g: string): Promise<boolean> {
 }
 
 export const nativeSac = (): string => Asset.native().contractId(PASSPHRASE);
+
+/** Deploys `wasmHashHex` from `deployer` with `salt` unless that contract already exists. */
+export async function deployContract(
+  deployer: Keypair,
+  wasmHashHex: string,
+  salt: Buffer,
+  args: xdr.ScVal[],
+  label: string,
+): Promise<{ id: string; hash?: string }> {
+  const id = contractIdFor(deployer.publicKey(), salt);
+  if (await contractExists(id)) return { id };
+  const op = Operation.createCustomContract({
+    address: new Address(deployer.publicKey()),
+    wasmHash: Buffer.from(wasmHashHex, "hex"),
+    salt,
+    constructorArgs: args,
+  });
+  const r = await invokeOp(deployer, op, label);
+  return { id, hash: r.hash };
+}
+
+/** A Blend `Request` struct (pool/src/pool/actions.rs:12-18). */
+export const request = (type: number, asset: string, amount: bigint): xdr.ScVal =>
+  sv.struct({ address: sv.addr(asset), amount: sv.i128(amount), request_type: sv.u32(type) });
+
+/** Blend request types (pool/src/pool/actions.rs:23-34). */
+export const REQ = {
+  SUPPLY: 0,
+  WITHDRAW: 1,
+  SUPPLY_COLLATERAL: 2,
+  WITHDRAW_COLLATERAL: 3,
+  BORROW: 4,
+  REPAY: 5,
+  FILL_USER_LIQUIDATION: 6,
+  DELETE_LIQUIDATION: 9,
+} as const;

@@ -72,6 +72,7 @@ export class ErrorNamer {
     add(c.demo_oracle, "demo_oracle", ORACLE);
     add(c.mock_comet, "mock_comet", COMET);
     for (const [name, u] of Object.entries(st.users)) add(u.account, `${name} account`, ACCOUNT);
+    for (const [name, u] of Object.entries(st.demo?.users ?? {})) add(u.account, `demo ${name} account`, ACCOUNT);
     for (const [name, a] of Object.entries(st.assets)) add(a.sac, `${name} SAC`, SAC);
   }
 

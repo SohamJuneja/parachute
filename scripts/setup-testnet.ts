@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "no
 import { join } from "node:path";
 import { Address, Asset, Keypair, Operation } from "@stellar/stellar-sdk";
 import { ensureFreshPrices, PUSD_PRICE, printHealth, XLM_PRICE_0 } from "./lib/demo.ts";
+import { ensureLiquidatorFunded } from "./lib/funding.ts";
 import {
   accountExists,
   accountOwnerSigner,
@@ -296,6 +297,10 @@ async function main(): Promise<void> {
     ]);
     record(st, "lender_supply", r.hash);
   });
+
+  // ---------- liquidator ----------
+  // The liquidator pays auction bids in PUSD (keeper/src/liquidation.ts).
+  await ensureLiquidatorFunded(st, keys.issuer, keys.liquidator);
 
   // ---------- user positions ----------
   const users = [

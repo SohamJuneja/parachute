@@ -115,5 +115,28 @@
     "backstop_deposit": true,
     "lender_supply": true
   },
-  "updatedAt": "2026-12-17T19:33:49.804Z"
+  "updatedAt": "2026-12-18T07:46:14.970Z",
+  "demo": {
+    "id": "mxsooq5k",
+    "mode": "full",
+    "startedAt": "2026-12-18T07:45:34.663Z",
+    "users": {
+      "protected": {
+        "account": "CCIIGEFEHHUSKA5SDCASWRVZEJY4X6WAPUHEK2LPWQFY67HQLWJFZ77T",
+        "owner": "GAYBAHWR4NB5NWDHRCQYFGUEIRA7N6GIUW2WEYX4IVZ5YUUUFALYB4ZU",
+        "delegate": "CAGYUZD3HTUJ4HYWANIBP5CUMT7ZGZRI25SBD4VO6K4VN5QD3BMBY5XQ",
+        "guard": {
+          "trigger": "10500000",
+          "target": "11500000",
+          "cap": "5000000000"
+        }
+      },
+      "twin": {
+        "account": "CDWQIPTMHPFPTOWF5AIV4UCDWAW5CD6JD27LH5SNHMSJGPCDU5EXIXEF",
+        "owner": "GA5QXI2NF6RNQ2V5MJ5YGYPCXRFQVNNJKK3LVJ45TXSZRT3EJLPNTHJG",
+        "delegate": null,
+        "guard": null
+      }
+    }
+  }
 }

@@ -14,7 +14,11 @@
     "price": "node scripts/price.ts",
     "typecheck": "tsc -p tsconfig.json",
     "keeper": "node keeper/src/keeper.ts",
-    "ledger-time": "node scripts/ledger-time.ts"
+    "ledger-time": "node scripts/ledger-time.ts",
+    "test": "node --test keeper/src/auction.test.ts",
+    "liquidator": "node keeper/src/liquidator.ts",
+    "demo": "node scripts/demo.ts",
+    "demo:full": "node scripts/demo.ts --full"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.4.0"
