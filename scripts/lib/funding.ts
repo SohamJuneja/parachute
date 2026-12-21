@@ -41,16 +41,26 @@ export function ensureLiquidatorFunded(st: Deployment, issuer: Keypair, liquidat
   return ensurePusd(st, issuer, liquidator, "liquidator", LIQUIDATOR_MIN, LIQUIDATOR_TARGET);
 }
 
-/**
- * Each demo run borrows 2 x 1,710 PUSD from the pool and leaves it borrowed.
- * When the pool holds less than `min` PUSD, the lender supplies `add` more.
- */
-export async function ensurePoolLiquidity(st: Deployment, issuer: Keypair, lender: Keypair, min = 8_000n * S7, add = 20_000n * S7): Promise<void> {
+/** PUSD the lender keeps supplied to the pool. Each demo run (CLI or web) borrows 2 x 1,710 PUSD and leaves it borrowed. */
+export const POOL_LIQUIDITY_TARGET = 5_000_000n * S7;
+/** Top up when the pool's PUSD cash falls below this. */
+export const POOL_LIQUIDITY_FLOOR = 1_000_000n * S7;
+
+/** When the pool holds less than `floor` PUSD, the lender supplies enough to bring it back to `target`. */
+export async function ensurePoolLiquidity(
+  st: Deployment,
+  issuer: Keypair,
+  lender: Keypair,
+  floor = POOL_LIQUIDITY_FLOOR,
+  target = POOL_LIQUIDITY_TARGET,
+): Promise<string | undefined> {
   const pool = st.contracts.pool!;
   const cash = (await pusdBalance(st, pool)) ?? 0n;
-  if (cash >= min) return;
+  if (cash >= floor) return undefined;
+  const add = target - cash;
   await ensurePusd(st, issuer, lender, "lender", add, add);
   const me = lender.publicKey();
   const r = await invoke(lender, pool, "submit", [sv.addr(me), sv.addr(me), sv.addr(me), sv.vec([request(REQ.SUPPLY, st.assets.pusd!.sac, add)])]);
   log(`  pool held ${fmt7(cash)} PUSD; lender supplied ${fmt7(add)}: ${txLink(r.hash)}`);
+  return r.hash;
 }

@@ -9,9 +9,9 @@
 // and back to $0.30, and the script prints both accounts' equity.
 
 import type { Keypair } from "@stellar/stellar-sdk";
-import { type AuctionData, type FillQuote, mulCeil, mulFloor, quoteFill, firstProfitable, SCALAR_12, SCALAR_7, usd, type Market } from "../keeper/src/auction.ts";
+import { type AuctionData, quoteFill, firstProfitable, usd } from "../keeper/src/auction.ts";
 import { Liquidator, minProfitFromEnv, type Filled, printFill, fmtTokens } from "../keeper/src/liquidation.ts";
-import { equity, healthFactor, readMarket, readPositions } from "../keeper/src/market.ts";
+import { equity, equityAfterFill, healthFactor, readMarket, readPositions } from "../keeper/src/market.ts";
 import { Keeper, type RescueResult, type Watched } from "../keeper/src/rescuer.ts";
 import { ensureFreshPrices, parse7 } from "./lib/demo.ts";
 import { ensureLiquidatorFunded, ensurePoolLiquidity } from "./lib/funding.ts";
@@ -197,7 +197,7 @@ async function main(): Promise<void> {
   } else {
     const tp = await readPositions(st, A, twin.account);
     for (const q of proj) {
-      const e = projectEquity(BigInt(tp.collateral["0"] ?? 0n), BigInt(tp.liabilities["1"] ?? 0n), now.twin.pusdBalance, now.twin.walletXlm, auction, q, mEnd, XLM, PUSD, p030);
+      const e = equityAfterFill(BigInt(tp.collateral["0"] ?? 0n), BigInt(tp.liabilities["1"] ?? 0n), now.twin.pusdBalance, now.twin.walletXlm, q, mEnd, XLM, PUSD, p030);
       rows.push([`twin (fill projected at k=${q.k})`, start.twin.equity, e.equity, e.xlm]);
     }
   }
@@ -218,27 +218,6 @@ async function main(): Promise<void> {
         "and its owner cancelled the auction after the recovery. Run `npm run demo:full` to watch a real fill (about 15 more minutes).",
     );
   }
-}
-
-/** Twin equity at `price` if the auction is filled as `q` (positions minus lot and bid). */
-function projectEquity(
-  bXlm: bigint,
-  dPusd: bigint,
-  pusdBalance: bigint,
-  walletXlm: bigint,
-  _a: AuctionData,
-  q: FillQuote,
-  m: Market,
-  XLM: string,
-  PUSD: string,
-  price: bigint,
-): { equity: bigint; xlm: bigint } {
-  const b = bXlm - (q.lot[XLM] ?? 0n);
-  const d = dPusd - (q.bid[PUSD] ?? 0n);
-  const xlm = mulFloor(b, m.bRate[XLM]!, SCALAR_12);
-  const coll = mulFloor(xlm, price, SCALAR_7);
-  const liab = mulCeil(mulCeil(d, m.dRate[PUSD]!, SCALAR_12), m.price[PUSD]!, SCALAR_7);
-  return { equity: coll + pusdBalance - liab, xlm: xlm + walletXlm };
 }
 
 main().catch((e) => {

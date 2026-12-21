@@ -23,3 +23,6 @@ contracts/**/test_snapshots/
 
 # Testnet keys written by scripts/setup-testnet.ts (secret seeds)
 .keys/
+
+# Web build output
+web/dist/

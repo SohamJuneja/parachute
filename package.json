@@ -7,18 +7,23 @@
     "node": ">=22.18"
   },
   "workspaces": [
-    "keeper"
+    "keeper",
+    "packages/core",
+    "web"
   ],
   "scripts": {
     "setup:testnet": "node scripts/setup-testnet.ts",
     "price": "node scripts/price.ts",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
     "keeper": "node keeper/src/keeper.ts",
     "ledger-time": "node scripts/ledger-time.ts",
-    "test": "node --test keeper/src/auction.test.ts",
+    "test": "node --test packages/core/src/auction.test.ts",
     "liquidator": "node keeper/src/liquidator.ts",
     "demo": "node scripts/demo.ts",
-    "demo:full": "node scripts/demo.ts --full"
+    "demo:full": "node scripts/demo.ts --full",
+    "web:dev": "npm run dev -w web",
+    "web:build": "npm run build -w web",
+    "web:e2e": "npm run e2e -w web"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.4.0"

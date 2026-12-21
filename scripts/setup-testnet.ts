@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "no
 import { join } from "node:path";
 import { Address, Asset, Keypair, Operation } from "@stellar/stellar-sdk";
 import { ensureFreshPrices, PUSD_PRICE, printHealth, XLM_PRICE_0 } from "./lib/demo.ts";
-import { ensureLiquidatorFunded } from "./lib/funding.ts";
+import { ensureLiquidatorFunded, ensurePoolLiquidity, POOL_LIQUIDITY_TARGET } from "./lib/funding.ts";
 import {
   accountExists,
   accountOwnerSigner,
@@ -61,7 +61,7 @@ type KeyName = (typeof KEY_NAMES)[number];
 const COLLATERAL = 10_000n * S7; // XLM
 const BORROW = 1_710n * S7; // PUSD
 const KEEP = 400n * S7; // PUSD left in each account
-const LENDER_SUPPLY = 20_000n * S7; // 2 x 1,710 / 20,000 = 17.1% utilization, the spike's 1,710 / 10,000
+const LENDER_SUPPLY = POOL_LIQUIDITY_TARGET; // 5,000,000 PUSD, so thousands of demo runs (3,420 PUSD borrowed each) never drain the pool
 const LP_DEPOSIT = 20_000n * S7;
 const TRIGGER = 10_500_000n; // 1.05
 const TARGET = 11_500_000n; // 1.15
@@ -288,7 +288,7 @@ async function main(): Promise<void> {
     for (const kp of [lender, keys.user_owner, keys.twin_owner]) {
       await classic(kp, [Operation.changeTrust({ asset: pusd })], `trust PUSD ${kp.publicKey().slice(0, 6)}`);
     }
-    await classic(keys.issuer, [Operation.payment({ destination: lender.publicKey(), asset: pusd, amount: "20000" })], "mint PUSD to lender");
+    await classic(keys.issuer, [Operation.payment({ destination: lender.publicKey(), asset: pusd, amount: fmt7(LENDER_SUPPLY) })], "mint PUSD to lender");
     const r = await invoke(lender, pool, "submit", [
       sv.addr(lender.publicKey()),
       sv.addr(lender.publicKey()),
@@ -297,6 +297,8 @@ async function main(): Promise<void> {
     ]);
     record(st, "lender_supply", r.hash);
   });
+  // Pools set up before the 5,000,000 target get topped up to it once.
+  await ensurePoolLiquidity(st, keys.issuer, keys.lender);
 
   // ---------- liquidator ----------
   // The liquidator pays auction bids in PUSD (keeper/src/liquidation.ts).

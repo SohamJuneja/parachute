@@ -1,0 +1,13 @@
+{
+  "name": "@parachute/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "17.4.0",
+    "buffer": "^6.0.3"
+  }
+}

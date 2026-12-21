@@ -1,0 +1,264 @@
+import type { ReactNode } from "react";
+import { type Card, type DemoState, EXPLORER, fmt, FULL_RUN, type LogEntry, STEPS, st } from "./demo/engine.ts";
+
+const HF_MIN = 0.8;
+const HF_MAX = 1.6;
+const TRIGGER = 1.05;
+
+export function hfClass(hf: number): "red" | "amber" | "green" {
+  if (hf < 1) return "red";
+  if (hf < TRIGGER) return "amber";
+  return "green";
+}
+
+/** Semicircle gauge from HF 0.8 to 1.6 with marks at 1.00 (liquidation) and 1.05 (trigger). */
+export function Gauge({ hf }: { hf: number | null }) {
+  const r = 84;
+  const cx = 100;
+  const cy = 100;
+  const toAngle = (v: number) => Math.PI * (1 - (Math.min(Math.max(v, HF_MIN), HF_MAX) - HF_MIN) / (HF_MAX - HF_MIN));
+  const point = (v: number, rad = r) => [cx + rad * Math.cos(toAngle(v)), cy - rad * Math.sin(toAngle(v))] as const;
+  const arc = (from: number, to: number) => {
+    const [x1, y1] = point(from);
+    const [x2, y2] = point(to);
+    return `M ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2}`;
+  };
+  const noDebt = hf !== null && hf > 1000;
+  const cls = hf === null || noDebt ? "idle" : hfClass(hf);
+  const tick = (v: number, label: string, inside = false) => {
+    const [x1, y1] = point(v, r - 13);
+    const [x2, y2] = point(v, r + 7);
+    const [tx, ty] = point(v, inside ? r - 24 : r + 19);
+    return (
+      <g className="tick" key={label}>
+        <line x1={x1} y1={y1} x2={x2} y2={y2} />
+        <text x={tx} y={ty} textAnchor="middle">
+          {label}
+        </text>
+      </g>
+    );
+  };
+  return (
+    <svg className={`gauge ${cls}`} viewBox="0 -8 200 122" role="img" aria-label={`health factor ${hf === null ? "unknown" : hf.toFixed(3)}`}>
+      <path className="track" d={arc(HF_MIN, HF_MAX)} />
+      {hf !== null && !noDebt && <path className="fill" d={arc(HF_MIN, hf)} />}
+      {tick(1, "1.00", true)}
+      {tick(TRIGGER, "1.05")}
+      <text className="value" x={cx} y={cy - 12} textAnchor="middle">
+        {hf === null ? "-" : noDebt ? "no debt" : hf.toFixed(3)}
+      </text>
+      <text className="caption" x={cx} y={cy + 8} textAnchor="middle">
+        health factor
+      </text>
+    </svg>
+  );
+}
+
+const hfNum = (v: bigint) => Number(v) / 1e7;
+
+export function AccountCard(props: {
+  title: string;
+  subtitle: string;
+  card: Card | null;
+  account: string | null;
+  note: ReactNode;
+  projection?: { k: number; xlmHeld: bigint; equity: bigint } | null;
+}) {
+  const { card } = props;
+  const hf = card ? hfNum(card.hf) : null;
+  const tone = hf === null || hf > 1000 ? "" : hfClass(hf);
+  return (
+    <section className={`card ${tone}`} data-testid={`card-${props.title.toLowerCase()}`}>
+      <header>
+        <h2>{props.title}</h2>
+        <span className="sub">{props.subtitle}</span>
+      </header>
+      <Gauge hf={hf} />
+      <dl className="stats">
+        <div>
+          <dt>XLM held</dt>
+          <dd>{card ? fmt.num(card.xlmHeld) : "-"}</dd>
+        </div>
+        <div>
+          <dt>Debt (PUSD)</dt>
+          <dd>{card ? fmt.num(card.debt) : "-"}</dd>
+        </div>
+        <div>
+          <dt>Reserve (PUSD)</dt>
+          <dd>{card ? fmt.num(card.reserve) : "-"}</dd>
+        </div>
+        <div>
+          <dt>Equity</dt>
+          <dd>{card ? fmt.usd(card.equity) : "-"}</dd>
+        </div>
+      </dl>
+      <p className="note">{props.note}</p>
+      {props.projection && (
+        <p className="projected">
+          <span className="tag">projection</span> filled at k = {props.projection.k}: {fmt.num(props.projection.xlmHeld)} XLM, equity {fmt.usd(props.projection.equity)}
+        </p>
+      )}
+      <p className="acct">
+        {props.account ? (
+          <a href={`${EXPLORER}/contract/${props.account}`} target="_blank" rel="noreferrer">
+            {props.account.slice(0, 6)}...{props.account.slice(-6)}
+          </a>
+        ) : (
+          "account not opened yet"
+        )}
+      </p>
+    </section>
+  );
+}
+
+export function PriceStrip({ s }: { s: DemoState }) {
+  const current = s.active ?? (s.done > 0 ? s.done - 1 : null);
+  return (
+    <ol className="strip" aria-label="XLM price path">
+      {STEPS.map((step, i) => {
+        const state = i === s.active ? "active" : i < s.done ? "done" : "todo";
+        return (
+          <li key={step.id} className={`${state} ${i === current ? "current" : ""}`}>
+            <span className="price">{fmt.price(step.price)}</span>
+            <span className="label">{step.label}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+export function KeeperPanel({ s, txUrl }: { s: DemoState; txUrl: (h: string) => string }) {
+  return (
+    <aside className="keeper" data-testid="keeper">
+      <h2>You are the keeper</h2>
+      <p className="muted">Anyone can pull the cord. The guard only lets it open when the chain says the loan is falling, and pays the fee from the loan's own reserve.</p>
+      <dl>
+        <dt>Keeper address</dt>
+        <dd className="mono">
+          {s.keeper ? (
+            <a href={`${EXPLORER}/account/${s.keeper}`} target="_blank" rel="noreferrer">
+              {s.keeper.slice(0, 6)}...{s.keeper.slice(-6)}
+            </a>
+          ) : (
+            "generated when the run starts"
+          )}
+        </dd>
+        <dt>Fee earned this run</dt>
+        <dd className="mono big">{s.feeEarned > 0n ? `${fmt.num(s.feeEarned, 4)} PUSD` : "0 PUSD"}</dd>
+        <dt>Rescue transaction</dt>
+        <dd className="mono">
+          {s.rescueHash ? (
+            <a href={txUrl(s.rescueHash)} target="_blank" rel="noreferrer">
+              {s.rescueHash.slice(0, 10)}...
+            </a>
+          ) : (
+            "not yet"
+          )}
+        </dd>
+      </dl>
+    </aside>
+  );
+}
+
+export function ResultBanner({ s }: { s: DemoState }) {
+  const r = s.result;
+  if (!r) {
+    return (
+      <section className="result pending" data-testid="result">
+        <p>Run the crash to see what each loan has left when XLM comes back to $0.30.</p>
+      </section>
+    );
+  }
+  const [first, full] = r.projections;
+  return (
+    <section className="result" data-testid="result">
+      <div className="side">
+        <h3>Protected</h3>
+        <p className="figure">{fmt.usd(r.protectedChange)}</p>
+        <p className="muted">Equity change from the start, realised live on testnet: the rescue fee is the only cost. It still holds all 10,000 XLM.</p>
+      </div>
+      <div className="side">
+        <h3>
+          Unprotected <span className="tag">projection</span>
+        </h3>
+        {first && full ? (
+          <>
+            <p className="figure red">
+              {fmt.usd(first.change)} <span className="at">at k = {first.k}</span>
+            </p>
+            <p className="figure red small">
+              {fmt.usd(full.change)} <span className="at">at k = {full.k}</span>
+            </p>
+            <p className="muted">
+              Projected with Blend's auction math on this run's live auction: k = {first.k} is the first block a liquidator profits, k = 200 is the full discount. It
+              would have sold {fmt.num(first.quote.lot[st.assets.xlm!.sac] ?? 0n, 0)} to {fmt.num(full.quote.lot[st.assets.xlm!.sac] ?? 0n, 0)} XLM at $0.225.
+            </p>
+          </>
+        ) : (
+          <p className="muted">No auction was open on this run, so there is nothing to project.</p>
+        )}
+        <p className="realised">
+          Realised in our full run: {FULL_RUN.change} (k = {FULL_RUN.k}){" "}
+          <a href={`${EXPLORER}/tx/${FULL_RUN.hash}`} target="_blank" rel="noreferrer">
+            fill tx
+          </a>
+        </p>
+      </div>
+    </section>
+  );
+}
+
+export function EventLog({ log, startedAt, txUrl }: { log: LogEntry[]; startedAt: number | null; txUrl: (h: string) => string }) {
+  return (
+    <section className="log" data-testid="log">
+      <h2>Event log</h2>
+      {log.length === 0 ? (
+        <p className="muted">Every transaction appears here with a link to stellar.expert.</p>
+      ) : (
+        <ol>
+          {log.map((e) => (
+            <li key={e.id} className={e.kind}>
+              <span className="t">{startedAt ? `+${((e.at - startedAt) / 1000).toFixed(1)}s` : ""}</span>
+              <span className="text">{e.text}</span>
+              {e.hash && (
+                <a className="txlink" href={txUrl(e.hash)} target="_blank" rel="noreferrer">
+                  tx {e.hash.slice(0, 8)}
+                </a>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+export function Footnote() {
+  return (
+    <section className="footnote">
+      <h2>What is real here</h2>
+      <ul>
+        <li>
+          Real Blend v2.0.0 contracts on Stellar testnet (pool{" "}
+          <a href={`${EXPLORER}/contract/${st.contracts.pool}`} target="_blank" rel="noreferrer">
+            {st.contracts.pool!.slice(0, 6)}
+          </a>
+          ), plus the Parachute guard and rescue delegate.
+        </li>
+        <li>The price comes from a demo oracle that anyone can move. That is how this page crashes XLM.</li>
+        <li>PUSD is a testnet asset that stands in for USDC.</li>
+        <li>
+          The unprotected fill is projected in the browser with the same auction mirror the CLI uses; a real fill needs about 15 minutes of ledgers.{" "}
+          <a href={`${EXPLORER}/tx/${FULL_RUN.hash}`} target="_blank" rel="noreferrer">
+            Our full run filled one for real.
+          </a>
+        </li>
+        <li>
+          The oracle is shared. Before each step this page re-sets the price it expects and re-checks it, but another visitor can still move it in the middle of a step.
+        </li>
+        <li>Keys are generated in this tab and funded by friendbot. Nothing is stored.</li>
+      </ul>
+    </section>
+  );
+}
