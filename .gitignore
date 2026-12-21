@@ -26,3 +26,6 @@ contracts/**/test_snapshots/
 
 # Web build output
 web/dist/
+
+# Per-run testnet state (demo accounts, setup users, tx log); the static infra is deployments/testnet.json
+deployments/.demo-state.json

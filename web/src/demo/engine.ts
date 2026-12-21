@@ -17,6 +17,8 @@
 
 import {
   type Deployment,
+  type StaticDeployment,
+  mergeDeployment,
   type FillQuote,
   Keeper,
   Liquidator,
@@ -54,7 +56,8 @@ import {
 import { Keypair, Networks } from "@stellar/stellar-sdk";
 import deploymentJson from "../../../deployments/testnet.json";
 
-export const st = deploymentJson as unknown as Deployment;
+// The static infra file only (deployments/testnet.json); per-run state never reaches the web build.
+export const st: Deployment = mergeDeployment(deploymentJson as StaticDeployment);
 const XLM = st.assets.xlm!.sac;
 const PUSD = st.assets.pusd!.sac;
 const POOL = st.contracts.pool!;

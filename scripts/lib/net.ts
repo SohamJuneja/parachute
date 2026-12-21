@@ -20,7 +20,10 @@ export const PASSPHRASE = Networks.TESTNET;
 export const EXPLORER = "https://stellar.expert/explorer/testnet";
 
 export const KEYS_DIR = join(ROOT, ".keys");
+/** Static infra, committed (contracts, assets, wasm hashes, admin/issuer/lender public keys). */
 export const STATE_FILE = join(ROOT, "deployments", "testnet.json");
+/** Per-run state, gitignored: setup's user accounts, demo accounts, bot keys' public addresses, tx log, setup step flags. */
+export const LOCAL_STATE_FILE = join(ROOT, "deployments", ".demo-state.json");
 
 export const log = (msg: string): void => console.log(`[${new Date().toISOString().slice(11, 19)}] ${msg}`);
 
@@ -50,13 +53,31 @@ export function createKey(name: string): Keypair {
 
 export function loadState(): Deployment | undefined {
   if (!existsSync(STATE_FILE)) return undefined;
-  return { ...newState(), ...(JSON.parse(readFileSync(STATE_FILE, "utf8")) as Partial<Deployment>) } as Deployment;
+  const fresh = newState();
+  const stat = { ...fresh, ...(JSON.parse(readFileSync(STATE_FILE, "utf8")) as Partial<Deployment>) };
+  const local = existsSync(LOCAL_STATE_FILE) ? (JSON.parse(readFileSync(LOCAL_STATE_FILE, "utf8")) as core.LocalState) : {};
+  // A pre-split testnet.json still carries per-run fields; they count as local until the next save.
+  const legacy = stat as Partial<Deployment>;
+  return core.mergeDeployment(stat, {
+    accounts: { ...legacy.accounts, ...local.accounts },
+    contracts: { ...legacy.contracts, ...local.contracts },
+    deployedWasm: { ...legacy.deployedWasm, ...local.deployedWasm },
+    users: local.users ?? legacy.users,
+    demo: local.demo ?? legacy.demo,
+    txs: local.txs ?? legacy.txs,
+    done: local.done ?? legacy.done,
+    updatedAt: local.updatedAt ?? legacy.updatedAt,
+  });
 }
 
+/** Writes the per-run state, and the static file only when the infra itself changed. */
 export function saveState(s: Deployment): void {
   mkdirSync(dirname(STATE_FILE), { recursive: true });
   s.updatedAt = new Date().toISOString();
-  writeFileSync(STATE_FILE, JSON.stringify(s, null, 2) + "\n");
+  const { static: stat, local } = core.splitDeployment(s);
+  const staticText = JSON.stringify(stat, null, 2) + "\n";
+  if (!existsSync(STATE_FILE) || readFileSync(STATE_FILE, "utf8") !== staticText) writeFileSync(STATE_FILE, staticText);
+  writeFileSync(LOCAL_STATE_FILE, JSON.stringify(local, null, 2) + "\n");
 }
 
 export function newState(): Deployment {

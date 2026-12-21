@@ -18,7 +18,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Fails the build if any tracked file holds something shaped like a Stellar
+  # secret seed. Prints file:line only. Same check locally: npm run scan:secrets
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Grep tracked files for secret seeds
+        run: |
+          matches=$(git ls-files -z | xargs -0 grep -nIE '\bS[A-Z2-7]{55}\b' | cut -d: -f1-2 || true)
+          if [ -n "$matches" ]; then
+            echo "$matches"
+            echo "::error::Stellar secret seed pattern found in tracked files"
+            exit 1
+          fi
+          echo "No secret seeds in tracked files."
+
   build:
+    needs: secret-scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

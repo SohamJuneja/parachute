@@ -11,6 +11,12 @@ They are used only by `contracts/guard/tests/blend_spike.rs`.
 - License at the `v2.0.0` tag: AGPL-3.0 (crate manifests and LICENSE at that commit). Upstream `main` was relicensed to MIT on 2026-10-26 (commit `f0331f17`, PR #66). That commit changes no contract code.
 - As of 2026-12-17 there is no v2.1 tag or branch. `main` is 7 commits ahead of `v2.0.0`, all docs, audits, license and .gitignore.
 
+## License
+
+- The Blend v2 source was relicensed to MIT at commit `f0331f17` (PR #66, 2026-10-26) in https://github.com/blend-capital/blend-contracts-v2. That commit changes only license text, no contract code.
+- The vendored wasms are the unmodified v2.0.0 release builds listed below. Nothing here was patched or rebuilt.
+- This repository's own code is MIT, see `LICENSE` at the root.
+
 ## Files
 
 | File | Release tag | Size (bytes) | sha256 |
