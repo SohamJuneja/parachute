@@ -29,7 +29,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { type Chain, classic, fmt7, read, sendAndPoll, type Sent, sv, TxFailed, txLink } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
-import { ErrorNamer, fmtErrors, hostMessages } from "./errors.ts";
+import { describeError, ErrorNamer, fmtErrors, hostMessages } from "./errors.ts";
 
 const VALID_FOR_LEDGERS = 60;
 export type AccountConfig = { trigger: bigint; target: bigint; cap: bigint };
@@ -115,7 +115,7 @@ export class Keeper {
       try {
         done.push(await this.rescue(name, u.account, u.delegate));
       } catch (e) {
-        log(`${name}: rescue FAILED: ${e instanceof Error ? e.message : String(e)}`);
+        log(`${name}: rescue FAILED: ${describeError(e, this.namer)}`);
       }
     }
     return done;

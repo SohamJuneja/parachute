@@ -33,7 +33,12 @@ export function lastPrice(st: Deployment, asset: string): Promise<core.PriceData
   return core.lastPrice(chain, st, st.accounts.admin!, asset);
 }
 
-/** Re-stamps XLM and PUSD when either is older than one hour. Returns true when it fired. */
+/** set_price(caller = signer, asset, price). Refused with OracleError::LockHeld while another run holds the oracle lock. */
+export function setPrice(st: Deployment, signer: Keypair, asset: string, price: bigint): Promise<core.Sent> {
+  return core.setPrice(chain, st, signer, asset, price);
+}
+
+/** Re-stamps XLM and PUSD when either is older than one hour (and no other run holds the oracle lock). Returns true when it fired. */
 export async function ensureFreshPrices(st: Deployment, signer: Keypair): Promise<boolean> {
   return (await core.ensureFreshPrices(chain, st, signer, st.accounts.admin!)).length > 0;
 }

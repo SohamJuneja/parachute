@@ -28,7 +28,7 @@ export const LOCAL_STATE_FILE = join(ROOT, "deployments", ".demo-state.json");
 export const log = (msg: string): void => console.log(`[${new Date().toISOString().slice(11, 19)}] ${msg}`);
 
 /** The testnet chain the CLI uses: timestamped progress lines, plain result lines. */
-export const chain = core.makeChain({ rpcUrl: RPC_URL, passphrase: PASSPHRASE, explorer: EXPLORER, log, print: (m) => console.log(m) });
+export const chain = core.makeChain({ rpcUrl: RPC_URL, passphrase: PASSPHRASE, explorer: EXPLORER, log, print: (m) => console.log(m), warn: (m) => log(`retrying: ${m}`) });
 export const server = chain.server;
 export const txLink = (hash: string): string => core.txLink(chain, hash);
 
@@ -116,3 +116,14 @@ export const accountExists = (g: string): Promise<boolean> => core.accountExists
 export const nativeSac = (): string => core.nativeSac(chain);
 export const deployContract = (deployer: Keypair, wasmHashHex: string, salt: Uint8Array, args: xdr.ScVal[], label: string) =>
   core.deployContract(chain, deployer, wasmHashHex, salt, args, label);
+
+/** One line for any failure (core.describeError), contract errors named from the current deployment. */
+export function explain(e: unknown): string {
+  let st: Deployment | undefined;
+  try {
+    st = loadState();
+  } catch {
+    st = undefined;
+  }
+  return core.describeError(e, st ? new core.ErrorNamer(st) : undefined);
+}

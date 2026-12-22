@@ -246,7 +246,7 @@ export function Footnote() {
           </a>
           ), plus the Parachute guard and rescue delegate.
         </li>
-        <li>The price comes from a demo oracle that anyone can move. That is how this page crashes XLM.</li>
+        <li>The price comes from a demo oracle that any visitor can move. That is how this page crashes XLM.</li>
         <li>PUSD is a testnet asset that stands in for USDC.</li>
         <li>
           The unprotected fill is projected in the browser with the same auction mirror the CLI uses; a real fill needs about 15 minutes of ledgers.{" "}
@@ -255,7 +255,7 @@ export function Footnote() {
           </a>
         </li>
         <li>
-          The oracle is shared. Before each step this page re-sets the price it expects and re-checks it, but another visitor can still move it in the middle of a step.
+          The oracle is shared, so a run holds its lock (about 200 s, renewed each step) and only the lock holder can set prices. If another visitor is mid-run, this page waits and starts by itself.
         </li>
         <li>Keys are generated in this tab and funded by friendbot. Nothing is stored.</li>
       </ul>

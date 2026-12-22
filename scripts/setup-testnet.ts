@@ -18,7 +18,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { Address, Asset, Keypair, Operation } from "@stellar/stellar-sdk";
-import { ensureFreshPrices, PUSD_PRICE, printHealth, XLM_PRICE_0 } from "./lib/demo.ts";
+import { ensureFreshPrices, PUSD_PRICE, printHealth, setPrice, XLM_PRICE_0 } from "./lib/demo.ts";
 import { ensureLiquidatorFunded, ensurePoolLiquidity, POOL_LIQUIDITY_TARGET } from "./lib/funding.ts";
 import {
   accountExists,
@@ -49,6 +49,7 @@ import {
   sv,
   txLink,
   wasmExists,
+  explain,
 } from "./lib/net.ts";
 
 const t0 = Date.now();
@@ -215,7 +216,8 @@ async function main(): Promise<void> {
 
   log("deploying contracts");
   const comet = await deploy("mock_comet", "mock_comet", []);
-  const oracle = await deploy("demo_oracle", "demo_oracle", []);
+  // The admin may upgrade the oracle in place (the pool fixes its oracle address at creation).
+  const oracle = await deploy("demo_oracle", "demo_oracle", [sv.addr(A)]);
   // Backstop and factory reference each other: both IDs are derived up front.
   const factoryId = idOf("pool_factory");
   const backstop = await deploy("backstop", "backstop", [sv.addr(comet), sv.addr(A), sv.addr(PBLND), sv.addr(PUSD), sv.addr(factoryId), sv.vec([])]);
@@ -254,8 +256,8 @@ async function main(): Promise<void> {
     await invoke(admin, comet, "set_pool", [sv.i128(100_000n * S7), sv.addr(PBLND), sv.i128(2_000_000n * S7), sv.addr(PUSD), sv.i128(50_000n * S7)]);
   });
   await step(st, "initial_prices", async () => {
-    record(st, "price_xlm_initial", (await invoke(admin, oracle, "set_price", [sv.addr(XLM), sv.i128(XLM_PRICE_0)])).hash);
-    record(st, "price_pusd_initial", (await invoke(admin, oracle, "set_price", [sv.addr(PUSD), sv.i128(PUSD_PRICE)])).hash);
+    record(st, "price_xlm_initial", (await setPrice(st, admin, XLM, XLM_PRICE_0)).hash);
+    record(st, "price_pusd_initial", (await setPrice(st, admin, PUSD, PUSD_PRICE)).hash);
   });
   // Prices from an earlier run may be stale: the oracle stamps them when set.
   await ensureFreshPrices(st, admin);
@@ -361,6 +363,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((e) => {
-  console.error(e instanceof Error ? e.message : e);
+  console.error(explain(e));
   process.exit(1);
 });

@@ -1,0 +1,81 @@
+// npm test: the error formatter and the transient-retry rules (no network).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { xdr } from "@stellar/stellar-sdk";
+import { isTransient, resultCode, retry, RpcFailure, SimFailed, TryAgainLater, TxFailed, TxNotFound } from "./chain.ts";
+import { contractCodes, describeError } from "./errors.ts";
+
+const quiet = { warn: () => {} };
+
+test("describeError never prints [object Object]", () => {
+  // The shape the SDK throws for a JSON-RPC error (lib/esm/rpc/jsonrpc.js:12-13).
+  const rpcObj = { code: -32600, message: "invalid request", data: { why: "bad xdr" } };
+  const plain = describeError(rpcObj);
+  assert.doesNotMatch(plain, /\[object Object\]/);
+  assert.match(plain, /-32600/);
+  assert.match(plain, /invalid request/);
+  assert.doesNotMatch(describeError({ some: "thing", n: 1n }), /\[object Object\]/);
+  assert.equal(describeError("plain text"), "plain text");
+});
+
+test("a simulation failure shows the named contract error, or the host's own line", () => {
+  const text = "HostError: Error(Contract, #402)\n\nEvent log (newest first):\n   0: [Diagnostic Event] ...";
+  const sim = new SimFailed("lock@CABCDE: simulation failed\n" + text, text, []);
+  assert.deepEqual(contractCodes(sim), [402]);
+  assert.match(describeError(sim), /lock@CABCDE: simulation failed: Error\(Contract, #402\)/);
+  const auth = "HostError: Error(Auth, InvalidAction)\n\nEvent log (newest first):";
+  assert.match(describeError(new SimFailed("set_price@C: simulation failed\n" + auth, auth, [])), /Error\(Auth, InvalidAction\)/);
+});
+
+test("retry repeats transient failures up to 3 tries, never contract errors", async () => {
+  let n = 0;
+  const ok = await retry(quiet, "getAccount", async () => {
+    n++;
+    if (n < 3) throw new Error("timeout of 30000ms exceeded");
+    return "ok";
+  });
+  assert.equal(ok, "ok");
+  assert.equal(n, 3);
+
+  n = 0;
+  await assert.rejects(
+    retry(quiet, "pollTransaction", async () => {
+      n++;
+      throw new TxNotFound("not found");
+    }),
+    TxNotFound,
+  );
+  assert.equal(n, 3, "gives up after 3 tries");
+
+  for (const permanent of [
+    new SimFailed("x: simulation failed", "HostError: Error(Contract, #1211)", []),
+    new TxFailed("x: tx FAILED", "ab", []),
+    { code: -32602, message: "invalid params" },
+  ]) {
+    n = 0;
+    await assert.rejects(
+      retry(quiet, "simulateTransaction", async () => {
+        n++;
+        throw permanent;
+      }),
+    );
+    assert.equal(n, 1, "not retried");
+  }
+});
+
+test("transient classification", () => {
+  assert.ok(isTransient(new TryAgainLater("send TRY_AGAIN_LATER")));
+  assert.ok(isTransient(new TxNotFound("poll")));
+  assert.ok(isTransient(new RpcFailure("getAccount", "HTTP 503", { status: 503, transient: true })));
+  assert.ok(!isTransient(new SimFailed("x", "y", [])));
+  assert.ok(!isTransient(new Error("timeout of 1ms exceeded")), "raw errors are classified by retry(), not here");
+});
+
+test("resultCode names transaction and operation results", () => {
+  const X = xdr as unknown as Record<string, any>;
+  const mk = (result: unknown) =>
+    X.TransactionResult.fromXDR(new X.TransactionResult({ feeCharged: X.Int64.fromString("100"), result, ext: X.TransactionResultExt.v0() }).toXDR());
+  assert.equal(resultCode(mk(X.TransactionResultResult.txBadSeq())), "txBadSeq");
+  const trapped = X.OperationResult.opInner(X.OperationResultTr.invokeHostFunction(X.InvokeHostFunctionResult.invokeHostFunctionTrapped()));
+  assert.equal(resultCode(mk(X.TransactionResultResult.txFailed([trapped]))), "txFailed (invokeHostFunction: invokeHostFunctionTrapped)");
+});

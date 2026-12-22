@@ -10,6 +10,7 @@
 
 import { scValToNative, StrKey, type xdr } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
+import { RpcFailure, safeJson, SimFailed, TxFailed } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 
 type Table = { name: string; codes: Record<number, string> };
@@ -33,7 +34,7 @@ const GUARD: Table = {
     315: "NegativeFee", 316: "FeeAboveBound",
   },
 };
-const ORACLE: Table = { name: "OracleError", codes: { 401: "NonPositivePrice" } };
+const ORACLE: Table = { name: "OracleError", codes: { 401: "NonPositivePrice", 402: "LockHeld", 403: "NotHolder", 404: "BadTtl" } };
 const COMET: Table = { name: "CometError", codes: { 501: "BadAmount", 502: "InsufficientBalance" } };
 const POOL: Table = {
   name: "PoolError",
@@ -143,3 +144,55 @@ export function hostMessages(events: xdr.DiagnosticEvent[]): string[] {
 
 export const fmtErrors = (list: NamedError[]): string =>
   list.length === 0 ? "(no contract error in the diagnostic events)" : list.map((e) => `${e.name} (${e.code}) from ${e.role}`).join("; ");
+
+/** Contract error codes carried by a failed simulation or transaction (any contract). */
+export function contractCodes(e: unknown): number[] {
+  const out = new Set<number>();
+  if (e instanceof SimFailed || e instanceof TxFailed) {
+    for (const d of e.events) {
+      const ev = d.event;
+      if (ev.body.type !== "v0") continue;
+      for (const t of ev.body.v0.topics) if (t.type === "scvError" && t.value.type === "sceContract") out.add(t.value.value);
+    }
+  }
+  const text = e instanceof SimFailed ? e.text : e instanceof Error ? e.message : "";
+  for (const m of text.matchAll(/Error\(Contract, #(\d+)\)/g)) out.add(Number(m[1]));
+  return [...out];
+}
+
+/** The host's own one-line summary from a simulation error, e.g. "HostError: Error(Auth, InvalidAction)". */
+function hostErrorLine(text: string): string | undefined {
+  return text.split("\n").map((l) => l.trim()).find((l) => /^HostError:/.test(l));
+}
+
+/**
+ * One line for any failure, never "[object Object]":
+ * - failed simulations and transactions: the label, the RPC result code, every
+ *   contract error by name (with a namer) or by code, and the host's own messages
+ *   from the diagnostic events
+ * - RPC failures: method, JSON-RPC code or HTTP status, and message (RpcFailure)
+ * - other Errors: the message, then its cause
+ * - anything else thrown: JSON
+ */
+export function describeError(e: unknown, namer?: ErrorNamer): string {
+  if (e instanceof SimFailed || e instanceof TxFailed) {
+    const head = e.message.split("\n")[0]!;
+    const named = namer ? dedupe([...namer.fromEvents(e.events), ...(e instanceof SimFailed ? namer.fromText(e.text) : [])]) : [];
+    const codes = named.length ? fmtErrors(named) : contractCodes(e).map((c) => `Error(Contract, #${c})`).join("; ");
+    const host = hostMessages(e.events);
+    const hostLine = e instanceof SimFailed ? hostErrorLine(e.text) : undefined;
+    const parts = [codes || hostLine, host.length ? `host: ${host.slice(0, 2).join(" / ")}` : undefined].filter(Boolean);
+    return parts.length ? `${head}: ${parts.join("; ")}` : head;
+  }
+  if (e instanceof RpcFailure) return e.message;
+  if (e instanceof Error) {
+    const cause = (e as { cause?: unknown }).cause;
+    const c = cause === undefined ? "" : ` (cause: ${cause instanceof Error ? cause.message : safeJson(cause)})`;
+    return `${e.message.split("\n")[0]}${c}`;
+  }
+  if (e && typeof e === "object" && "message" in e) {
+    const o = e as { code?: unknown; message?: unknown };
+    return `error${o.code === undefined ? "" : ` ${String(o.code)}`}: ${String(o.message)}`;
+  }
+  return typeof e === "string" ? e : safeJson(e);
+}

@@ -2,8 +2,8 @@
 //
 // - Four keys are generated here and funded by friendbot: two loan owners,
 //   the keeper (the visitor) and a price setter. No key leaves the page.
-// - demo_oracle.set_price is public (contracts/mocks/demo_oracle), so the
-//   price setter moves XLM along the path.
+// - demo_oracle.set_price is public while no run holds the oracle lock
+//   (contracts/mocks/demo_oracle), so the price setter moves XLM along the path.
 // - Each account keeps its 400 PUSD reserve out of its own 1,710 PUSD borrow
 //   and sends the other 1,310 to the PUSD issuer. Sending an asset back to its
 //   issuer burns it (developers.stellar.org/docs/learn/fundamentals/
@@ -12,8 +12,13 @@
 // - The rescue, the auction mirror, health and equity come from
 //   @parachute/core, the same code the CLI runs.
 //
-// The oracle is shared by every visitor. Before each step this run re-sets
-// the price it expects; if the read-back differs it re-sets once and logs it.
+// The oracle is shared by every visitor, so a run takes its lock (40 ledgers,
+// about 200 s) once its keys are funded, renews it before each step and
+// releases it after the last step, or in a finally block when a step fails.
+// While another visitor holds it, the run shows how long is left (expiry
+// ledger minus the latest ledger, at 5 s per ledger), polls every 5 s and
+// starts by itself when the lock frees (packages/core/src/oracle-lock.ts).
+// Each step still reads its price back after setting it, as a check.
 
 import {
   type Deployment,
@@ -24,27 +29,25 @@ import {
   Liquidator,
   REQ,
   S7,
-  SimFailed,
-  TxFailed,
   type Chain,
   type Equity,
   type Market,
-  type NamedError,
   type Sent,
   accountOwnerSigner,
   deployContract,
+  describeError,
   ensureFreshPrices,
   equity,
   equityAfterFill,
   ErrorNamer,
   firstProfitable,
   fmt7,
-  fmtErrors,
   healthFactor,
-  hostMessages,
   invoke,
   lastPrice,
+  LOCK_TTL_LEDGERS,
   makeChain,
+  OracleLock,
   quoteFill,
   readMarket,
   readPositions,
@@ -114,6 +117,10 @@ export type Projection = { k: number; change: bigint; equity: bigint; xlmHeld: b
 
 export type DemoState = {
   status: "idle" | "running" | "done" | "error";
+  /** set while another visitor holds the oracle lock and this run waits for it */
+  waiting: { secondsLeft: number; holder: string } | null;
+  /** total time this run spent waiting for the oracle lock */
+  waitedMs: number;
   /** steps completed (0..4) */
   done: number;
   active: number | null;
@@ -134,6 +141,8 @@ export type DemoState = {
 
 const initial = (): DemoState => ({
   status: "idle",
+  waiting: null,
+  waitedMs: 0,
   done: 0,
   active: null,
   price: null,
@@ -180,6 +189,7 @@ export class DemoRun {
   private keys: { ownerP: Keypair; ownerU: Keypair; keeper: Keypair; setter: Keypair } | null = null;
   private keeper: Keeper | null = null;
   private auctionQuotes: { m: Market } | null = null;
+  private lock: OracleLock | null = null;
 
   constructor() {
     this.chain = makeChain({
@@ -189,6 +199,8 @@ export class DemoRun {
       // Detail lines from the shared keeper code go to the browser console.
       log: (m) => console.info(`[parachute] ${m}`),
       print: (m) => console.info(`[parachute] ${m}`),
+      // A retried transient RPC failure (timeout, rate limit, TRY_AGAIN_LATER, tx not yet found).
+      warn: (m) => this.push("warn", `Network hiccup, retrying: ${m}`),
     });
   }
 
@@ -228,19 +240,31 @@ export class DemoRun {
     if (this.state.status === "error") return;
     const def = STEPS[i]!;
     this.set({ status: "running", active: i, startedAt: this.state.startedAt ?? Date.now() });
+    const last = i + 1 === STEPS.length;
+    let failure: { e: unknown } | null = null;
     try {
+      // open() takes the lock once its keys are funded; later steps renew it first.
+      if (def.id !== "open") await this.holdLock();
       if (def.id === "open") await this.open();
       else if (def.id === "crash1") await this.crash1();
       else if (def.id === "crash2") await this.crash2();
       else await this.recover();
-      const done = i + 1;
-      this.set({ done, active: null, status: done === STEPS.length ? "done" : "running", finishedAt: done === STEPS.length ? Date.now() : null });
     } catch (e) {
-      const msg = this.describe(e);
-      this.push("error", `${def.label} failed: ${msg}`);
-      this.set({ status: "error", active: null, error: msg });
-      console.warn(`[parachute] ${def.label} failed: ${msg}`);
+      failure = { e };
+    } finally {
+      // Free the oracle BEFORE the page reports the end: a visitor (or the e2e
+      // check) may close the tab the moment it sees "done" or "error", and a
+      // release still in flight then never lands, leaving the lock to expire.
+      if (failure || last) await this.releaseLock();
     }
+    if (failure) {
+      const msg = this.describe(failure.e);
+      this.push("error", `${def.label} failed: ${msg}`);
+      this.set({ status: "error", active: null, waiting: null, error: msg });
+      console.warn(`[parachute] ${def.label} failed: ${msg}`);
+      return;
+    }
+    this.set({ done: i + 1, active: null, status: last ? "done" : "running", finishedAt: last ? Date.now() : null });
   }
 
   // ---------- steps ----------
@@ -261,6 +285,11 @@ export class DemoRun {
     ];
     const funded = await Promise.all(named.map(([k]) => c.server.fundAddress(k.publicKey())));
     named.forEach(([, who], j) => this.tx(`Friendbot funded ${who}.`, funded[j]!));
+
+    // The price setter holds the oracle lock for the whole run (set_price checks the caller).
+    this.lock = new OracleLock(c, st, keys.setter, { ttl: LOCK_TTL_LEDGERS, onWait: (w) => this.onLockWait(w.secondsLeft, w.holder) });
+    const got = await this.lock.acquire();
+    this.lockTaken(got.waitedMs, got.sent, "Took the shared oracle's lock for 40 ledgers (about 200 s), so no other visitor moves the price during this run.");
 
     for (const r of await ensureFreshPrices(c, st, keys.setter)) this.tx("Re-stamped a stale oracle price (prices older than 1 hour).", r);
     await this.ensurePrice(STEPS[0]!.price);
@@ -383,6 +412,40 @@ export class DemoRun {
     this.set({ result: { protectedChange: now - this.state.start.protected!, protectedEquity: now, projections } });
   }
 
+  // ---------- oracle lock ----------
+
+  private onLockWait(secondsLeft: number, holder: string): void {
+    const text = `Another visitor is running the crash, about ${secondsLeft}s left`;
+    if (!this.state.waiting) this.push("info", `${text}. This run starts by itself when the oracle frees (checking every 5 s).`);
+    this.set({ waiting: { secondsLeft, holder } });
+  }
+
+  private lockTaken(waitedMs: number, sent: { hash: string }, text: string): void {
+    if (this.state.waiting) this.push("info", `The oracle is free after ${Math.round(waitedMs / 1000)} s of waiting. Starting.`);
+    this.set({ waiting: null, waitedMs: this.state.waitedMs + waitedMs });
+    this.tx(text, sent);
+  }
+
+  /** Renews this run's lock; if it lapsed (a long pause between steps), takes it again, waiting if needed. */
+  private async holdLock(): Promise<void> {
+    if (!this.lock) throw new Error("no oracle lock: run step 1 first");
+    const r = await this.lock.renew();
+    if (r.reacquired) this.lockTaken(r.waitedMs, r.sent, "The oracle lock had lapsed between steps: took it again for 40 ledgers.");
+    else this.tx("Renewed the oracle lock for 40 more ledgers.", r.sent);
+  }
+
+  /** Frees the oracle for the next visitor. A failure here is logged, never thrown: the lock expires anyway. */
+  private async releaseLock(): Promise<void> {
+    const lock = this.lock;
+    if (!lock) return;
+    this.lock = null;
+    try {
+      this.tx("Released the oracle lock for the next visitor.", await lock.release());
+    } catch (e) {
+      this.push("warn", `Could not release the oracle lock (it expires by itself within 40 ledgers): ${this.describe(e)}`);
+    }
+  }
+
   // ---------- helpers ----------
 
   private get src(): string {
@@ -417,20 +480,9 @@ export class DemoRun {
     this.set({ cards: { protected: cp, unprotected: cu } });
   }
 
-  /** A failure as text, with contract errors decoded by name. */
+  /** A failure as text: contract errors by name, host messages, RPC codes (core describeError). */
   private describe(e: unknown): string {
-    let named: NamedError[] = [];
-    let host: string[] = [];
-    if (e instanceof SimFailed) {
-      named = [...this.namer.fromEvents(e.events), ...this.namer.fromText(e.text)];
-      host = hostMessages(e.events);
-    } else if (e instanceof TxFailed) {
-      named = this.namer.fromEvents(e.events);
-      host = hostMessages(e.events);
-    }
-    const first = (e instanceof Error ? e.message : String(e)).split("\n")[0]!;
-    if (!named.length) return first;
-    return `${first}: ${fmtErrors(named)}${host.length ? ` (${host[0]})` : ""}`;
+    return describeError(e, this.namer);
   }
 
   txUrl(hash: string): string {

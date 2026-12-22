@@ -19,9 +19,9 @@
 
 import { Address, type Keypair, scValToNative } from "@stellar/stellar-sdk";
 import { type AuctionData, type FillQuote, mulCeil, mulFloor, quoteFill, SCALAR_12, SCALAR_7, usd } from "./auction.ts";
-import { type Chain, fmt7, invoke, parse7, read, request, REQ, S7, sv, TxFailed, txLink } from "./chain.ts";
+import { type Chain, fmt7, invoke, parse7, read, request, REQ, S7, sv, txLink } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
-import { ErrorNamer, fmtErrors } from "./errors.ts";
+import { describeError, ErrorNamer } from "./errors.ts";
 import { healthFactor, readMarket, readPositions } from "./market.ts";
 import type { Watched } from "./rescuer.ts";
 
@@ -191,9 +191,7 @@ export class Liquidator {
         sv.vec([request(REQ.FILL_USER_LIQUIDATION, w.account, 100n), request(REQ.REPAY, this.pusd, repay), request(REQ.WITHDRAW_COLLATERAL, this.xlm, withdraw)]),
       ]);
     } catch (e) {
-      if (e instanceof TxFailed) throw new Error(`${e.message}: ${fmtErrors(this.namer.fromEvents(e.events))}`);
-      const code = contractCode(e);
-      throw new Error(`fill failed${code ? `: ${this.namer.name(this.pool, code).name}` : ""}: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
+      throw new Error(`fill failed: ${describeError(e, this.namer)}`);
     }
     const [pusdAfter, xlmAfter] = await this.balances();
     const fee = BigInt(sent.feeCharged);
@@ -242,7 +240,7 @@ export class Liquidator {
         log(`  ${w.name}: HF ${fmt7(hf)} < 1, creating a liquidation auction`);
         out.created.push(await this.createAuction(w));
       } catch (e) {
-        log(`  ${w.name}: FAILED: ${e instanceof Error ? e.message : String(e)}`);
+        log(`  ${w.name}: FAILED: ${describeError(e, this.namer)}`);
       }
     }
     return out;

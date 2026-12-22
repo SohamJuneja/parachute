@@ -7,5 +7,6 @@ export * from "./deployment.ts";
 export * from "./errors.ts";
 export * from "./liquidation.ts";
 export * from "./market.ts";
+export * from "./oracle-lock.ts";
 export * from "./prices.ts";
 export * from "./rescuer.ts";

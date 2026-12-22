@@ -31,6 +31,7 @@ import {
 import { Buffer } from "buffer";
 
 export type Chain = {
+  /** Every call goes through retryingServer: transient failures are retried, all errors are Error instances. */
   server: rpc.Server;
   passphrase: string;
   /** e.g. https://stellar.expert/explorer/testnet */
@@ -39,16 +40,141 @@ export type Chain = {
   log: (msg: string) => void;
   /** result lines printed as they are */
   print: (msg: string) => void;
+  /** one line per retried transient RPC failure (defaults to log) */
+  warn: (msg: string) => void;
 };
 
-export function makeChain(o: { rpcUrl: string; passphrase: string; explorer: string; log?: (m: string) => void; print?: (m: string) => void }): Chain {
-  return {
-    server: new rpc.Server(o.rpcUrl),
+export function makeChain(o: {
+  rpcUrl: string;
+  passphrase: string;
+  explorer: string;
+  log?: (m: string) => void;
+  print?: (m: string) => void;
+  warn?: (m: string) => void;
+}): Chain {
+  const log = o.log ?? ((m: string) => console.log(m));
+  const c = {
     passphrase: o.passphrase,
     explorer: o.explorer,
-    log: o.log ?? ((m) => console.log(m)),
-    print: o.print ?? ((m) => console.log(m)),
-  };
+    log,
+    print: o.print ?? ((m: string) => console.log(m)),
+    warn: o.warn ?? log,
+  } as Chain;
+  c.server = retryingServer(new rpc.Server(o.rpcUrl), c);
+  return c;
+}
+
+// ---------- RPC failures and retries ----------
+
+/**
+ * An RPC call that failed below the contract layer. The SDK throws JSON-RPC
+ * errors as the bare `{ code, message, data }` object from the response
+ * (@stellar/stellar-sdk 17.4.0 lib/esm/rpc/jsonrpc.js:12-13) and HTTP errors
+ * as an Error with `response.status` (lib/esm/http-client/fetch-client.js:207-218).
+ * Both become this class, so nothing prints as "[object Object]".
+ */
+export class RpcFailure extends Error {
+  readonly method: string;
+  /** JSON-RPC error code, e.g. -32600 */
+  readonly code: number | undefined;
+  /** HTTP status, when the server answered with one */
+  readonly status: number | undefined;
+  readonly transient: boolean;
+  constructor(method: string, message: string, o: { code?: number; status?: number; transient: boolean; cause?: unknown }) {
+    super(`RPC ${method}: ${message}`, { cause: o.cause });
+    this.method = method;
+    this.code = o.code;
+    this.status = o.status;
+    this.transient = o.transient;
+  }
+}
+
+/** HTTP statuses retried: request timeout, rate limit, unavailable, gateway timeout. */
+const TRANSIENT_HTTP = new Set([408, 429, 503, 504]);
+/** Timeouts and dropped connections, from the SDK's fetch client and the platform fetch. */
+const TRANSIENT_TEXT = /timeout of \d+ms exceeded|timed? ?out|fetch failed|Failed to fetch|NetworkError|network error|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up/i;
+
+function toRpcFailure(method: string, e: unknown): RpcFailure | unknown {
+  if (e instanceof RpcFailure) return e;
+  if (e && typeof e === "object" && !(e instanceof Error) && "message" in e) {
+    const o = e as { code?: unknown; message?: unknown; data?: unknown };
+    const data = o.data === undefined ? "" : ` (${safeJson(o.data)})`;
+    return new RpcFailure(method, `JSON-RPC error ${String(o.code ?? "?")}: ${String(o.message)}${data}`, {
+      code: typeof o.code === "number" ? o.code : undefined,
+      transient: false,
+      cause: e,
+    });
+  }
+  if (e instanceof Error) {
+    const res = (e as Error & { response?: { status?: number; statusText?: string; data?: unknown } }).response;
+    if (res?.status !== undefined) {
+      const body = res.data === undefined ? "" : `: ${safeJson(res.data).slice(0, 300)}`;
+      return new RpcFailure(method, `HTTP ${res.status} ${res.statusText ?? ""}`.trim() + body, { status: res.status, transient: TRANSIENT_HTTP.has(res.status), cause: e });
+    }
+    if (TRANSIENT_TEXT.test(e.message) || TRANSIENT_TEXT.test(String((e as { cause?: unknown }).cause ?? ""))) {
+      return new RpcFailure(method, e.message, { transient: true, cause: e });
+    }
+  }
+  return e;
+}
+
+export function safeJson(v: unknown): string {
+  try {
+    return JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x)) ?? String(v);
+  } catch {
+    return String(v);
+  }
+}
+
+/** True only for failures worth repeating: timeouts, rate limits, TRY_AGAIN_LATER, tx not found while polling. */
+export function isTransient(e: unknown): boolean {
+  return (e instanceof RpcFailure && e.transient) || e instanceof TryAgainLater || e instanceof TxNotFound;
+}
+
+/** sendTransaction answered TRY_AGAIN_LATER. */
+export class TryAgainLater extends Error {}
+/** pollTransaction gave up with NOT_FOUND. */
+export class TxNotFound extends Error {}
+
+export const RETRY_TRIES = 3;
+export const RETRY_DELAYS_MS = [1_500, 3_000];
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Runs `fn` up to RETRY_TRIES times, waiting RETRY_DELAYS_MS between tries,
+ * but only while it fails transiently (isTransient). Contract errors, failed
+ * simulations and failed transactions are thrown at once.
+ */
+export async function retry<T>(c: Pick<Chain, "warn">, what: string, fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      const err = toRpcFailure(what, e);
+      if (!isTransient(err) || attempt >= RETRY_TRIES) throw err;
+      const wait = RETRY_DELAYS_MS[attempt - 1] ?? RETRY_DELAYS_MS.at(-1)!;
+      c.warn(`${err instanceof Error ? err.message : String(err)}; try ${attempt + 1} of ${RETRY_TRIES} in ${wait / 1000} s`);
+      await sleep(wait);
+    }
+  }
+}
+
+/** Not repeated automatically: a repeat could act twice. sendAndPoll handles sending itself. */
+const NO_AUTO_RETRY = new Set(["sendTransaction", "fundAddress", "requestAirdrop"]);
+
+/** Wraps every rpc.Server method: errors normalised to Error, read-only calls retried when transient. */
+function retryingServer(server: rpc.Server, c: Pick<Chain, "warn">): rpc.Server {
+  return new Proxy(server, {
+    get(target, prop, receiver) {
+      const v = Reflect.get(target, prop, receiver);
+      if (typeof v !== "function" || typeof prop !== "string") return v;
+      return (...args: unknown[]) => {
+        const call = () => (v as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+        if (NO_AUTO_RETRY.has(prop)) return call().catch((e) => Promise.reject(toRpcFailure(prop, e)));
+        return retry(c, prop, call);
+      };
+    },
+  });
 }
 
 export const S7 = 10_000_000n;
@@ -238,19 +364,70 @@ export async function invokeOp(c: Chain, source: Keypair, op: xdr.Operation, lab
   return sendAndPoll(c, ready, label);
 }
 
+/**
+ * An XDR union as @stellar/stellar-sdk 17.4.0 models it: a `type` name and a
+ * `value` getter for the arm (lib/cjs/xdr/generated/transaction-result-result.js,
+ * operation-result.js, operation-result-tr.js).
+ */
+type Union = { type: string; value?: unknown };
+
+/** e.g. "txBadSeq", or "txFailed (invokeHostFunction: invokeHostFunctionTrapped)" from a TransactionResult. */
+export function resultCode(r: xdr.TransactionResult | undefined): string {
+  if (!r) return "no result";
+  const res = (r as unknown as { result: Union }).result;
+  const arm = res.value;
+  if (!Array.isArray(arm)) return res.type;
+  const inner = (arm as Union[]).map((op) => {
+    if (op.type !== "opInner") return op.type;
+    const tr = op.value as Union;
+    const code = tr.value as Union | undefined;
+    return code && typeof code === "object" && "type" in code ? `${tr.type}: ${code.type}` : tr.type;
+  });
+  return inner.length ? `${res.type} (${inner.join(", ")})` : res.type;
+}
+
+/** Seconds each pollTransaction try waits for a tx before reporting NOT_FOUND. */
+const POLL_ATTEMPTS = 40;
+
+/**
+ * Sends a signed transaction and waits for it. Resending the same signed
+ * envelope is safe (same hash), so a send that timed out or answered
+ * TRY_AGAIN_LATER is sent again, and a tx still NOT_FOUND after polling is
+ * polled again, each up to RETRY_TRIES times. ERROR and FAILED are thrown at once.
+ */
 export async function sendAndPoll(c: Chain, tx: ReturnType<TransactionBuilder["build"]>, label: string): Promise<Sent> {
-  const sent = await c.server.sendTransaction(tx);
-  if (sent.status === "ERROR" || sent.status === "TRY_AGAIN_LATER") {
-    const events = sent.diagnosticEvents ?? [];
-    throw new TxFailed(`${label}: send ${sent.status}: ${sent.errorResult ? sent.errorResult.toXDR("base64") : ""}`, sent.hash, events);
+  const txHash = Buffer.from(tx.hash()).toString("hex");
+  let resent = false;
+  const sent = await retry(c, `${label}: sendTransaction`, async () => {
+    try {
+      const s = await c.server.sendTransaction(tx);
+      if (s.status === "TRY_AGAIN_LATER") throw new TryAgainLater(`${label}: send TRY_AGAIN_LATER`);
+      return s;
+    } catch (e) {
+      resent = true;
+      throw e;
+    }
+  });
+  if (sent.status === "ERROR") {
+    const code = resultCode(sent.errorResult);
+    // After a resend, a bad sequence can mean the first copy already landed: look for it before failing.
+    if (!(resent && code.startsWith("txBadSeq"))) {
+      throw new TxFailed(`${label}: send ERROR: ${code}`, sent.hash, sent.diagnosticEvents ?? []);
+    }
   }
-  const res = await c.server.pollTransaction(sent.hash, { attempts: 60, sleepStrategy: () => 1000 });
+  // PENDING and DUPLICATE both mean the network has it: poll.
+  const res = await retry(c, `${label}: pollTransaction`, async () => {
+    const r = await c.server.pollTransaction(txHash, { attempts: POLL_ATTEMPTS, sleepStrategy: () => 1000 });
+    if (r.status === "NOT_FOUND") throw new TxNotFound(`${label}: tx ${txHash} not found after ${POLL_ATTEMPTS} s of polling`);
+    return r;
+  });
   if (res.status !== "SUCCESS") {
     const events = "diagnosticEventsXdr" in res && res.diagnosticEventsXdr ? res.diagnosticEventsXdr : [];
-    throw new TxFailed(`${label}: tx ${sent.hash} ${res.status}`, sent.hash, events);
+    const code = "resultXdr" in res && res.resultXdr ? resultCode(res.resultXdr) : "";
+    throw new TxFailed(`${label}: tx ${txHash} ${res.status}${code ? `: ${code}` : ""}`, txHash, events);
   }
   return {
-    hash: sent.hash,
+    hash: txHash,
     ledger: res.ledger,
     ret: res.returnValue,
     feeCharged: res.resultXdr.feeCharged.toString(),

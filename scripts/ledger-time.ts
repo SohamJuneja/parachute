@@ -5,7 +5,7 @@
 // @stellar/stellar-sdk 17.4.0). Per-ledger gaps are whole seconds because the
 // close time is; the mean over N ledgers is (t_last - t_first) / N.
 
-import { server } from "./lib/net.ts";
+import { explain, server } from "./lib/net.ts";
 
 async function main(): Promise<void> {
   const n = Number(process.argv[2] ?? 20);
@@ -24,6 +24,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((e) => {
-  console.error(e instanceof Error ? e.message : e);
+  console.error(explain(e));
   process.exit(1);
 });

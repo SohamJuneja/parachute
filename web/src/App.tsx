@@ -16,8 +16,9 @@ export function App() {
     document.body.dataset.done = String(s.done);
   }, [s.status, s.done]);
 
-  const caption =
-    s.active !== null
+  const caption = s.waiting
+    ? null
+    : s.active !== null
       ? STEPS[s.active]!.caption
       : s.done > 0
         ? STEPS[s.done - 1]!.caption
@@ -54,7 +55,7 @@ export function App() {
             </button>
           ) : (
             <button className="primary" disabled={busy} onClick={() => void run.runAll()} data-testid="run">
-              {busy ? "Running..." : s.done === 0 ? "Run the crash" : "Run the rest"}
+              {s.waiting ? "Waiting for the oracle..." : busy ? "Running..." : s.done === 0 ? "Run the crash" : "Run the rest"}
             </button>
           )}
           <div className="steps" role="group" aria-label="Step by step">
@@ -70,7 +71,13 @@ export function App() {
       <PriceStrip s={s} />
       <p className="caption" data-testid="caption">
         {busy && <span className="spinner" aria-hidden="true" />}
-        {caption}
+        {s.waiting ? (
+          <span data-testid="waiting">
+            Another visitor is running the crash, about {s.waiting.secondsLeft}s left. This run starts by itself when the shared oracle frees.
+          </span>
+        ) : (
+          caption
+        )}
         {s.price !== null && <span className="now"> XLM now {fmt.price(s.price)}.</span>}
         {elapsed && <span className="now"> Finished in {elapsed} s.</span>}
       </p>

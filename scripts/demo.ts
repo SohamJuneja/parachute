@@ -7,16 +7,22 @@
 // PUSD at $0.30 and keep 400 PUSD. Then XLM goes to $0.245 (the keeper rescues
 // the protected account), to $0.225 (the liquidator opens the twin's auction)
 // and back to $0.30, and the script prints both accounts' equity.
+//
+// The oracle is shared with every other run (the web demo included), so the
+// run takes its lock first (LOCK_TTL_LEDGERS), renews it before each price
+// step and releases it at the end, also on failure (packages/core/src/oracle-lock.ts).
 
 import type { Keypair } from "@stellar/stellar-sdk";
+import { LOCK_TTL_LEDGERS, OracleLock } from "../packages/core/src/index.ts";
 import { type AuctionData, quoteFill, firstProfitable, usd } from "../keeper/src/auction.ts";
 import { Liquidator, minProfitFromEnv, type Filled, printFill, fmtTokens } from "../keeper/src/liquidation.ts";
 import { equity, equityAfterFill, healthFactor, readMarket, readPositions } from "../keeper/src/market.ts";
 import { Keeper, type RescueResult, type Watched } from "../keeper/src/rescuer.ts";
-import { ensureFreshPrices, parse7 } from "./lib/demo.ts";
+import { ensureFreshPrices, parse7, setPrice } from "./lib/demo.ts";
 import { ensureLiquidatorFunded, ensurePoolLiquidity } from "./lib/funding.ts";
 import {
   accountOwnerSigner,
+  chain,
   deployContract,
   fmt7,
   invoke,
@@ -31,6 +37,7 @@ import {
   sv,
   txLink,
   type UserRecord,
+  explain,
 } from "./lib/net.ts";
 
 const FULL = process.argv.includes("--full");
@@ -59,169 +66,200 @@ async function main(): Promise<void> {
   const XLM = st.assets.xlm!.sac;
   const PUSD = st.assets.pusd!.sac;
   const pool = need(st.contracts.pool, "pool");
-  const oracle = need(st.contracts.demo_oracle, "demo_oracle");
+  need(st.contracts.demo_oracle, "demo_oracle");
   const guard = need(st.contracts.guard, "guard");
   const delegate = need(st.contracts.rescue_delegate, "rescue_delegate");
   const accountWasm = need(st.wasm.account, "account wasm");
 
   console.log(`Parachute demo (${FULL ? "full: the liquidator really fills" : "fast: the twin fill is projected"})`);
-  say("preparing: price freshness, pool liquidity, liquidator funding");
-  await ensureFreshPrices(st, admin!);
-  await ensurePoolLiquidity(st, issuer!, lender!);
-  await ensureLiquidatorFunded(st, issuer!, liqKp!);
 
-  const setXlm = async (price: string) => {
-    const r = await invoke(admin!, oracle, "set_price", [sv.addr(XLM), sv.i128(parse7(price))]);
-    say(`XLM -> $${price}`);
-    link("set_price", r.hash);
-  };
-  await setXlm("0.30");
-
-  // ---------- two new accounts ----------
-  const id = Date.now().toString(36);
-  say(`opening demo accounts (run ${id})`);
-  const open = async (role: "protected" | "twin", owner: Keypair, withDelegate: boolean): Promise<UserRecord> => {
-    const dep = await deployContract(
-      owner,
-      accountWasm,
-      saltFor(st.runId, `demo:${id}:${role}`),
-      [sv.bytes(owner.rawPublicKey()), withDelegate ? sv.addr(delegate) : sv.void()],
-      `deploy demo ${role}`,
-    );
-    const acct = dep.id;
-    if (dep.hash) link(`${role}: deploy account ${acct}`, dep.hash);
-    const f = await server.fundAddress(acct);
-    link(`${role}: friendbot 10,000 XLM`, f.txHash);
-    const sign = { custom: { [acct]: accountOwnerSigner(owner) } };
-    const self3 = [sv.addr(acct), sv.addr(acct), sv.addr(acct)];
-    link(`${role}: supply 10,000 XLM`, (await invoke(owner, pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, COLLATERAL)])], sign)).hash);
-    link(`${role}: borrow 1,710 PUSD`, (await invoke(owner, pool, "submit", [...self3, sv.vec([request(REQ.BORROW, PUSD, BORROW)])], sign)).hash);
-    const spend = BORROW - KEEP;
-    link(`${role}: spend 1,310 PUSD, keep 400`, (await invoke(owner, PUSD, "transfer", [sv.addr(acct), sv.addr(owner.publicKey()), sv.i128(spend)], sign)).hash);
-    let guardCfg: Record<string, string> | null = null;
-    if (withDelegate) {
-      const r = await invoke(owner, guard, "register", [sv.addr(acct), sv.i128(TRIGGER), sv.i128(TARGET), sv.i128(CAP)], sign);
-      link(`${role}: guard.register trigger 1.05 target 1.15 cap 500`, r.hash);
-      guardCfg = { trigger: TRIGGER.toString(), target: TARGET.toString(), cap: CAP.toString() };
+  let lastWaitLog = 0;
+  const lock = new OracleLock(chain, st, admin!, {
+    onWait: (w) => {
+      if (Date.now() - lastWaitLog < 30_000) return;
+      lastWaitLog = Date.now();
+      say(`Another visitor is running the crash, about ${w.secondsLeft}s left (lock held by ${w.holder} until ledger ${w.expiresLedger}); polling every 5 s`);
+    },
+  });
+  const got = await lock.acquire();
+  link(`took the oracle lock for ${LOCK_TTL_LEDGERS} ledgers${got.waitedMs > 0 ? ` after waiting ${Math.round(got.waitedMs / 1000)} s` : ""}`, got.sent.hash);
+  try {
+    await run();
+  } finally {
+    try {
+      link("released the oracle lock", (await lock.release()).hash);
+    } catch (e) {
+      say(`could not release the oracle lock (it expires by itself at ledger ${lock.expiresLedger}): ${explain(e)}`);
     }
-    return { account: acct, owner: owner.publicKey(), delegate: withDelegate ? delegate : null, guard: guardCfg };
-  };
-  const [prot, twin] = await Promise.all([open("protected", userOwner!, true), open("twin", twinOwner!, false)]);
-  st.demo = { id, mode: FULL ? "full" : "fast", startedAt: new Date(t0).toISOString(), users: { protected: prot, twin } };
-  saveState(st);
-  const W = { protected: { name: "demo protected", account: prot.account, delegate } as Watched, twin: { name: "demo twin", account: twin.account, delegate: null } as Watched };
-
-  const p030 = parse7("0.30");
-  const m0 = await readMarket(st, A);
-  const start = { protected: await equity(st, A, prot.account, p030, m0), twin: await equity(st, A, twin.account, p030, m0) };
-  const hfs = async (label: string) => {
-    const m = await readMarket(st, A);
-    const [hp, ht] = await Promise.all([healthFactor(st, A, prot.account, m), healthFactor(st, A, twin.account, m)]);
-    say(`${label}: HF protected ${fmt7(hp)}, twin ${fmt7(ht)}`);
-  };
-  await hfs("at $0.30");
-
-  // ---------- crash 1: rescue ----------
-  await setXlm("0.245");
-  await hfs("at $0.245");
-  say("keeper pass");
-  const keeper = new Keeper(st, keeperKp!);
-  await keeper.ensureTrustline();
-  const rescues: RescueResult[] = await keeper.pass([W.protected]);
-  const rescue = rescues[0];
-  if (!rescue) throw new Error("the keeper did not rescue the protected account");
-
-  // ---------- crash 2: liquidation auction ----------
-  await setXlm("0.225");
-  await hfs("at $0.225");
-  say("liquidator pass");
-  const liq = new Liquidator(st, liqKp!, minProfitFromEnv());
-  const created = (await liq.pass([W.twin])).created[0];
-  if (!created) throw new Error("the liquidator did not create the twin's auction");
-  link("new_auction", created.hash);
-  const auction: AuctionData = need(await liq.getAuction(twin.account), "twin auction on chain");
-  const mCrash = await readMarket(st, A);
-  const kFirst = need(firstProfitable(auction, mCrash), "a profitable offset");
-  const proj = [quoteFill(auction, kFirst, mCrash), quoteFill(auction, 200, mCrash)];
-  say(`twin auction read from chain: block ${auction.block}, percent ${created.percent} (valid ${created.window[0]}..${created.window[1]})`);
-  say(`  lot ${fmtTokens(auction.lot, st)}, bid ${fmtTokens(auction.bid, st)}`);
-  for (const q of proj) {
-    say(
-      `  projected fill at k=${q.k} (~${q.k * 5} s after the auction starts at 5 s per ledger): lot ${fmt7(q.lot[XLM] ?? 0n)} XLM (${usd(q.lotUsd)}), ` +
-        `bid ${fmt7(q.bid[PUSD] ?? 0n)} PUSD (${usd(q.bidUsd)}), twin loss at $0.225 ${usd(q.profit)}`,
-    );
   }
 
-  let filled: Filled | undefined;
-  if (FULL) {
-    say(`waiting for the fill (MIN_PROFIT_USD ${usd(liq.minProfit)}): about ${(kFirst * 5) / 60 | 0} minutes`);
-    let last = 0;
-    let lastLog = 0;
-    while (!filled) {
-      const seq = (await server.getLatestLedger()).sequence;
-      if (seq > last) {
-        last = seq;
-        const k = seq + 1 - auction.block;
-        // Quote quietly far from profit; run real passes near it.
-        if (k < kFirst - 3) {
-          if (Date.now() - lastLog > 60_000) {
-            say(`  k=${k}, ${kFirst - k} ledgers to the first profitable offset`);
-            lastLog = Date.now();
-          }
-        } else {
-          filled = (await liq.pass([W.twin])).filled[0];
-        }
+  async function renew(): Promise<void> {
+    const r = await lock.renew();
+    link(r.reacquired ? `re-took the oracle lock after waiting ${Math.round(r.waitedMs / 1000)} s` : "renewed the oracle lock", r.sent.hash);
+  }
+
+  async function run(): Promise<void> {
+    say("preparing: price freshness, pool liquidity, liquidator funding");
+    await ensureFreshPrices(st, admin!);
+    await ensurePoolLiquidity(st, issuer!, lender!);
+    await ensureLiquidatorFunded(st, issuer!, liqKp!);
+
+    const setXlm = async (price: string, renewFirst = true) => {
+      if (renewFirst) await renew();
+      const r = await setPrice(st, admin!, XLM, parse7(price));
+      say(`XLM -> $${price}`);
+      link("set_price", r.hash);
+    };
+    await setXlm("0.30", false);
+
+    // ---------- two new accounts ----------
+    const id = Date.now().toString(36);
+    say(`opening demo accounts (run ${id})`);
+    const open = async (role: "protected" | "twin", owner: Keypair, withDelegate: boolean): Promise<UserRecord> => {
+      const dep = await deployContract(
+        owner,
+        accountWasm,
+        saltFor(st.runId, `demo:${id}:${role}`),
+        [sv.bytes(owner.rawPublicKey()), withDelegate ? sv.addr(delegate) : sv.void()],
+        `deploy demo ${role}`,
+      );
+      const acct = dep.id;
+      if (dep.hash) link(`${role}: deploy account ${acct}`, dep.hash);
+      const f = await server.fundAddress(acct);
+      link(`${role}: friendbot 10,000 XLM`, f.txHash);
+      const sign = { custom: { [acct]: accountOwnerSigner(owner) } };
+      const self3 = [sv.addr(acct), sv.addr(acct), sv.addr(acct)];
+      link(`${role}: supply 10,000 XLM`, (await invoke(owner, pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, COLLATERAL)])], sign)).hash);
+      link(`${role}: borrow 1,710 PUSD`, (await invoke(owner, pool, "submit", [...self3, sv.vec([request(REQ.BORROW, PUSD, BORROW)])], sign)).hash);
+      const spend = BORROW - KEEP;
+      link(`${role}: spend 1,310 PUSD, keep 400`, (await invoke(owner, PUSD, "transfer", [sv.addr(acct), sv.addr(owner.publicKey()), sv.i128(spend)], sign)).hash);
+      let guardCfg: Record<string, string> | null = null;
+      if (withDelegate) {
+        const r = await invoke(owner, guard, "register", [sv.addr(acct), sv.i128(TRIGGER), sv.i128(TARGET), sv.i128(CAP)], sign);
+        link(`${role}: guard.register trigger 1.05 target 1.15 cap 500`, r.hash);
+        guardCfg = { trigger: TRIGGER.toString(), target: TARGET.toString(), cap: CAP.toString() };
       }
-      await new Promise((r) => setTimeout(r, 1000));
-    }
-    link("fill", filled.hash);
-  }
+      return { account: acct, owner: owner.publicKey(), delegate: withDelegate ? delegate : null, guard: guardCfg };
+    };
+    const [prot, twin] = await Promise.all([open("protected", userOwner!, true), open("twin", twinOwner!, false)]);
+    st.demo = { id, mode: FULL ? "full" : "fast", startedAt: new Date(t0).toISOString(), users: { protected: prot, twin } };
+    saveState(st);
+    const W = { protected: { name: "demo protected", account: prot.account, delegate } as Watched, twin: { name: "demo twin", account: twin.account, delegate: null } as Watched };
 
-  // ---------- recovery ----------
-  await setXlm("0.30");
-  await hfs("at $0.30");
-  if (!FULL) {
-    // The twin is healthy again; its owner cancels the open auction (request 9:
-    // pool/src/pool/actions.rs:267-275, health is checked at the end of submit).
-    const sign = { custom: { [twin.account]: accountOwnerSigner(twinOwner!) } };
-    const r = await invoke(twinOwner!, pool, "submit", [sv.addr(twin.account), sv.addr(twin.account), sv.addr(twin.account), sv.vec([request(REQ.DELETE_LIQUIDATION, PUSD, 0n)])], sign);
-    link("twin owner cancels its auction (request 9)", r.hash);
-  }
+    const p030 = parse7("0.30");
+    const m0 = await readMarket(st, A);
+    const start = { protected: await equity(st, A, prot.account, p030, m0), twin: await equity(st, A, twin.account, p030, m0) };
+    const hfs = async (label: string) => {
+      const m = await readMarket(st, A);
+      const [hp, ht] = await Promise.all([healthFactor(st, A, prot.account, m), healthFactor(st, A, twin.account, m)]);
+      say(`${label}: HF protected ${fmt7(hp)}, twin ${fmt7(ht)}`);
+    };
+    await hfs("at $0.30");
 
-  const mEnd = await readMarket(st, A);
-  const now = { protected: await equity(st, A, prot.account, p030, mEnd), twin: await equity(st, A, twin.account, p030, mEnd) };
-  const rows: [string, bigint, bigint, bigint][] = [];
-  rows.push(["protected (rescued)", start.protected.equity, now.protected.equity, now.protected.collateralXlm + now.protected.walletXlm]);
-  if (filled) {
-    rows.push([`twin (filled at k=${filled.k}, realised)`, start.twin.equity, now.twin.equity, now.twin.collateralXlm + now.twin.walletXlm]);
-  } else {
-    const tp = await readPositions(st, A, twin.account);
+    // ---------- crash 1: rescue ----------
+    await setXlm("0.245");
+    await hfs("at $0.245");
+    say("keeper pass");
+    const keeper = new Keeper(st, keeperKp!);
+    await keeper.ensureTrustline();
+    const rescues: RescueResult[] = await keeper.pass([W.protected]);
+    const rescue = rescues[0];
+    if (!rescue) throw new Error("the keeper did not rescue the protected account");
+
+    // ---------- crash 2: liquidation auction ----------
+    await setXlm("0.225");
+    await hfs("at $0.225");
+    say("liquidator pass");
+    const liq = new Liquidator(st, liqKp!, minProfitFromEnv());
+    const created = (await liq.pass([W.twin])).created[0];
+    if (!created) throw new Error("the liquidator did not create the twin's auction");
+    link("new_auction", created.hash);
+    const auction: AuctionData = need(await liq.getAuction(twin.account), "twin auction on chain");
+    const mCrash = await readMarket(st, A);
+    const kFirst = need(firstProfitable(auction, mCrash), "a profitable offset");
+    const proj = [quoteFill(auction, kFirst, mCrash), quoteFill(auction, 200, mCrash)];
+    say(`twin auction read from chain: block ${auction.block}, percent ${created.percent} (valid ${created.window[0]}..${created.window[1]})`);
+    say(`  lot ${fmtTokens(auction.lot, st)}, bid ${fmtTokens(auction.bid, st)}`);
     for (const q of proj) {
-      const e = equityAfterFill(BigInt(tp.collateral["0"] ?? 0n), BigInt(tp.liabilities["1"] ?? 0n), now.twin.pusdBalance, now.twin.walletXlm, q, mEnd, XLM, PUSD, p030);
-      rows.push([`twin (fill projected at k=${q.k})`, start.twin.equity, e.equity, e.xlm]);
+      say(
+        `  projected fill at k=${q.k} (~${q.k * 5} s after the auction starts at 5 s per ledger): lot ${fmt7(q.lot[XLM] ?? 0n)} XLM (${usd(q.lotUsd)}), ` +
+          `bid ${fmt7(q.bid[PUSD] ?? 0n)} PUSD (${usd(q.bidUsd)}), twin loss at $0.225 ${usd(q.profit)}`,
+      );
     }
-  }
 
-  console.log("\nEquity at XLM $0.30 (collateral value + PUSD in the account - PUSD debt):");
-  console.log(`  ${"account".padEnd(34)}${"start".padStart(12)}${"now".padStart(12)}${"change".padStart(12)}${"XLM held".padStart(16)}`);
-  for (const [name, s, n, x] of rows) {
-    console.log(`  ${name.padEnd(34)}${usd(s).padStart(12)}${usd(n).padStart(12)}${usd(n - s).padStart(12)}${fmt7(x).padStart(16)}`);
-  }
-  console.log(`\n  rescue fee paid by the protected account: ${fmt7(rescue.report.fee)} PUSD (${rescue.report.fee_bps} bps), repaid ${fmt7(rescue.report.repaid)} PUSD`);
-  if (filled) {
-    printFill(filled);
-  }
-  console.log(`\nelapsed ${elapsed()}`);
-  if (!FULL) {
-    console.log(
-      "\nNOTE: in fast mode the twin's liquidation is PROJECTED from Blend's auction math on the live auction; no liquidator filled it, " +
-        "and its owner cancelled the auction after the recovery. Run `npm run demo:full` to watch a real fill (about 15 more minutes).",
-    );
+    let filled: Filled | undefined;
+    if (FULL) {
+      say(`waiting for the fill (MIN_PROFIT_USD ${usd(liq.minProfit)}): about ${(kFirst * 5) / 60 | 0} minutes`);
+      let last = 0;
+      let lastLog = 0;
+      while (!filled) {
+        const seq = (await server.getLatestLedger()).sequence;
+        if (seq > last) {
+          last = seq;
+          const k = seq + 1 - auction.block;
+          // Keep the price at $0.225 for the whole wait: renew well before the lock lapses.
+          if (lock.expiresLedger !== null && lock.expiresLedger - seq < 15) await renew();
+          // Quote quietly far from profit; run real passes near it.
+          if (k < kFirst - 3) {
+            if (Date.now() - lastLog > 60_000) {
+              say(`  k=${k}, ${kFirst - k} ledgers to the first profitable offset`);
+              lastLog = Date.now();
+            }
+          } else {
+            filled = (await liq.pass([W.twin])).filled[0];
+          }
+        }
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      link("fill", filled.hash);
+    }
+
+    // ---------- recovery ----------
+    await setXlm("0.30");
+    await hfs("at $0.30");
+    if (!FULL) {
+      // The twin is healthy again; its owner cancels the open auction (request 9:
+      // pool/src/pool/actions.rs:267-275, health is checked at the end of submit).
+      const sign = { custom: { [twin.account]: accountOwnerSigner(twinOwner!) } };
+      const r = await invoke(twinOwner!, pool, "submit", [sv.addr(twin.account), sv.addr(twin.account), sv.addr(twin.account), sv.vec([request(REQ.DELETE_LIQUIDATION, PUSD, 0n)])], sign);
+      link("twin owner cancels its auction (request 9)", r.hash);
+    }
+
+    const mEnd = await readMarket(st, A);
+    const now = { protected: await equity(st, A, prot.account, p030, mEnd), twin: await equity(st, A, twin.account, p030, mEnd) };
+    const rows: [string, bigint, bigint, bigint][] = [];
+    rows.push(["protected (rescued)", start.protected.equity, now.protected.equity, now.protected.collateralXlm + now.protected.walletXlm]);
+    if (filled) {
+      rows.push([`twin (filled at k=${filled.k}, realised)`, start.twin.equity, now.twin.equity, now.twin.collateralXlm + now.twin.walletXlm]);
+    } else {
+      const tp = await readPositions(st, A, twin.account);
+      for (const q of proj) {
+        const e = equityAfterFill(BigInt(tp.collateral["0"] ?? 0n), BigInt(tp.liabilities["1"] ?? 0n), now.twin.pusdBalance, now.twin.walletXlm, q, mEnd, XLM, PUSD, p030);
+        rows.push([`twin (fill projected at k=${q.k})`, start.twin.equity, e.equity, e.xlm]);
+      }
+    }
+
+    console.log("\nEquity at XLM $0.30 (collateral value + PUSD in the account - PUSD debt):");
+    console.log(`  ${"account".padEnd(34)}${"start".padStart(12)}${"now".padStart(12)}${"change".padStart(12)}${"XLM held".padStart(16)}`);
+    for (const [name, s, n, x] of rows) {
+      console.log(`  ${name.padEnd(34)}${usd(s).padStart(12)}${usd(n).padStart(12)}${usd(n - s).padStart(12)}${fmt7(x).padStart(16)}`);
+    }
+    console.log(`\n  rescue fee paid by the protected account: ${fmt7(rescue.report.fee)} PUSD (${rescue.report.fee_bps} bps), repaid ${fmt7(rescue.report.repaid)} PUSD`);
+    if (filled) {
+      printFill(filled);
+    }
+    console.log(`\nelapsed ${elapsed()} (before releasing the lock)`);
+    if (!FULL) {
+      console.log(
+        "\nNOTE: in fast mode the twin's liquidation is PROJECTED from Blend's auction math on the live auction; no liquidator filled it, " +
+          "and its owner cancelled the auction after the recovery. Run `npm run demo:full` to watch a real fill (about 15 more minutes).",
+      );
+    }
   }
 }
 
 main().catch((e) => {
-  console.error(e instanceof Error ? e.message : e);
+  console.error(explain(e));
   process.exit(1);
 });
 

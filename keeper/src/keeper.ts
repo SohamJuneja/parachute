@@ -6,7 +6,7 @@
 // The rescue flow itself is in rescuer.ts.
 
 import { ensureFreshPrices } from "../../scripts/lib/demo.ts";
-import { accountExists, loadKey, loadState, log, server } from "../../scripts/lib/net.ts";
+import { accountExists, explain, loadKey, loadState, log, server } from "../../scripts/lib/net.ts";
 import { watchedAccounts } from "./accounts.ts";
 import { Keeper } from "./rescuer.ts";
 
@@ -44,13 +44,13 @@ async function main(): Promise<void> {
         await k.pass(watchedAccounts(loadState() ?? st));
       }
     } catch (e) {
-      log(`pass failed: ${e instanceof Error ? e.message : String(e)}`);
+      log(`pass failed: ${explain(e)}`);
     }
     await new Promise((r) => setTimeout(r, 1000));
   }
 }
 
 main().catch((e) => {
-  console.error(e instanceof Error ? e.message : e);
+  console.error(explain(e));
   process.exit(1);
 });

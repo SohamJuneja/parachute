@@ -31,6 +31,7 @@ mod pool_factory {
 // Mocks: the same crates that are deployed to testnet.
 // contracts/mocks/mock_comet (backstop LP token) and contracts/mocks/demo_oracle (SEP-40).
 use demo_oracle::{DemoOracle, DemoOracleClient};
+// No test here takes the oracle lock, so set_price is public and its caller argument is unused.
 use mock_comet::{MockComet, MockCometClient};
 
 const S7: i128 = SCALAR_7;
@@ -126,10 +127,10 @@ fn blend_v2_borrow_crash_liquidation_under_sdk30() {
     let comet = MockCometClient::new(&env, &comet_id);
     comet.set_pool(&(100_000 * S7), &blnd, &(2_000_000 * S7), &usdc, &(50_000 * S7));
 
-    let oracle_id = env.register(DemoOracle, ());
+    let oracle_id = env.register(DemoOracle, (Address::generate(&env),));
     let oracle = DemoOracleClient::new(&env, &oracle_id);
-    oracle.set_price(&xlm, &XLM_PRICE);
-    oracle.set_price(&usdc, &USDC_PRICE);
+    oracle.set_price(&oracle.address, &xlm, &XLM_PRICE);
+    oracle.set_price(&oracle.address, &usdc, &USDC_PRICE);
 
     // Backstop and factory reference each other; reserve the factory address first.
     let factory_id = Address::generate(&env);
@@ -235,8 +236,8 @@ fn blend_v2_borrow_crash_liquidation_under_sdk30() {
     env.ledger().with_mut(|l| l.timestamp += 30 * DAY);
     // demo_oracle stamps prices when set, and the pool rejects prices older than
     // 24h (pool/src/pool/pool.rs:126-128), so re-stamp both after the time jump.
-    oracle.set_price(&xlm, &XLM_PRICE);
-    oracle.set_price(&usdc, &USDC_PRICE);
+    oracle.set_price(&oracle.address, &xlm, &XLM_PRICE);
+    oracle.set_price(&oracle.address, &usdc, &USDC_PRICE);
     let usdc_res = pool.get_reserve(&usdc);
     let reserves = [state(&pool.get_reserve(&xlm)), state(&usdc_res)];
     println!(
@@ -290,7 +291,7 @@ fn blend_v2_borrow_crash_liquidation_under_sdk30() {
 
     // ---- Step 7: XLM drops 25% ----
     let crashed = XLM_PRICE * 75 / 100;
-    oracle.set_price(&xlm, &crashed);
+    oracle.set_price(&oracle.address, &xlm, &crashed);
     let prices = [(0u32, crashed), (1u32, USDC_PRICE)];
     let hf_after_crash = hf(&coll, &liab, &reserves, &prices);
     println!("HF after XLM -25% (${}): {}", fmt7(crashed), fmt7(hf_after_crash));

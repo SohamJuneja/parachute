@@ -44,6 +44,7 @@ mod pool_factory {
 // ---------- mocks: the crates deployed to testnet (contracts/mocks/*) ----------
 
 use demo_oracle::{DemoOracle, DemoOracleClient};
+// No test here takes the oracle lock, so set_price is public and its caller argument is unused.
 use mock_comet::{MockComet, MockCometClient};
 
 /// An account contract that approves anything. Used as a keeper-controlled
@@ -146,14 +147,14 @@ impl World {
         pool::Client::new(&self.env, &self.pool)
     }
     fn set_xlm(&self, price: i128) {
-        DemoOracleClient::new(&self.env, &self.oracle).set_price(&self.xlm, &price);
+        DemoOracleClient::new(&self.env, &self.oracle).set_price(&self.oracle, &self.xlm, &price);
     }
     /// demo_oracle stamps a price when it is set, and the pool rejects prices
     /// older than 24h (pool/src/pool/pool.rs:126-128): re-stamp after time jumps.
     fn restamp_prices(&self, xlm_price: i128) {
         let oc = DemoOracleClient::new(&self.env, &self.oracle);
-        oc.set_price(&self.xlm, &xlm_price);
-        oc.set_price(&self.usdc, &1_0000000);
+        oc.set_price(&oc.address, &self.xlm, &xlm_price);
+        oc.set_price(&oc.address, &self.usdc, &1_0000000);
     }
     fn usdc_balance(&self, a: &Address) -> i128 {
         TokenClient::new(&self.env, &self.usdc).balance(a)
@@ -182,10 +183,10 @@ fn blend_world() -> World {
     let comet_id = env.register(MockComet, ());
     let comet = MockCometClient::new(&env, &comet_id);
     comet.set_pool(&(100_000 * S7), &blnd, &(2_000_000 * S7), &usdc, &(50_000 * S7));
-    let oracle = env.register(DemoOracle, ());
+    let oracle = env.register(DemoOracle, (Address::generate(&env),));
     let oc = DemoOracleClient::new(&env, &oracle);
-    oc.set_price(&xlm, &0_3000000);
-    oc.set_price(&usdc, &1_0000000);
+    oc.set_price(&oc.address, &xlm, &0_3000000);
+    oc.set_price(&oc.address, &usdc, &1_0000000);
 
     let factory_id = Address::generate(&env);
     let backstop_id = env.register(
@@ -913,10 +914,10 @@ fn i128_scale_positions_give_typed_error_not_panic() {
     let admin = Address::generate(&env);
     let usdc = env.register_stellar_asset_contract_v2(admin.clone()).address();
     let xlm = env.register_stellar_asset_contract_v2(admin.clone()).address();
-    let oracle = env.register(DemoOracle, ());
+    let oracle = env.register(DemoOracle, (Address::generate(&env),));
     let oc = DemoOracleClient::new(&env, &oracle);
-    oc.set_price(&xlm, &0_3000000);
-    oc.set_price(&usdc, &1_0000000);
+    oc.set_price(&oc.address, &xlm, &0_3000000);
+    oc.set_price(&oc.address, &usdc, &1_0000000);
 
     let reserve = |asset: &Address, index: u32, c_factor: u32, l_factor: u32| pool::Reserve {
         asset: asset.clone(),

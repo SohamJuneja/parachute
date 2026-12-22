@@ -12,8 +12,9 @@ npm run web:e2e       # build first; runs the flow twice in local Chrome, saves 
 - The browser generates four throwaway keys (two loan owners, the keeper, a price setter) and funds them with friendbot. Nothing is stored.
 - Contract IDs come from `deployments/testnet.json` at build time. It holds public data only; no secret is in `web/`.
 - The rescue, health, equity, price and auction-mirror code is `packages/core`, the same code the CLI (`keeper/`, `scripts/`) runs.
-- The demo oracle is shared by every visitor. Before each step the page re-sets the price it expects, reads it back, and re-sets once if another run moved it. A step can still see another visitor's price mid-step.
+- The demo oracle is shared by every visitor, so a run takes the oracle's lock (40 ledgers, about 200 s) once its keys are funded, renews it before each step and releases it at the end or when a step fails. While the lock is held only its holder can set prices. A second visitor sees "Another visitor is running the crash, about Ns left", the page polls every 5 s and starts by itself when the lock frees. A tab closed mid-run frees the oracle when its lock expires, within 40 ledgers. The lock has no queue: with several visitors waiting, the first to poll after a release goes next.
+- Transient RPC failures (timeouts, rate limits, TRY_AGAIN_LATER, a transaction not yet found while polling) are retried up to 3 times with backoff and shown in the event log; contract errors are never retried and are shown by name.
 - The unprotected loan's fill is projected with the auction mirror; `npm run demo:full` performs a real one (about 15 minutes).
-- `e2e/run.mjs` uses `puppeteer-core` with the installed Chrome (`CHROME_PATH` to override).
+- `e2e/run.mjs` uses `puppeteer-core` with the installed Chrome (`CHROME_PATH` to override). `E2E_PORT` (default 4173) lets several instances run side by side; `E2E_SCREENSHOT` and `E2E_REPORT` choose where the screenshot and the JSON report go.
 
 GitHub Pages: `.github/workflows/pages.yml` builds `web/` on every push to `main` with `BASE_PATH=/<repo>/`. Pages on a free plan needs a public repository, and Settings > Pages > Source must be "GitHub Actions".

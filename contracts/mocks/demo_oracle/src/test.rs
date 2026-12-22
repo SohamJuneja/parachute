@@ -1,0 +1,246 @@
+//! Lock tests. No mock_all_auths: every authorized call gets one MockAuth entry
+//! for exactly that address, function and arguments, and the host rejects any
+//! require_auth that no entry covers.
+
+extern crate std;
+
+use super::*;
+use soroban_sdk::{
+    testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke},
+    IntoVal, Val, Vec,
+};
+
+struct T {
+    env: Env,
+    id: Address,
+    admin: Address,
+    xlm: Address,
+}
+
+impl T {
+    fn new() -> T {
+        let env = Env::default();
+        env.ledger().with_mut(|l| {
+            l.sequence_number = 1_000;
+            l.timestamp = 50_000;
+        });
+        let admin = Address::generate(&env);
+        let id = env.register(DemoOracle, (admin.clone(),));
+        let xlm = Address::generate(&env);
+        T { env, id, admin, xlm }
+    }
+
+    fn c(&self) -> DemoOracleClient<'_> {
+        DemoOracleClient::new(&self.env, &self.id)
+    }
+
+    /// Authorizes exactly one call: `who` signs `fn_name(args)` on the oracle.
+    fn auth(&self, who: &Address, fn_name: &str, args: Vec<Val>) {
+        self.env.mock_auths(&[MockAuth {
+            address: who,
+            invoke: &MockAuthInvoke { contract: &self.id, fn_name, args, sub_invokes: &[] },
+        }]);
+    }
+
+    /// No authorization at all for the next calls.
+    fn no_auth(&self) {
+        self.env.set_auths(&[]);
+    }
+
+    fn lock(&self, who: &Address, ttl: u32) -> Result<Lock, OracleError> {
+        self.auth(who, "lock", (who.clone(), ttl).into_val(&self.env));
+        match self.c().try_lock(who, &ttl) {
+            Ok(Ok(l)) => Ok(l),
+            Err(Ok(e)) => Err(e),
+            other => panic!("unexpected host result: {other:?}"),
+        }
+    }
+
+    fn renew(&self, who: &Address) -> Result<Lock, OracleError> {
+        self.auth(who, "renew", (who.clone(),).into_val(&self.env));
+        match self.c().try_renew(who) {
+            Ok(Ok(l)) => Ok(l),
+            Err(Ok(e)) => Err(e),
+            other => panic!("unexpected host result: {other:?}"),
+        }
+    }
+
+    fn release(&self, who: &Address) -> Result<(), OracleError> {
+        self.auth(who, "release", (who.clone(),).into_val(&self.env));
+        match self.c().try_release(who) {
+            Ok(Ok(())) => Ok(()),
+            Err(Ok(e)) => Err(e),
+            other => panic!("unexpected host result: {other:?}"),
+        }
+    }
+
+    /// set_price signed by `who` as caller.
+    fn set_as(&self, who: &Address, price: i128) -> Result<(), OracleError> {
+        self.auth(who, "set_price", (who.clone(), self.xlm.clone(), price).into_val(&self.env));
+        match self.c().try_set_price(who, &self.xlm, &price) {
+            Ok(Ok(())) => Ok(()),
+            Err(Ok(e)) => Err(e),
+            other => panic!("unexpected host result: {other:?}"),
+        }
+    }
+
+    fn advance(&self, ledgers: u32) {
+        self.env.ledger().with_mut(|l| {
+            l.sequence_number += ledgers;
+            l.timestamp += 5 * ledgers as u64;
+        });
+    }
+
+    fn price(&self) -> Option<i128> {
+        self.c().lastprice(&Asset::Stellar(self.xlm.clone())).map(|p| p.price)
+    }
+}
+
+#[test]
+fn anyone_sets_price_stamped_at_set_time_while_unlocked() {
+    let t = T::new();
+    let c = t.c();
+    t.no_auth(); // set_price needs no authorization while no lock is active
+    let stranger = Address::generate(&t.env);
+    assert_eq!(c.decimals(), 7);
+    assert_eq!(c.lastprice(&Asset::Stellar(t.xlm.clone())), None);
+    c.set_price(&stranger, &t.xlm, &0_3000000);
+    t.advance(800);
+    // The stamp is the set time, not the read time.
+    assert_eq!(c.lastprice(&Asset::Stellar(t.xlm.clone())), Some(PriceData { price: 0_3000000, timestamp: 50_000 }));
+    assert_eq!(c.lastprice(&Asset::Other(Symbol::new(&t.env, "XLM"))), None);
+    assert_eq!(c.try_set_price(&stranger, &t.xlm, &0), Err(Ok(OracleError::NonPositivePrice)));
+    assert_eq!(c.try_set_price(&stranger, &t.xlm, &-1), Err(Ok(OracleError::NonPositivePrice)));
+}
+
+#[test]
+fn acquire_needs_the_holders_auth_and_a_valid_ttl() {
+    let t = T::new();
+    let a = Address::generate(&t.env);
+    assert_eq!(t.c().lock_status(), None);
+
+    // No auth entry for `a`: the host refuses before any state changes.
+    t.no_auth();
+    assert!(matches!(t.c().try_lock(&a, &40), Err(Err(_))));
+    assert_eq!(t.c().lock_status(), None);
+
+    assert_eq!(t.lock(&a, 0), Err(OracleError::BadTtl));
+    assert_eq!(t.lock(&a, MAX_LOCK_TTL + 1), Err(OracleError::BadTtl));
+
+    let l = t.lock(&a, 40).unwrap();
+    // Exactly one auth was used, for a.lock(a, 40).
+    assert_eq!(t.env.auths().len(), 1);
+    assert_eq!(t.env.auths()[0].0, a);
+    assert_eq!(l, Lock { holder: a.clone(), ttl: 40, expires_ledger: 1_040 });
+    assert_eq!(t.c().lock_status(), Some(l));
+
+    // The holder may take it again (refreshes the expiry), up to the maximum ttl.
+    t.advance(10);
+    assert_eq!(t.lock(&a, MAX_LOCK_TTL).unwrap().expires_ledger, 1_010 + MAX_LOCK_TTL);
+}
+
+#[test]
+fn second_holder_is_blocked_until_expiry() {
+    let t = T::new();
+    let (a, b) = (Address::generate(&t.env), Address::generate(&t.env));
+    t.lock(&a, 40).unwrap();
+    assert_eq!(t.lock(&b, 40), Err(OracleError::LockHeld));
+
+    // Last ledger of the lock: still held.
+    t.advance(39);
+    assert_eq!(t.c().lock_status().map(|l| l.holder), Some(a.clone()));
+    assert_eq!(t.lock(&b, 40), Err(OracleError::LockHeld));
+
+    // At expires_ledger the lock is treated as free.
+    t.advance(1);
+    assert_eq!(t.c().lock_status(), None);
+    assert_eq!(t.renew(&a), Err(OracleError::NotHolder));
+    let l = t.lock(&b, 20).unwrap();
+    assert_eq!(l.holder, b);
+    assert_eq!(l.expires_ledger, 1_060);
+}
+
+#[test]
+fn renew_extends_only_for_the_holder() {
+    let t = T::new();
+    let (a, b) = (Address::generate(&t.env), Address::generate(&t.env));
+    t.lock(&a, 40).unwrap();
+    t.advance(30);
+    assert_eq!(t.renew(&b), Err(OracleError::NotHolder));
+    let l = t.renew(&a).unwrap();
+    assert_eq!(l.expires_ledger, 1_030 + 40);
+    // Past the original expiry, still held thanks to the renewal.
+    t.advance(20);
+    assert_eq!(t.c().lock_status().map(|l| l.holder), Some(a.clone()));
+    assert_eq!(t.lock(&b, 40), Err(OracleError::LockHeld));
+    // renew without the holder's auth is refused by the host.
+    t.no_auth();
+    assert!(matches!(t.c().try_renew(&a), Err(Err(_))));
+}
+
+#[test]
+fn release_frees_and_is_refused_for_others() {
+    let t = T::new();
+    let (a, b) = (Address::generate(&t.env), Address::generate(&t.env));
+    // Releasing a free lock is a no-op.
+    assert_eq!(t.release(&a), Ok(()));
+    t.lock(&a, 40).unwrap();
+    assert_eq!(t.release(&b), Err(OracleError::NotHolder));
+    assert_eq!(t.c().lock_status().map(|l| l.holder), Some(a.clone()));
+    assert_eq!(t.release(&a), Ok(()));
+    assert_eq!(t.c().lock_status(), None);
+    t.lock(&b, 40).unwrap();
+    // An expired lock may be cleared by anyone with their own auth.
+    t.advance(40);
+    assert_eq!(t.release(&a), Ok(()));
+    assert_eq!(t.c().lock_status(), None);
+}
+
+#[test]
+fn set_price_is_refused_for_a_non_holder_while_locked() {
+    let t = T::new();
+    let (a, b) = (Address::generate(&t.env), Address::generate(&t.env));
+    t.lock(&a, 40).unwrap();
+
+    // b, with its own valid auth, is refused while a holds the lock.
+    assert_eq!(t.set_as(&b, 0_2250000), Err(OracleError::LockHeld));
+    assert_eq!(t.price(), None);
+
+    // Naming the holder as caller without the holder's auth does not work either.
+    t.no_auth();
+    assert!(matches!(t.c().try_set_price(&a, &t.xlm, &0_2250000), Err(Err(_))));
+    assert_eq!(t.price(), None);
+
+    // The holder sets it.
+    assert_eq!(t.set_as(&a, 0_2450000), Ok(()));
+    assert_eq!(t.price(), Some(0_2450000));
+
+    // After expiry the oracle is public again, no auth needed.
+    t.advance(40);
+    t.no_auth();
+    t.c().set_price(&b, &t.xlm, &0_3000000);
+    assert_eq!(t.price(), Some(0_3000000));
+}
+
+#[test]
+fn upgrade_is_admin_only() {
+    let t = T::new();
+    // Any valid contract wasm will do as the new code: the vendored Blend pool
+    // factory (vendor/blend/SOURCES.md), which has no decimals() function.
+    let wasm = include_bytes!("../../../../vendor/blend/v2.0.0/pool-factory_v2.0.0.wasm");
+    let hash = t.env.deployer().upload_contract_wasm(soroban_sdk::Bytes::from_slice(&t.env, wasm));
+    let stranger = Address::generate(&t.env);
+
+    // The stranger signs upgrade(hash), but the contract asks for the admin.
+    t.auth(&stranger, "upgrade", (hash.clone(),).into_val(&t.env));
+    assert!(t.c().try_upgrade(&hash).is_err());
+    t.no_auth();
+    assert!(t.c().try_upgrade(&hash).is_err());
+    assert_eq!(t.c().decimals(), 7, "code unchanged");
+
+    // The admin's auth swaps the code in place: the old functions are gone.
+    t.auth(&t.admin, "upgrade", (hash.clone(),).into_val(&t.env));
+    assert_eq!(t.c().try_upgrade(&hash), Ok(Ok(())));
+    assert_eq!(t.env.auths()[0].0, t.admin);
+    assert!(t.c().try_decimals().is_err(), "the oracle now runs the new wasm");
+}
