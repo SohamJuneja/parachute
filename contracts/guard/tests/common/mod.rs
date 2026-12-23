@@ -9,11 +9,14 @@ use ed25519_dalek::{Signer, SigningKey};
 use guard::{Guard, GuardClient};
 use rescue_delegate::RescueDelegate;
 use soroban_sdk::{
+    auth::{Context, CustomAccountInterface},
+    contract, contracterror, contractimpl, contracttype,
+    crypto::Hash,
     testutils::{Address as _, Ledger},
     token::{StellarAssetClient, TokenClient},
     vec,
     xdr::{
-        HashIdPreimage, HashIdPreimageSorobanAuthorization, InvokeContractArgs, Limits,
+        HashIdPreimage, HashIdPreimageSorobanAuthorizationWithAddress, InvokeContractArgs, Limits,
         ScVal, SorobanAddressCredentials, SorobanAddressCredentialsWithDelegates,
         SorobanAuthorizationEntry, SorobanAuthorizedFunction, SorobanAuthorizedInvocation,
         SorobanCredentials, SorobanDelegateSignature, StringM, VecM, WriteXdr,
@@ -311,30 +314,82 @@ pub fn open_entry(w: &World, addr: &Address, root: SorobanAuthorizedInvocation) 
     }
 }
 
-/// Owner-signed entry: ed25519 over sha256(HashIdPreimage::SorobanAuthorization).
-pub fn owner_entry(w: &World, account: &Address, key: &SigningKey, root: SorobanAuthorizedInvocation) -> SorobanAuthorizationEntry {
-    let env = &w.env;
-    let nonce = w.next_nonce();
-    let exp = env.ledger().sequence() + 100;
-    let preimage = HashIdPreimage::SorobanAuthorization(HashIdPreimageSorobanAuthorization {
+/// One ed25519 key as a custom account: stands in for the owner's wallet
+/// address. contracts/account calls `owner.require_auth_for_args((payload,))`,
+/// so any owner `Address` takes the same path (G addresses run on testnet).
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum KeyOwnerErr {
+    Never = 1,
+}
+#[contracttype]
+enum KeyOwnerKey {
+    Pk,
+}
+#[contract]
+pub struct KeyOwner;
+#[contractimpl]
+impl KeyOwner {
+    pub fn __constructor(e: Env, pk: BytesN<32>) {
+        e.storage().instance().set(&KeyOwnerKey::Pk, &pk);
+    }
+}
+#[contractimpl]
+impl CustomAccountInterface for KeyOwner {
+    type Signature = BytesN<64>;
+    type Error = KeyOwnerErr;
+    fn __check_auth(e: Env, payload: Hash<32>, sig: BytesN<64>, _c: Vec<Context>) -> Result<(), KeyOwnerErr> {
+        let pk: BytesN<32> = e.storage().instance().get(&KeyOwnerKey::Pk).unwrap();
+        e.crypto().ed25519_verify(&pk, &payload.into(), &sig);
+        Ok(())
+    }
+}
+
+pub fn key_owner(env: &Env, key: &SigningKey) -> Address {
+    env.register(KeyOwner, (BytesN::from_array(env, &key.verifying_key().to_bytes()),))
+}
+
+/// sha256 of the address-bound preimage (CAP-71), as testnet simulation's
+/// `sorobanCredentialsAddressV2` entries use.
+pub fn v2_payload(env: &Env, addr: &Address, nonce: i64, exp: u32, root: &SorobanAuthorizedInvocation) -> [u8; 32] {
+    let preimage = HashIdPreimage::SorobanAuthorizationWithAddress(HashIdPreimageSorobanAuthorizationWithAddress {
         network_id: env.ledger().network_id().to_array().into(),
         nonce,
         signature_expiration_ledger: exp,
+        address: addr.clone().into(),
         invocation: root.clone(),
     });
     let bytes = preimage.to_xdr(Limits::none()).unwrap();
-    let payload = env.crypto().sha256(&Bytes::from_slice(env, &bytes)).to_array();
-    let sig = key.sign(&payload).to_bytes();
-    let sig_val = sc(env, BytesN::from_array(env, &sig));
+    env.crypto().sha256(&Bytes::from_slice(env, &bytes)).to_array()
+}
+
+pub fn v2_entry(addr: &Address, nonce: i64, exp: u32, signature: ScVal, root: SorobanAuthorizedInvocation) -> SorobanAuthorizationEntry {
     SorobanAuthorizationEntry {
-        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
-            address: account.clone().into(),
+        credentials: SorobanCredentials::AddressV2(SorobanAddressCredentials {
+            address: addr.clone().into(),
             nonce,
             signature_expiration_ledger: exp,
-            signature: sig_val,
+            signature,
         }),
         root_invocation: root,
     }
+}
+
+/// Owner path of contracts/account: the account's entry (Void signature) plus
+/// the owner's entry authorizing `<account>.__check_auth(payload)`, signed by
+/// `key` (the account's owner is a KeyOwner holding that key).
+pub fn owner_entries(w: &World, account: &Address, key: &SigningKey, root: SorobanAuthorizedInvocation) -> std::vec::Vec<SorobanAuthorizationEntry> {
+    let env = &w.env;
+    let owner = account::AccountClient::new(env, account).owner();
+    let (nonce, exp) = (w.next_nonce(), env.ledger().sequence() + 100);
+    let payload = v2_payload(env, account, nonce, exp, &root);
+    let account_entry = v2_entry(account, nonce, exp, ScVal::Void, root);
+    let owner_root = invocation(env, account, "__check_auth", std::vec![sc(env, BytesN::from_array(env, &payload))], std::vec![]);
+    let (once, oexp) = (w.next_nonce(), env.ledger().sequence() + 100);
+    let sig = key.sign(&v2_payload(env, &owner, once, oexp, &owner_root)).to_bytes();
+    let owner_entry = v2_entry(&owner, once, oexp, sc(env, BytesN::from_array(env, &sig)), owner_root);
+    std::vec![account_entry, owner_entry]
 }
 
 // ---------- diagnostics ----------
@@ -398,12 +453,12 @@ pub fn rig(w: &World) -> Rig {
 pub fn rig_with(w: &World, pp: &PositionParams, interest_secs: u64, xlm_price: i128, cap: i128) -> Rig {
     let env = &w.env;
     let owner_key = SigningKey::from_bytes(&[42u8; 32]);
-    let owner_pk = BytesN::from_array(env, &owner_key.verifying_key().to_bytes());
+    let owner = key_owner(env, &owner_key);
     // Guard and delegate reference each other: reserve the guard address first.
     let guard = Address::generate(env);
     let delegate = env.register(RescueDelegate, (guard.clone(), w.pool.clone(), w.usdc.clone()));
     env.register_at(&guard, Guard, (w.pool.clone(), w.oracle.clone(), w.usdc.clone(), delegate.clone()));
-    let account = env.register(account::Account, (owner_pk, Some(delegate.clone())));
+    let account = env.register(account::Account, (owner, Some(delegate.clone())));
     open_position_with(w, &account, pp);
     GuardClient::new(env, &guard).register(&account, &TRIGGER, &TARGET, &cap);
     env.ledger().with_mut(|l| l.timestamp += interest_secs); // 30 days of interest by default, as in blend_spike

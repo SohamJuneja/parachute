@@ -25,7 +25,6 @@ import { Keeper, type RescueResult, type Watched } from "../keeper/src/rescuer.t
 import { ensureFreshPrices, parse7, setPrice } from "./lib/demo.ts";
 import { ensureLiquidatorFunded, ensurePoolLiquidity } from "./lib/funding.ts";
 import {
-  accountOwnerSigner,
   chain,
   deployContract,
   fmt7,
@@ -124,14 +123,14 @@ async function main(): Promise<void> {
         owner,
         accountWasm,
         saltFor(st.runId, `demo:${id}:${role}`),
-        [sv.bytes(owner.rawPublicKey()), withDelegate ? sv.addr(delegate) : sv.void()],
+        [sv.addr(owner.publicKey()), withDelegate ? sv.addr(delegate) : sv.void()],
         `deploy demo ${role}`,
       );
       const acct = dep.id;
       if (dep.hash) link(`${role}: deploy account ${acct}`, dep.hash);
       const f = await server.fundAddress(acct);
       link(`${role}: friendbot 10,000 XLM`, f.txHash);
-      const sign = { custom: { [acct]: accountOwnerSigner(owner) } };
+      const sign = { owners: { [acct]: owner.publicKey() } };
       const self3 = [sv.addr(acct), sv.addr(acct), sv.addr(acct)];
       link(`${role}: supply 10,000 XLM`, (await invoke(owner, pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, COLLATERAL)])], sign)).hash);
       link(`${role}: borrow 1,710 PUSD`, (await invoke(owner, pool, "submit", [...self3, sv.vec([request(REQ.BORROW, PUSD, BORROW)])], sign)).hash);
@@ -224,7 +223,7 @@ async function main(): Promise<void> {
     if (!FULL) {
       // The twin is healthy again; its owner cancels the open auction (request 9:
       // pool/src/pool/actions.rs:267-275, health is checked at the end of submit).
-      const sign = { custom: { [twin.account]: accountOwnerSigner(twinOwner!) } };
+      const sign = { owners: { [twin.account]: twinOwner!.publicKey() } };
       const r = await invoke(twinOwner!, pool, "submit", [sv.addr(twin.account), sv.addr(twin.account), sv.addr(twin.account), sv.vec([request(REQ.DELETE_LIQUIDATION, PUSD, 0n)])], sign);
       link("twin owner cancels its auction (request 9)", r.hash);
     }

@@ -5,14 +5,14 @@ const HF_MIN = 0.8;
 const HF_MAX = 1.6;
 const TRIGGER = 1.05;
 
-export function hfClass(hf: number): "red" | "amber" | "green" {
+export function hfClass(hf: number, trigger = TRIGGER): "red" | "amber" | "green" {
   if (hf < 1) return "red";
-  if (hf < TRIGGER) return "amber";
+  if (hf < trigger) return "amber";
   return "green";
 }
 
-/** Semicircle gauge from HF 0.8 to 1.6 with marks at 1.00 (liquidation) and 1.05 (trigger). */
-export function Gauge({ hf }: { hf: number | null }) {
+/** Semicircle gauge from HF 0.8 to 1.6 with marks at 1.00 (liquidation) and the trigger (1.05 in the demo). */
+export function Gauge({ hf, trigger = TRIGGER }: { hf: number | null; trigger?: number }) {
   const r = 84;
   const cx = 100;
   const cy = 100;
@@ -24,7 +24,7 @@ export function Gauge({ hf }: { hf: number | null }) {
     return `M ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2}`;
   };
   const noDebt = hf !== null && hf > 1000;
-  const cls = hf === null || noDebt ? "idle" : hfClass(hf);
+  const cls = hf === null || noDebt ? "idle" : hfClass(hf, trigger);
   const tick = (v: number, label: string, inside = false) => {
     const [x1, y1] = point(v, r - 13);
     const [x2, y2] = point(v, r + 7);
@@ -43,7 +43,7 @@ export function Gauge({ hf }: { hf: number | null }) {
       <path className="track" d={arc(HF_MIN, HF_MAX)} />
       {hf !== null && !noDebt && <path className="fill" d={arc(HF_MIN, hf)} />}
       {tick(1, "1.00", true)}
-      {tick(TRIGGER, "1.05")}
+      {tick(trigger, trigger.toFixed(2))}
       <text className="value" x={cx} y={cy - 12} textAnchor="middle">
         {hf === null ? "-" : noDebt ? "no debt" : hf.toFixed(3)}
       </text>

@@ -8,7 +8,8 @@
 // - assembleTransaction keeps auth entries already on the op and ignores the
 //   simulated ones (rpc/transaction.js:80-87)
 // - authorizeEntry accepts a callback returning { signatureScVal } for custom
-//   accounts and writes that ScVal verbatim (base/auth.d.ts:1-40)
+//   accounts and writes that ScVal verbatim, and hands the callback the
+//   payload it built for the entry's credential type (base/auth.js:32-140)
 // - rpc.Server.fundAddress funds G and C addresses through friendbot (rpc/server.d.ts:894-920)
 
 import {
@@ -25,6 +26,7 @@ import {
   rpc,
   scValToNative,
   StrKey,
+  type Transaction,
   TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
@@ -264,20 +266,91 @@ export const nativeSac = (c: Chain): string => Asset.native().contractId(c.passp
 export type CustomSigner = (entry: xdr.SorobanAuthorizationEntry, validUntil: number) => Promise<xdr.SorobanAuthorizationEntry>;
 
 /**
- * Owner path of contracts/account: `Signature = Option<BytesN<64>>`, so the
- * signature is a bare scvBytes(64) holding ed25519(owner, payload). The payload
- * is sha256 of the entry's HashIdPreimage, which the SDK builds and hashes for
- * us; for V2 / with-delegates credentials it is the address-bound preimage
- * (soroban-env-host 30.0.1 src/auth.rs:2702-2729).
+ * The owner's authorization of `<account>.__check_auth(payload)`: the
+ * invocation contracts/account requires through
+ * `owner.require_auth_for_args((payload,))`. The host runs `__check_auth` as
+ * an ordinary call frame named `__check_auth` (soroban-env-host 30.0.1
+ * src/builtin_contracts/account_contract.rs:150-170), so this is the root the
+ * owner's entry must carry. Recording simulation never runs `__check_auth`
+ * (src/auth.rs:1369-1371), so callers build this entry themselves.
  */
-export function accountOwnerSigner(c: Chain, owner: Keypair): CustomSigner {
-  return (entry, validUntil) =>
-    authorizeEntry(
-      entry,
-      async (_preimage, payload) => ({ signatureScVal: xdr.ScVal.scvBytes(owner.sign(Buffer.from(payload))) }),
-      validUntil,
-      c.passphrase,
-    );
+export function checkAuthInvocation(account: string, payload: Uint8Array): xdr.SorobanAuthorizedInvocation {
+  return new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+      new xdr.InvokeContractArgs({
+        contractAddress: new Address(account).toScAddress(),
+        functionName: "__check_auth",
+        args: [xdr.ScVal.scvBytes(Buffer.from(payload))],
+      }),
+    ),
+    subInvocations: [],
+  });
+}
+
+/**
+ * Owner path of contracts/account for one recorded account entry:
+ * 1. the account's entry with its expiration set and a Void signature
+ *    (`type Signature = ()`), and its payload: sha256 of the entry's
+ *    preimage, which the SDK builds for the entry's credential type
+ *    (address-bound for `sorobanCredentialsAddressV2`, CAP-71);
+ * 2. the owner's entry for `<account>.__check_auth(payload)`.
+ *
+ * When the owner is the transaction's source, its entry uses source-account
+ * credentials and the transaction signature authorizes it (src/auth.rs:110-117),
+ * so a wallet signs once, with signTransaction. Otherwise the entry gets
+ * address credentials with a fresh nonce for `signOwner` to sign (a Keypair
+ * through authorizeEntry, or a wallet's signAuthEntry: the preimage is bound
+ * to the owner's own G address, which wallets accept).
+ */
+export async function ownerAuthEntries(
+  c: Pick<Chain, "passphrase">,
+  entry: xdr.SorobanAuthorizationEntry,
+  owner: string,
+  source: string,
+  validUntil: number,
+  signOwner?: (e: xdr.SorobanAuthorizationEntry) => Promise<xdr.SorobanAuthorizationEntry>,
+): Promise<{ account: xdr.SorobanAuthorizationEntry; owner: xdr.SorobanAuthorizationEntry; payload: Uint8Array }> {
+  let payload: Uint8Array | undefined;
+  const account = await authorizeEntry(
+    entry,
+    async (_preimage, p) => {
+      payload = p;
+      return { signatureScVal: xdr.ScVal.scvVoid() };
+    },
+    validUntil,
+    c.passphrase,
+  );
+  if (!payload) throw new Error("ownerAuthEntries: the SDK built no payload");
+  const accountAddr = Address.fromScAddress(authAddress(entry)).toString();
+  const root = checkAuthInvocation(accountAddr, payload);
+  if (owner === source) {
+    const ownerEntry = new xdr.SorobanAuthorizationEntry({ credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(), rootInvocation: root });
+    return { account, owner: ownerEntry, payload };
+  }
+  if (!signOwner) throw new Error(`ownerAuthEntries: owner ${owner} is not the tx source and no signer was given`);
+  // nonce is an int64 bigint in SDK 17.4 (xdr/generated/soroban-address-credentials.d.ts:7)
+  const nonce = new DataView(crypto.getRandomValues(new Uint8Array(8)).buffer).getBigInt64(0);
+  const unsigned = new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
+      new xdr.SorobanAddressCredentials({ address: new Address(owner).toScAddress(), nonce, signatureExpirationLedger: 0, signature: xdr.ScVal.scvVoid() }),
+    ),
+    rootInvocation: root,
+  });
+  return { account, owner: await signOwner(unsigned), payload };
+}
+
+/** The address an address-credentials entry is for. */
+export function authAddress(e: xdr.SorobanAuthorizationEntry): xdr.ScAddress {
+  const cr = e.credentials as unknown as { type: string; value: unknown };
+  switch (cr.type) {
+    case "sorobanCredentialsAddress":
+    case "sorobanCredentialsAddressV2":
+      return (cr.value as xdr.SorobanAddressCredentials).address;
+    case "sorobanCredentialsAddressWithDelegates":
+      return (cr.value as xdr.SorobanAddressCredentialsWithDelegates).addressCredentials.address;
+    default:
+      throw new Error(`no address in ${cr.type} credentials`);
+  }
 }
 
 export type Sent = { hash: string; ledger: number; ret: xdr.ScVal | undefined; feeCharged: string };
@@ -287,6 +360,14 @@ export type InvokeOpts = {
   custom?: Record<string, CustomSigner>;
   /** extra G-account signers for address credentials (not the tx source) */
   keys?: Keypair[];
+  /**
+   * Parachute accounts (contracts/account) by contract address, each with its
+   * owner's address: the owner path is added with ownerAuthEntries. An owner
+   * that is not the tx source must be in `keys`, or have an `ownerSigners` entry.
+   */
+  owners?: Record<string, string>;
+  /** signs an owner's address-credentials entry (e.g. a wallet's signAuthEntry) */
+  ownerSigners?: Record<string, (e: xdr.SorobanAuthorizationEntry, validUntil: number) => Promise<xdr.SorobanAuthorizationEntry>>;
 };
 
 function simError(sim: rpc.Api.SimulateTransactionResponse): string | undefined {
@@ -315,12 +396,17 @@ export class TxFailed extends Error {
   }
 }
 
-/** Simulates, signs any address auth, re-simulates in enforce mode, submits, and polls. */
-export async function invokeOp(c: Chain, source: Keypair, op: xdr.Operation, label: string, opts: InvokeOpts = {}): Promise<Sent> {
-  const seq = (await c.server.getAccount(source.publicKey())).sequenceNumber();
+/**
+ * Simulates, authorizes every address entry (custom signers, keys, owner
+ * paths), re-simulates in enforce mode and assembles. The result is unsigned:
+ * the source signs it (invokeOp, or a wallet's signTransaction) and
+ * sendAndPoll submits it.
+ */
+export async function prepareOp(c: Chain, source: string, op: xdr.Operation, label: string, opts: InvokeOpts = {}): Promise<Transaction> {
+  const seq = (await c.server.getAccount(source)).sequenceNumber();
   // build() increments the Account's sequence, so each build gets a fresh copy.
   const build = (o: xdr.Operation) =>
-    new TransactionBuilder(new Account(source.publicKey(), seq), { fee: BASE_FEE, networkPassphrase: c.passphrase })
+    new TransactionBuilder(new Account(source, seq), { fee: BASE_FEE, networkPassphrase: c.passphrase })
       .addOperation(o)
       .setTimeout(300)
       .build();
@@ -343,10 +429,21 @@ export async function invokeOp(c: Chain, source: Keypair, op: xdr.Operation, lab
         signed.push(e);
         continue;
       }
-      const credAddr = Address.fromScAddress((e.credentials.value as xdr.SorobanAddressCredentials).address).toString();
+      const credAddr = Address.fromScAddress(authAddress(e)).toString();
+      const owner = opts.owners?.[credAddr];
       const custom = opts.custom?.[credAddr];
       const kp = opts.keys?.find((k) => k.publicKey() === credAddr);
-      if (custom) signed.push(await custom(e, validUntil));
+      if (owner) {
+        const ownerKp = opts.keys?.find((k) => k.publicKey() === owner);
+        const viaWallet = opts.ownerSigners?.[owner];
+        const signOwner = ownerKp
+          ? (u: xdr.SorobanAuthorizationEntry) => authorizeEntry(u, ownerKp, validUntil, c.passphrase)
+          : viaWallet
+            ? (u: xdr.SorobanAuthorizationEntry) => viaWallet(u, validUntil)
+            : undefined;
+        const pair = await ownerAuthEntries(c, e, owner, source, validUntil, signOwner);
+        signed.push(pair.account, pair.owner);
+      } else if (custom) signed.push(await custom(e, validUntil));
       else if (kp) signed.push(await authorizeEntry(e, kp, validUntil, c.passphrase));
       else throw new Error(`${label}: no signer for auth address ${credAddr}`);
     }
@@ -358,10 +455,22 @@ export async function invokeOp(c: Chain, source: Keypair, op: xdr.Operation, lab
     if (!rpc.Api.isSimulationSuccess(sim2)) throw new Error(`${label}: enforce-mode simulation needs restore`);
     finalSim = sim2;
   }
+  return rpc.assembleTransaction(finalTx, finalSim).build();
+}
 
-  const ready = rpc.assembleTransaction(finalTx, finalSim).build();
+/** prepareOp, signed by the source, submitted and polled. */
+export async function invokeOp(c: Chain, source: Keypair, op: xdr.Operation, label: string, opts: InvokeOpts = {}): Promise<Sent> {
+  const ready = await prepareOp(c, source.publicKey(), op, label, opts);
   ready.sign(source);
   return sendAndPoll(c, ready, label);
+}
+
+/** An unsigned classic transaction (e.g. a trustline) for a wallet to sign. */
+export async function prepareClassic(c: Chain, source: string, ops: xdr.Operation[]): Promise<Transaction> {
+  const account = await c.server.getAccount(source);
+  const b = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: c.passphrase }).setTimeout(300);
+  for (const op of ops) b.addOperation(op);
+  return b.build();
 }
 
 /**
@@ -451,6 +560,25 @@ export async function read<T = unknown>(c: Chain, source: string, contract: stri
   if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) throw new Error(`read ${method}: no result`);
   return scValToNative(sim.result.retval) as T;
 }
+
+/**
+ * Read-only call through simulation with a placeholder source: simulation
+ * neither loads nor checks the source account (research/blend_liquidations.ts
+ * relies on the same), so this saves read()'s getAccount round trip.
+ */
+export async function view<T = unknown>(c: Chain, contract: string, method: string, args: xdr.ScVal[] = []): Promise<T> {
+  const tx = new TransactionBuilder(new Account(VIEW_SOURCE, "0"), { fee: BASE_FEE, networkPassphrase: c.passphrase })
+    .addOperation(new Contract(contract).call(method, ...args))
+    .setTimeout(60)
+    .build();
+  const sim = await c.server.simulateTransaction(tx);
+  const err = simError(sim);
+  if (err) throw new SimFailed(`view ${method}: ${err}`, err, (sim as rpc.Api.SimulateTransactionErrorResponse).events ?? []);
+  if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) throw new Error(`view ${method}: no result`);
+  return scValToNative(sim.result.retval) as T;
+}
+/** Any valid G address works as view()'s source; this one has no key anyone uses. */
+const VIEW_SOURCE = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7";
 
 /** Classic transaction with one or more operations. */
 export async function classic(c: Chain, source: Keypair, ops: xdr.Operation[], label: string, extraSigners: Keypair[] = []): Promise<Sent> {

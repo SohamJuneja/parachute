@@ -109,6 +109,19 @@ export class Keeper {
     return { cfg, hf };
   }
 
+  /**
+   * True when the owner paused rescues (contracts/account `paused`). The rescue
+   * would be refused with AccountError::Paused (103). Accounts built before
+   * the pause switch have no `paused` function and count as not paused.
+   */
+  async paused(account: string): Promise<boolean> {
+    try {
+      return await this.read<boolean>(account, "paused", []);
+    } catch {
+      return false;
+    }
+  }
+
   /** One pass over `accounts`; returns the rescues that landed. */
   async pass(accounts: Watched[]): Promise<RescueResult[]> {
     const log = this.chain.log;
@@ -124,6 +137,10 @@ export class Keeper {
       const { cfg, hf } = s;
       if (hf >= cfg.trigger) {
         log(`${name}: HF ${fmt7(hf)} >= trigger ${fmt7(cfg.trigger)}, healthy, nothing to do`);
+        continue;
+      }
+      if (await this.paused(u.account)) {
+        log(`${name}: HF ${fmt7(hf)} < trigger ${fmt7(cfg.trigger)}, but its owner paused rescues: skipped`);
         continue;
       }
       log(`${name}: HF ${fmt7(hf)} < trigger ${fmt7(cfg.trigger)}, rescuing`);

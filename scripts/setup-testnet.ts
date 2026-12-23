@@ -22,7 +22,6 @@ import { ensureFreshPrices, PUSD_PRICE, printHealth, setPrice, XLM_PRICE_0 } fro
 import { ensureLiquidatorFunded, ensurePoolLiquidity, POOL_LIQUIDITY_TARGET } from "./lib/funding.ts";
 import {
   accountExists,
-  accountOwnerSigner,
   classic,
   contractExists,
   contractIdFor,
@@ -245,9 +244,13 @@ async function main(): Promise<void> {
   const delegate = await deploy("rescue_delegate", "rescue_delegate", [sv.addr(guardId), sv.addr(pool), sv.addr(PUSD)]);
   const guard = await deploy("guard", "guard", [sv.addr(pool), sv.addr(oracle), sv.addr(PUSD), sv.addr(delegate)]);
 
-  const ownerPk = (kp: Keypair) => sv.bytes(kp.rawPublicKey());
-  const protectedAcct = await deploy("protected_account", "account", [ownerPk(keys.user_owner), sv.addr(delegate)]);
-  const twinAcct = await deploy("twin_account", "account", [ownerPk(keys.twin_owner), sv.void()]);
+  // The account's owner is an Address (contracts/account). User accounts are
+  // not infra: their names carry the account wasm hash, so a new account wasm
+  // gets new accounts instead of refusing to run without --fresh.
+  const owner = (kp: Keypair) => sv.addr(kp.publicKey());
+  const acctName = (role: string) => `${role}_account_${st.wasm.account!.slice(0, 8)}`;
+  const protectedAcct = await deploy(acctName("protected"), "account", [owner(keys.user_owner), sv.addr(delegate)]);
+  const twinAcct = await deploy(acctName("twin"), "account", [owner(keys.twin_owner), sv.void()]);
 
   // ---------- pool configuration ----------
   log("configuring pool");
@@ -314,7 +317,7 @@ async function main(): Promise<void> {
   for (const u of users) {
     st.users[u.name] = { account: u.account, owner: u.owner.publicKey(), delegate: u.delegate, guard: st.users[u.name]?.guard ?? null };
     saveState(st);
-    const sign = { custom: { [u.account]: accountOwnerSigner(u.owner) } };
+    const sign = { owners: { [u.account]: u.owner.publicKey() } };
     const self3 = [sv.addr(u.account), sv.addr(u.account), sv.addr(u.account)];
     const balance = (token: string) => read<bigint>(A, token, "balance", [sv.addr(u.account)]);
     const positions = () => read<{ collateral: Record<string, bigint>; liabilities: Record<string, bigint> }>(A, pool, "get_positions", [sv.addr(u.account)]);

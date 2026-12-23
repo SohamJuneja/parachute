@@ -72,6 +72,19 @@ h3 {
   font-size: 15px;
 }
 
+.protect-link {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 8px;
+  font-weight: 600;
+}
+.protect-link:hover {
+  text-decoration: none;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
 .controls {
   display: flex;
   flex-direction: column;

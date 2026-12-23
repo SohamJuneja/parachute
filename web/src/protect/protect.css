@@ -1,0 +1,277 @@
+/* /protect: builds on ../styles.css (palette, page, strip, card, gauge, stats, log). */
+
+.protect .top h1 .muted {
+  font-weight: 400;
+}
+.protect .controls {
+  align-items: flex-end;
+  gap: 10px;
+}
+.back {
+  font-size: 13px;
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 13px;
+}
+.chip button {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+.protect-main {
+  display: grid;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px 18px;
+}
+.panel > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.panel h2 {
+  font-size: 15px;
+}
+.panel p {
+  margin: 6px 0;
+  max-width: 78ch;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 10px 0 4px;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 10px 0;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.field > span {
+  color: var(--muted);
+}
+.field small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.field input {
+  font: 15px var(--mono);
+  color: var(--text);
+  background: #0e1115;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.field input:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
+.field.readout strong {
+  font: 600 22px var(--mono);
+  padding-top: 4px;
+}
+
+.warn-line {
+  color: var(--amber);
+}
+.error-line {
+  color: var(--red);
+  margin: 10px 0 0;
+}
+.reserve-line {
+  font-size: 13px;
+}
+
+/* ---------- dashboard ---------- */
+
+.card.dash header {
+  align-items: center;
+}
+.status {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+}
+.status.on {
+  color: var(--green);
+  border-color: color-mix(in srgb, var(--green) 45%, transparent);
+}
+.status.off {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 45%, transparent);
+}
+.dash-grid {
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  gap: 18px;
+  align-items: center;
+}
+.dash .stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 10px 0;
+}
+.settings {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.money {
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding-top: 10px;
+  display: grid;
+  gap: 10px;
+}
+.field-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.field-row .field {
+  flex: 1;
+  max-width: 360px;
+}
+
+.history ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+}
+.history li {
+  display: grid;
+  grid-template-columns: 170px 1fr auto;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid #1a1e24;
+}
+.history .t {
+  color: var(--muted);
+  font: 12px var(--mono);
+}
+.history .txlink {
+  font: 12px var(--mono);
+  white-space: nowrap;
+}
+
+/* ---------- readback ---------- */
+
+.modal-back {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.6);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  z-index: 10;
+}
+.modal {
+  width: min(820px, 100%);
+  max-height: 92vh;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px 20px;
+}
+.modal h2 {
+  font-size: 17px;
+  margin-bottom: 6px;
+}
+.modal h3 {
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  margin: 12px 0 6px;
+  text-transform: uppercase;
+}
+.modal .summary {
+  margin: 0;
+  padding-left: 18px;
+}
+.modal .summary li {
+  margin-bottom: 4px;
+}
+.rb {
+  display: grid;
+  grid-template-columns: 170px 1fr;
+  gap: 6px 14px;
+  margin: 0;
+  font-size: 13px;
+}
+.rb dt {
+  color: var(--muted);
+}
+.rb dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.small {
+  font-size: 12px;
+}
+.rb .who {
+  margin-top: 6px;
+  color: var(--text);
+  font-weight: 600;
+}
+.rb .who:first-child {
+  margin-top: 0;
+}
+
+/* six steps on one row; the demo's strip has four */
+.strip.steps6 {
+  grid-template-columns: repeat(6, 1fr);
+}
+
+@media (max-width: 900px) {
+  .strip.steps6 {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .fields,
+  .dash-grid {
+    grid-template-columns: 1fr;
+  }
+  .rb {
+    grid-template-columns: 1fr;
+  }
+  .history li {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rb .mono {
+  white-space: pre-wrap;
+}

@@ -28,7 +28,7 @@ use rescue_delegate::{RescueDelegate, RescueDelegateClient};
 use soroban_sdk::{
     testutils::{Address as _, Events as _},
     token::{StellarAssetClient, TokenClient},
-    vec, Address, BytesN, Env,
+    vec, Address, Env,
 };
 use std::cell::Cell;
 
@@ -233,11 +233,11 @@ fn lying_world(burn_pct: i128) -> (World, Rig) {
     );
 
     let owner_key = ed25519_dalek::SigningKey::from_bytes(&[42u8; 32]);
-    let owner_pk = BytesN::from_array(&env, &owner_key.verifying_key().to_bytes());
+    let owner = key_owner(&env, &owner_key);
     let guard = Address::generate(&env);
     let delegate = env.register(RescueDelegate, (guard.clone(), pool_id.clone(), usdc.clone()));
     env.register_at(&guard, Guard, (pool_id.clone(), oracle.clone(), usdc.clone(), delegate.clone()));
-    let account = env.register(account::Account, (owner_pk, Some(delegate.clone())));
+    let account = env.register(account::Account, (owner, Some(delegate.clone())));
     StellarAssetClient::new(&env, &usdc).mint(&account, &(500 * S7));
     GuardClient::new(&env, &guard).register(&account, &TRIGGER, &TARGET, &CAP);
     env.set_auths(&[]);

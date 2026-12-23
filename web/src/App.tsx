@@ -47,6 +47,9 @@ export function App() {
           <p className="tagline">
             Blend liquidates you at the bottom. Parachute repays a little, early, from your own reserve. Anyone can pull the cord, only when the chain says you're falling.
           </p>
+          <a className="protect-link" href={`${import.meta.env.BASE_URL}protect/`} data-testid="protect-link">
+            Protect a loan of your own
+          </a>
         </div>
         <div className="controls">
           {s.status === "done" || s.status === "error" ? (

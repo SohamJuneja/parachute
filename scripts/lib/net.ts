@@ -102,7 +102,6 @@ export const contractIdFor = (deployer: string, salt: Uint8Array): string => cor
 export const saltFor = (runId: string, name: string) => core.sha256(`parachute:${runId}:${name}`);
 export const contractExists = (id: string): Promise<boolean> => core.contractExists(chain, id);
 export const wasmExists = (hash: Uint8Array): Promise<boolean> => core.wasmExists(chain, hash);
-export const accountOwnerSigner = (owner: Keypair): CustomSigner => core.accountOwnerSigner(chain, owner);
 export const invokeOp = (source: Keypair, op: xdr.Operation, label: string, opts: InvokeOpts = {}): Promise<Sent> =>
   core.invokeOp(chain, source, op, label, opts);
 export const sendAndPoll = (tx: ReturnType<TransactionBuilder["build"]>, label: string): Promise<Sent> => core.sendAndPoll(chain, tx, label);

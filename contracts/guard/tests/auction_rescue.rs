@@ -25,7 +25,7 @@ use guard::{fee, GuardClient, GuardError};
 use rescue_delegate::RescueDelegateClient;
 use soroban_sdk::{
     testutils::{Address as _, Events as _, Ledger, MockAuth, MockAuthInvoke},
-    vec, Address, BytesN, IntoVal, Vec,
+    vec, Address, IntoVal, Vec,
 };
 
 const CRASH: i128 = 0_2250000;
@@ -71,7 +71,7 @@ fn rescue_at_k(k: u32) {
         let amount = 100 * S7;
         let reqs = req(env, REPAY, &w.usdc, amount);
         let root = submit_invocation(&w, &r.account, &r.account, &r.account, &reqs, Some((&w.usdc, amount)));
-        env.set_auths(&[owner_entry(&w, &r.account, &r.owner_key, root)]);
+        env.set_auths(&owner_entries(&w, &r.account, &r.owner_key, root));
         let res = w.pool().try_submit(&r.account, &r.account, &r.account, &reqs);
         println!("[k={k}] owner lone Repay during the auction -> {:?}", res.as_ref().err());
         assert_eq!(res.err(), Some(Ok(soroban_sdk::Error::from_contract_error(1212))));
@@ -250,8 +250,8 @@ fn delegate_refuses_request_9_for_another_user() {
 
     // A second Parachute account on the same delegate, with its own position.
     let other_key = ed25519_dalek::SigningKey::from_bytes(&[77u8; 32]);
-    let other_pk = BytesN::from_array(env, &other_key.verifying_key().to_bytes());
-    let other = env.register(account::Account, (other_pk, Some(r.delegate.clone())));
+    let other_owner = key_owner(env, &other_key);
+    let other = env.register(account::Account, (other_owner, Some(r.delegate.clone())));
     open_position(&w, &other);
     env.set_auths(&[]);
 

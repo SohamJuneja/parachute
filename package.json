@@ -17,7 +17,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
     "keeper": "node keeper/src/keeper.ts",
     "ledger-time": "node scripts/ledger-time.ts",
-    "test": "node --test packages/core/src/auction.test.ts packages/core/src/errors.test.ts",
+    "test": "node --test packages/core/src/auction.test.ts packages/core/src/errors.test.ts packages/core/src/protect.test.ts",
     "liquidator": "node keeper/src/liquidator.ts",
     "demo": "node scripts/demo.ts",
     "demo:full": "node scripts/demo.ts --full",
@@ -26,7 +26,10 @@
     "web:e2e": "npm run e2e -w web",
     "scan:secrets": "node scripts/scan-secrets.ts",
     "verify:wasm": "node scripts/verify-wasm.ts",
-    "measure:rescue": "node scripts/measure-rescue.ts"
+    "measure:rescue": "node scripts/measure-rescue.ts",
+    "upload:wasm": "node scripts/upload-wasm.ts",
+    "probe:owner-auth": "node scripts/probe-owner-auth.ts",
+    "web:e2e:protect": "npm run e2e:protect -w web"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.4.0"

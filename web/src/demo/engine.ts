@@ -33,7 +33,6 @@ import {
   type Equity,
   type Market,
   type Sent,
-  accountOwnerSigner,
   deployContract,
   describeError,
   ensureFreshPrices,
@@ -317,7 +316,7 @@ export class DemoRun {
       owner,
       st.wasm.account!,
       randomSalt(),
-      [sv.bytes(owner.rawPublicKey()), protectedLoan ? sv.addr(DELEGATE) : sv.void()],
+      [sv.addr(owner.publicKey()), protectedLoan ? sv.addr(DELEGATE) : sv.void()],
       `deploy ${role} account`,
     );
     const acct = dep.id;
@@ -331,7 +330,7 @@ export class DemoRun {
       );
     this.tx(`${Role}: friendbot sent the account 10,000 XLM.`, await c.server.fundAddress(acct));
 
-    const sign = { custom: { [acct]: accountOwnerSigner(c, owner) } };
+    const sign = { owners: { [acct]: owner.publicKey() } };
     const self3 = [sv.addr(acct), sv.addr(acct), sv.addr(acct)];
     this.tx(`${Role}: supplied 10,000 XLM as collateral to the Blend pool.`, await invoke(c, owner, POOL, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, COLLATERAL)])], sign));
     this.tx(`${Role}: borrowed 1,710 PUSD (HF 1.25 at $0.30).`, await invoke(c, owner, POOL, "submit", [...self3, sv.vec([request(REQ.BORROW, PUSD, BORROW)])], sign));
@@ -409,7 +408,7 @@ export class DemoRun {
       // Cleanup: healthy again, the owner deletes its open auction (request 9,
       // pool/src/pool/actions.rs:267-275) so no stale auction stays in the shared pool.
       const owner = this.keys!.ownerU;
-      const sign = { custom: { [acctU]: accountOwnerSigner(c, owner) } };
+      const sign = { owners: { [acctU]: owner.publicKey() } };
       const r = await invoke(c, owner, POOL, "submit", [sv.addr(acctU), sv.addr(acctU), sv.addr(acctU), sv.vec([request(REQ.DELETE_LIQUIDATION, PUSD, 0n)])], sign);
       this.tx("Cleanup: healthy again, the unprotected owner deleted its open auction so no stale auction stays in the shared pool. Its fill is projected below.", r);
     }

@@ -1,0 +1,98 @@
+// npm test: the /protect helpers that need no network (settings rules, amounts, HF math, account ids, readback).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { Account, Keypair, Networks, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
+import type { Chain } from "./chain.ts";
+import type { Deployment } from "./deployment.ts";
+import {
+  borrowFor,
+  DEFAULTS,
+  deployPlan,
+  fmtAmount,
+  hfFrom,
+  LIMITS,
+  type LoanMarket,
+  namesFor,
+  parseAmount,
+  pausePlan,
+  protectAccountId,
+  readback,
+  repayPlan,
+  settingsProblems,
+  withdrawPlan,
+} from "./protect.ts";
+
+const st = JSON.parse(readFileSync(new URL("../../../deployments/testnet.json", import.meta.url), "utf8")) as Deployment;
+const chain = { passphrase: Networks.TESTNET } as Chain;
+
+test("settings: the trigger range, target above trigger and at most 1.5, positive cap", () => {
+  assert.deepEqual(settingsProblems({ trigger: DEFAULTS.trigger, target: DEFAULTS.target, cap: 500_0000000n }), []);
+  assert.deepEqual(settingsProblems({ trigger: LIMITS.triggerMin, target: LIMITS.targetMax, cap: 1n }), []);
+  assert.equal(settingsProblems({ trigger: LIMITS.triggerMin - 1n, target: DEFAULTS.target, cap: 1n }).length, 1);
+  assert.equal(settingsProblems({ trigger: LIMITS.triggerMax + 1n, target: LIMITS.targetMax, cap: 1n }).length, 1);
+  assert.match(settingsProblems({ trigger: 11_000_000n, target: 11_000_000n, cap: 1n }).join(" "), /above the trigger/);
+  assert.match(settingsProblems({ trigger: 11_000_000n, target: LIMITS.targetMax + 1n, cap: 1n }).join(" "), /at most 1.500/);
+  assert.match(settingsProblems({ trigger: 11_000_000n, target: 12_000_000n, cap: 0n }).join(" "), /Cap/);
+});
+
+test("amounts: parse and format 7-decimal fixed point", () => {
+  assert.equal(parseAmount("1.05"), 10_500_000n);
+  assert.equal(parseAmount(" 250 "), 2_500_000_000n);
+  assert.equal(parseAmount("1,000.5"), 10_005_000_000n);
+  assert.equal(parseAmount("0.0000001"), 1n);
+  for (const bad of ["", "abc", "-1", "1.00000001", "1e3"]) assert.equal(parseAmount(bad), null, bad);
+  assert.equal(fmtAmount(12_345_678_900_000n), "1,234,567.89");
+  assert.equal(fmtAmount(19_999_999n), "2");
+  assert.equal(fmtAmount(10_500_000n, 7), "1.05");
+  assert.equal(fmtAmount(-2_195_300n, 4), "-0.2195");
+});
+
+test("HF math: borrowFor gives a loan at or just above the asked HF", () => {
+  // Pool factors from deployments/testnet.json's setup: XLM c_factor 0.75, PUSD l_factor 0.95.
+  const m: LoanMarket = { cXlm: 7_500_000n, lPusd: 9_500_000n, bRateXlm: 1_000_000_000_000n, dRatePusd: 1_000_000_000_000n, xlmPrice: 1_000_000n, pusdPrice: 10_000_000n, priceTime: 0n };
+  const coll = 10_000n * 10_000_000n; // 10,000 XLM at $0.10 = $1,000
+  const borrow = borrowFor(coll, DEFAULTS.openHf, m);
+  assert.equal(borrow % 10_000_000n, 0n, "whole PUSD");
+  const hf = hfFrom(coll, borrow, m);
+  assert.ok(hf >= DEFAULTS.openHf, `hf ${hf}`);
+  assert.ok(hf < DEFAULTS.openHf + 200_000n, `hf ${hf} close to the ask`);
+  assert.ok(hfFrom(coll, borrow + 10_000_000n, m) < hf, "more debt, lower HF");
+  assert.ok(hfFrom(coll, 0n, m) > 10n ** 15n, "no debt");
+});
+
+test("account ids: deterministic per owner and index", () => {
+  const a = Keypair.random().publicKey();
+  const b = Keypair.random().publicKey();
+  const id = protectAccountId(chain, a, 0);
+  assert.ok(StrKey.isValidContract(id));
+  assert.equal(protectAccountId(chain, a, 0), id);
+  assert.notEqual(protectAccountId(chain, a, 1), id);
+  assert.notEqual(protectAccountId(chain, b, 0), id);
+});
+
+test("readback names the call, its arguments and the contracts", () => {
+  const owner = Keypair.random().publicKey();
+  const account = protectAccountId(chain, owner, 0);
+  const names = namesFor(st, { [account]: "your account", [owner]: "your wallet" });
+  const build = (plan: ReturnType<typeof pausePlan>) => {
+    if (plan.build.kind !== "soroban") throw new Error("expected soroban");
+    return new TransactionBuilder(new Account(owner, "1"), { fee: "1000000", networkPassphrase: Networks.TESTNET }).addOperation(plan.build.op).setTimeout(60).build();
+  };
+
+  const pause = readback(build(pausePlan(owner, account, true)), st, names);
+  assert.equal(pause.source, owner);
+  assert.equal(pause.fee, "0.1");
+  assert.match(pause.calls.join("\n"), /your account\.set_paused\(true\)/);
+
+  const withdraw = readback(build(withdrawPlan(st, owner, account, 50_0000000n)), st, names);
+  assert.match(withdraw.calls.join("\n"), /PUSD token\.transfer/);
+  assert.match(withdraw.calls.join("\n"), /your account/);
+  assert.match(withdraw.calls.join("\n"), /50/);
+
+  const deploy = readback(build(deployPlan(st, owner, 0)), st, names);
+  assert.match(deploy.calls.join("\n"), new RegExp(`deploy a Parachute account \\(wasm ${st.wasm.account!.slice(0, 8)}\\.\\.\\.\\) from your wallet: owner your wallet, rescue delegate rescue delegate`));
+
+  const repay = readback(build(repayPlan(st, owner, account, 100_0000000n)), st, names);
+  assert.match(repay.calls.join("\n"), /Blend pool\.submit for your account: repay 100 PUSD/);
+});

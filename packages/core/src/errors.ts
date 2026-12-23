@@ -15,7 +15,7 @@ import type { Deployment } from "./deployment.ts";
 
 type Table = { name: string; codes: Record<number, string> };
 
-const ACCOUNT: Table = { name: "AccountError", codes: { 101: "MissingSignature", 102: "UnknownDelegate" } };
+const ACCOUNT: Table = { name: "AccountError", codes: { 102: "UnknownDelegate", 103: "Paused" } };
 const RESCUE: Table = {
   name: "RescueError",
   codes: {

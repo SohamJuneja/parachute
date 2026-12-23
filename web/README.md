@@ -7,6 +7,7 @@ npm install
 npm run web:dev       # http://localhost:5173/parachute/
 npm run web:build     # static site in web/dist
 npm run web:e2e       # build first; runs the flow twice in local Chrome, saves docs/screenshot-final.png
+npm run web:e2e:protect  # build first; runs /protect end to end with a test key, saves docs/screenshot-protect.png
 ```
 
 - The browser generates four throwaway keys (two loan owners, the keeper, a price setter) and funds them with friendbot. Nothing is stored.
@@ -16,5 +17,17 @@ npm run web:e2e       # build first; runs the flow twice in local Chrome, saves 
 - Transient RPC failures (timeouts, rate limits, TRY_AGAIN_LATER, a transaction not yet found while polling) are retried up to 3 times with backoff and shown in the event log; contract errors are never retried and are shown by name.
 - The unprotected loan's fill is projected with the auction mirror; `npm run demo:full` performs a real one (about 17 minutes) and writes its tx hashes, k at the fill and both equity changes to `docs/evidence.json`. The "Realised in our full run" line and its fill link are read from that file at build time, and say "on an earlier deployment" if its pool is not the current one.
 - `e2e/run.mjs` uses `puppeteer-core` with the installed Chrome (`CHROME_PATH` to override). `E2E_URL` tests a deployed site instead of serving `web/dist` (for example `E2E_URL=https://sohamjuneja.github.io/parachute/`). `E2E_PORT` (default 4173) lets several local instances run side by side; `E2E_SCREENSHOT` and `E2E_REPORT` choose where the screenshot and the JSON report go.
+
+## /protect: protect a loan of your own
+
+`/protect/` (linked from the demo page as "Protect a loan of your own") is the real-user flow: connect a wallet through Stellar Wallets Kit, or use a test key, then deploy your own Parachute account, fund it, supply XLM and borrow PUSD, set protection (trigger, target, cap) and manage it from a dashboard with a live HF gauge, the PUSD reserve, pause and resume, withdraw, repay and the rescue history.
+
+- Every action is one transaction and one signature. Before you sign, the page decodes the prepared transaction itself and shows what it calls and every authorization in it.
+- The account's owner is your wallet's G address. The account's `__check_auth` calls `owner.require_auth_for_args([payload])`, so the wallet signs only an ordinary transaction (the owner is the transaction source, and its authorization rides on the transaction signature). Varial refuses to sign an address-bound auth entry for an address other than the selected account, so the wallet key cannot sign a contract account's entry directly (stellar/freighter `extension/src/popup/views/SignAuthEntry/index.tsx`; https://developers.stellar.org/docs/build/guides/freighter/sign-auth-entries). `npm run probe:owner-auth` checks this path on testnet.
+- Your account's address is derived from your wallet address and a slot number, so the page finds it again from any device.
+- The test key lives in this browser's localStorage and is funded with friendbot; friendbot also funds the account. With a wallet you send the account XLM with a payment you sign.
+- Rescue history comes from the pool's `repay` events for your account, each checked against its transaction: only a call to `guard.rescue` counts, and the line shows the keeper and the fee it was paid. RPC keeps about 7 days of events.
+- The crash drill moves the shared demo oracle (under its lock, as the demo does) to just below your trigger, runs a keeper rescue, then restores the price. It needs no signature from you.
+- `npm run upload:wasm -- account` builds and uploads a contract's wasm and records its hash in `deployments/testnet.json`.
 
 GitHub Pages: `.github/workflows/pages.yml` builds `web/` on every push to `main` with `BASE_PATH=/<repo>/`. Pages on a free plan needs a public repository, and Settings > Pages > Source must be "GitHub Actions".

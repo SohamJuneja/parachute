@@ -23,7 +23,7 @@ use soroban_sdk::{
     crypto::Hash,
     testutils::{Address as _, AuthorizedFunction, AuthorizedInvocation, Ledger, MockAuth, MockAuthInvoke},
     token::{StellarAssetClient, TokenClient},
-    vec, Address, BytesN, Env, IntoVal, Symbol, Vec,
+    vec, Address, Env, IntoVal, Symbol, Vec,
 };
 
 /// An account contract that approves anything. Used as a keeper-controlled
@@ -312,8 +312,8 @@ fn design_a_keeper_amount_fee_and_attacks() {
     // pool.submit(from = victim, spender = attacker, to = attacker, [Repay])
     // while the victim is armed.
     let attacker_key = SigningKey::from_bytes(&[66u8; 32]);
-    let attacker_pk = BytesN::from_array(env, &attacker_key.verifying_key().to_bytes());
-    let attacker = env.register(account::Account, (attacker_pk, Some(delegate_id.clone())));
+    let attacker_owner = key_owner(env, &attacker_key);
+    let attacker = env.register(account::Account, (attacker_owner, Some(delegate_id.clone())));
     let hostile = req(env, REPAY, &w.usdc, armed);
     let with_pull = submit_invocation(&w, &account, &attacker, &attacker, &hostile, Some((&w.usdc, armed)));
     let no_pull = submit_invocation(&w, &account, &attacker, &attacker, &hostile, None);
@@ -328,12 +328,11 @@ fn design_a_keeper_amount_fee_and_attacks() {
     assert_code(&ev, 206, "H1 hostile, attacker delegated");
     print_failed_account(&ev, "H1", &account, &attacker);
 
-    // H2: the attacker signs its own spender part with its owner key; only the
-    // victim's `from` part goes through the delegate.
-    env.set_auths(&[
-        owner_entry(&w, &attacker, &attacker_key, with_pull),
-        delegated_entry(&w, &account, &[&delegate_id], no_pull),
-    ]);
+    // H2: the attacker authorizes its own spender part with its owner key;
+    // only the victim's `from` part goes through the delegate.
+    let mut h2 = owner_entries(&w, &attacker, &attacker_key, with_pull);
+    h2.push(delegated_entry(&w, &account, &[&delegate_id], no_pull));
+    env.set_auths(&h2);
     let (res, ev) = expect_fail(env, "H2 hostile, attacker signed", || w.pool().try_submit(&account, &attacker, &attacker, &hostile));
     assert!(res.is_err());
     assert_code(&ev, 206, "H2 hostile, attacker signed");
@@ -343,11 +342,11 @@ fn design_a_keeper_amount_fee_and_attacks() {
     let arm = delegate.get_arm(&account).unwrap();
     assert!(!arm.repay_used && !arm.fee_used);
 
-    // 9. Owner's own ed25519-signed submit still works.
+    // 9. The owner's own submit still works.
     let pos_before = w.pool().get_positions(&account).collateral.get(0).unwrap();
     let more = req(env, SUPPLY_COLLATERAL, &w.xlm, 500 * S7);
     let root = submit_invocation(&w, &account, &account, &account, &more, Some((&w.xlm, 500 * S7)));
-    env.set_auths(&[owner_entry(&w, &account, &r.owner_key, root)]);
+    env.set_auths(&owner_entries(&w, &account, &r.owner_key, root));
     w.pool().submit(&account, &account, &account, &more);
     let pos_after = w.pool().get_positions(&account).collateral.get(0).unwrap();
     println!("[9 owner] XLM collateral bTokens {} -> {}", fmt7(pos_before), fmt7(pos_after));
@@ -356,7 +355,7 @@ fn design_a_keeper_amount_fee_and_attacks() {
     // 9b. Wrong key refused (enforcing mode is really on).
     let wrong = SigningKey::from_bytes(&[9u8; 32]);
     let root = submit_invocation(&w, &account, &account, &account, &more, Some((&w.xlm, 500 * S7)));
-    env.set_auths(&[owner_entry(&w, &account, &wrong, root)]);
+    env.set_auths(&owner_entries(&w, &account, &wrong, root));
     let (res, ev) = expect_fail(env, "9b wrong key", || w.pool().try_submit(&account, &account, &account, &more));
     assert!(res.is_err());
     assert!(ev.iter().any(|e| e.contains("failed ED25519 verification")));
@@ -614,11 +613,10 @@ fn i128_scale_positions_give_typed_error_not_panic() {
 fn design_a2_merged_guard_and_delegate_reentry() {
     let w = blend_world();
     let env = &w.env;
-    let owner_key = SigningKey::from_bytes(&[42u8; 32]);
-    let owner_pk = BytesN::from_array(env, &owner_key.verifying_key().to_bytes());
+    let owner = key_owner(env, &SigningKey::from_bytes(&[42u8; 32]));
 
     let merged_id = env.register(merged::MergedGuard, (w.pool.clone(), w.usdc.clone()));
-    let account = env.register(account::Account, (owner_pk, Some(merged_id.clone())));
+    let account = env.register(account::Account, (owner, Some(merged_id.clone())));
     open_position(&w, &account);
     env.set_auths(&[]);
 
@@ -638,15 +636,15 @@ fn design_a2_merged_guard_and_delegate_reentry() {
 
 /// The testnet "twin": the same account contract deployed with no rescue
 /// delegate. A delegated entry naming the real rescue delegate is refused with
-/// UnknownDelegate (102), while the owner's own signature still works.
+/// UnknownDelegate (102), while the owner's own authorization still works.
 #[test]
 fn twin_without_delegate_refuses_delegated_auth() {
     let w = blend_world();
     let r = rig(&w);
     let env = &w.env;
     let twin_key = SigningKey::from_bytes(&[7u8; 32]);
-    let twin_pk = BytesN::from_array(env, &twin_key.verifying_key().to_bytes());
-    let twin = env.register(account::Account, (twin_pk, None::<Address>));
+    let twin_owner = key_owner(env, &twin_key);
+    let twin = env.register(account::Account, (twin_owner, None::<Address>));
     open_position(&w, &twin);
     w.restamp_prices(0_3000000);
     assert_eq!(account::AccountClient::new(env, &twin).rescue_delegate(), None);
@@ -673,9 +671,73 @@ fn twin_without_delegate_refuses_delegated_auth() {
     // The owner path is unaffected.
     let before = w.pool().get_positions(&twin).liabilities.get(1).unwrap();
     let root = submit_invocation(&w, &twin, &twin, &twin, &reqs, Some((&w.usdc, amount)));
-    env.set_auths(&[owner_entry(&w, &twin, &twin_key, root)]);
+    env.set_auths(&owner_entries(&w, &twin, &twin_key, root));
     w.pool().submit(&twin, &twin, &twin, &reqs);
     let after = w.pool().get_positions(&twin).liabilities.get(1).unwrap();
     println!("twin owner repay: d_tokens {} -> {}", before, after);
     assert!(after < before);
+}
+
+// ---------- pause (contracts/account set_paused) ----------
+
+fn set_paused(w: &World, r: &Rig, paused: bool) {
+    let root = invocation(&w.env, &r.account, "set_paused", std::vec![sc(&w.env, paused)], std::vec![]);
+    w.env.set_auths(&owner_entries(w, &r.account, &r.owner_key, root));
+    account::AccountClient::new(&w.env, &r.account).set_paused(&paused);
+}
+
+/// The owner pauses: a keeper's rescue is refused with AccountError::Paused
+/// (103) and nothing moves. After resume the same rescue lands.
+#[test]
+fn paused_account_refuses_rescue_until_resumed() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = rig(&w);
+    let guard = GuardClient::new(env, &r.guard);
+    let keeper = Address::generate(env);
+    w.set_xlm(0_2450000);
+
+    set_paused(&w, &r, true);
+    assert!(account::AccountClient::new(env, &r.account).paused());
+    let q = guard.quote(&r.account);
+    let before = w.usdc_balance(&r.account);
+    env.set_auths(&rescue_entries(&w, &r, &keeper, q.amount, q.suggested_fee));
+    let (res, ev) = expect_fail(env, "rescue while paused", || guard.try_rescue(&r.account, &keeper, &q.amount, &q.suggested_fee));
+    assert!(res.is_err());
+    assert_code(&ev, 103, "rescue while paused");
+    assert_eq!(w.usdc_balance(&r.account), before);
+
+    set_paused(&w, &r, false);
+    let q = guard.quote(&r.account);
+    env.set_auths(&rescue_entries(&w, &r, &keeper, q.amount, q.suggested_fee));
+    let report = guard.rescue(&r.account, &keeper, &q.amount, &q.suggested_fee);
+    println!("[resumed] repaid {} fee {} HF {} -> {}", fmt7(report.repaid), fmt7(report.fee), fmt7(report.hf_before), fmt7(report.hf_after));
+    assert!(report.hf_after > report.hf_before);
+    assert_eq!(TokenClient::new(env, &w.usdc).balance(&keeper), q.suggested_fee);
+}
+
+/// A keeper cannot unpause (or pause) an account through the rescue delegate:
+/// the delegate approves only pool.submit and the fee transfer (205 WrongRoot).
+#[test]
+fn rescue_delegate_cannot_toggle_pause() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = rig(&w);
+    set_paused(&w, &r, true);
+    for paused in [false, true] {
+        let root = invocation(env, &r.account, "set_paused", std::vec![sc(env, paused)], std::vec![]);
+        env.set_auths(&[delegated_entry(&w, &r.account, &[&r.delegate], root)]);
+        let label = std::format!("delegate set_paused({paused})");
+        let (res, ev) = expect_fail(env, &label, || account::AccountClient::new(env, &r.account).try_set_paused(&paused));
+        assert!(res.is_err());
+        // Paused accounts refuse delegation before the delegate is even asked.
+        assert_code(&ev, 103, &label);
+    }
+    set_paused(&w, &r, false);
+    let root = invocation(env, &r.account, "set_paused", std::vec![sc(env, true)], std::vec![]);
+    env.set_auths(&[delegated_entry(&w, &r.account, &[&r.delegate], root)]);
+    let (res, ev) = expect_fail(env, "delegate set_paused(true) on a live account", || account::AccountClient::new(env, &r.account).try_set_paused(&true));
+    assert!(res.is_err());
+    assert_code(&ev, 205, "delegate set_paused(true) on a live account");
+    assert!(!account::AccountClient::new(env, &r.account).paused());
 }

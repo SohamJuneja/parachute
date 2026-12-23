@@ -1,0 +1,591 @@
+// "Protect a loan of your own": the logic behind web/src/protect. Browser-safe.
+//
+// The user's own Parachute account (contracts/account) is owned by their
+// wallet's G address. Every action is one transaction whose source is that G
+// address, so the wallet signs once (signTransaction): the account's entry has
+// a Void signature and the owner's entry for `<account>.__check_auth(payload)`
+// uses source-account credentials (chain.ts ownerAuthEntries).
+//
+// Facts used here:
+// - Blend v2.0.0 submit(from, spender, to, requests); request types
+//   SupplyCollateral 2, Borrow 4, Repay 5 (pool/src/pool/actions.rs:23-34).
+//   A repay above the debt is refunded to `to` (actions.rs:426-431).
+// - Pool events, observed on testnet (ledger 6404966, tx 4b751d6d): topics
+//   ["repay", asset, from], data [amount, d_tokens_burnt]. SAC transfer:
+//   topics ["transfer", from, to, "CODE:ISSUER"], data amount.
+// - The guard emits no events. A rescue is the tx whose host function is
+//   guard.rescue(account, keeper, amount, fee); its return value is the
+//   RescueReport (contracts/guard/src/lib.rs).
+// - getEvents scans at most 10,000 ledgers per request on the providers we use;
+//   the cursor's high 32 bits are the ledger it stopped at (research/blend_liquidations.ts).
+// - Testnet RPC keeps about 7 days of ledgers (getHealth oldestLedger).
+
+import { Address, Asset, type Keypair, Operation, type rpc, scValToNative, type Transaction, xdr } from "@stellar/stellar-sdk";
+import { Buffer } from "buffer";
+import { mulCeil, mulFloor, SCALAR_12, SCALAR_7 } from "./auction.ts";
+import { type Chain, contractExists, contractIdFor, fmt7, REQ, request, S7, type Sent, sha256, sv, txLink, view } from "./chain.ts";
+import type { Deployment } from "./deployment.ts";
+import { describeError, ErrorNamer } from "./errors.ts";
+import { HF_NO_DEBT } from "./market.ts";
+import { LOCK_TTL_LEDGERS, OracleLock } from "./oracle-lock.ts";
+import { ensureFreshPrices, lastPrice, setPrice } from "./prices.ts";
+import { type AccountConfig, Keeper, type Report } from "./rescuer.ts";
+
+// ---------- accounts ----------
+
+/** Salt for the user's n-th Parachute account. The deployer is the owner's G address. */
+export const protectSalt = (index: number): Uint8Array => sha256(`parachute/protect/v1/${index}`);
+
+/** The account an owner gets at `index`: createCustomContract(owner, salt) is deterministic, so any device finds it again. */
+export const protectAccountId = (c: Chain, owner: string, index: number): string => contractIdFor(c, owner, protectSalt(index));
+
+/** The owner's accounts at indexes 0, 1, ... up to the first one that does not exist. */
+export async function findProtectAccounts(c: Chain, owner: string, max = 10): Promise<{ index: number; id: string }[]> {
+  const out: { index: number; id: string }[] = [];
+  for (let i = 0; i < max; i++) {
+    const id = protectAccountId(c, owner, i);
+    if (!(await contractExists(c, id))) break;
+    out.push({ index: i, id });
+  }
+  return out;
+}
+
+// ---------- settings ----------
+
+/** HF bounds offered on the page (7 decimals). The guard itself only needs trigger > 1.00001 < target, cap > 0. */
+export const LIMITS = { triggerMin: 10_200_000n, triggerMax: 12_000_000n, targetMax: 15_000_000n } as const;
+export const DEFAULTS = { trigger: 10_500_000n, target: 11_500_000n, openHf: 12_500_000n } as const;
+
+export type Settings = AccountConfig;
+
+/** Problems with a proposed setting, as plain sentences; empty when it is valid. */
+export function settingsProblems(s: Settings): string[] {
+  const out: string[] = [];
+  if (s.trigger < LIMITS.triggerMin || s.trigger > LIMITS.triggerMax) out.push(`Trigger must be between ${fmtHf(LIMITS.triggerMin)} and ${fmtHf(LIMITS.triggerMax)}.`);
+  if (s.target <= s.trigger) out.push("Target must be above the trigger.");
+  if (s.target > LIMITS.targetMax) out.push(`Target can be at most ${fmtHf(LIMITS.targetMax)}.`);
+  if (s.cap <= 0n) out.push("Cap must be more than 0 PUSD.");
+  return out;
+}
+
+// ---------- formatting ----------
+
+/** 7-decimal amount with thousands separators and at most `dp` decimals (rounded half up). */
+export function fmtAmount(v: bigint, dp = 2): string {
+  const neg = v < 0n;
+  const a = neg ? -v : v;
+  const scale = 10n ** BigInt(7 - dp);
+  const r = (a + scale / 2n) / scale;
+  const p = 10n ** BigInt(dp);
+  const frac = dp ? (r % p).toString().padStart(dp, "0").replace(/0+$/, "") : "";
+  return `${neg ? "-" : ""}${(r / p).toLocaleString("en-US")}${frac ? `.${frac}` : ""}`;
+}
+export const fmtHf = (v: bigint): string => (v >= HF_NO_DEBT / 2n ? "no debt" : (Number(v) / 1e7).toFixed(3));
+export const short = (a: string): string => (a.length > 14 ? `${a.slice(0, 5)}...${a.slice(-4)}` : a);
+
+/** Decimal text (e.g. "1.05", "250") to 7-decimal fixed point, or null when it does not parse. */
+export function parseAmount(text: string): bigint | null {
+  const m = /^\s*(\d{1,12})(?:\.(\d{0,7}))?\s*$/.exec(text.replace(/,/g, ""));
+  if (!m) return null;
+  return BigInt(m[1]!) * S7 + BigInt((m[2] ?? "").padEnd(7, "0") || "0");
+}
+
+// ---------- plans: one transaction each ----------
+
+export type Plan = {
+  id: string;
+  title: string;
+  /** what the action does, in plain words, shown before the readback of the transaction itself */
+  summary: string[];
+  build:
+    | { kind: "soroban"; op: xdr.Operation; owners?: Record<string, string> }
+    | { kind: "classic"; ops: xdr.Operation[] };
+};
+
+export function deployPlan(st: Deployment, owner: string, index: number): Plan {
+  const delegate = st.contracts.rescue_delegate!;
+  return {
+    id: "deploy",
+    title: "Deploy your Parachute account",
+    summary: [
+      "Creates a smart account that only your wallet controls. Your loan lives in it.",
+      `It names the Parachute rescue delegate (${short(delegate)}), which can only repay your own debt from your own reserve, and only when the guard says the loan is falling.`,
+      `Its address is fixed by your wallet address and slot ${index}, so it can be found again from any device.`,
+    ],
+    build: {
+      kind: "soroban",
+      op: Operation.createCustomContract({
+        address: new Address(owner),
+        wasmHash: Buffer.from(st.wasm.account!, "hex"),
+        salt: Buffer.from(protectSalt(index)),
+        constructorArgs: [sv.addr(owner), sv.addr(delegate)],
+      }),
+    },
+  };
+}
+
+export function fundPlan(st: Deployment, owner: string, account: string, amount: bigint): Plan {
+  return {
+    id: "fund",
+    title: `Send ${fmtAmount(amount)} XLM to your account`,
+    summary: [`Moves ${fmtAmount(amount)} testnet XLM from your wallet into your Parachute account, to use as collateral.`],
+    build: { kind: "soroban", op: tokenCall(st.assets.xlm!.sac, "transfer", [sv.addr(owner), sv.addr(account), sv.i128(amount)]) },
+  };
+}
+
+export function openPlan(st: Deployment, owner: string, account: string, collateral: bigint, borrow: bigint, hfAtOpen: bigint): Plan {
+  const reqs = [request(REQ.SUPPLY_COLLATERAL, st.assets.xlm!.sac, collateral), request(REQ.BORROW, st.assets.pusd!.sac, borrow)];
+  return {
+    id: "open",
+    title: "Supply collateral and borrow PUSD",
+    summary: [
+      `Supplies ${fmtAmount(collateral)} XLM to the Blend pool as collateral and borrows ${fmtAmount(borrow)} PUSD against it, in one transaction.`,
+      `Health factor right after: about ${fmtHf(hfAtOpen)}. Blend liquidates below 1.00.`,
+      "The PUSD you borrow stays in your Parachute account. That balance is your reserve: rescues are paid from it.",
+    ],
+    build: { kind: "soroban", op: submitOp(st, account, reqs), owners: { [account]: owner } },
+  };
+}
+
+export function registerPlan(st: Deployment, owner: string, account: string, s: Settings, change: boolean): Plan {
+  return {
+    id: change ? "settings" : "register",
+    title: change ? "Change protection settings" : "Turn on protection",
+    summary: [
+      `Trigger ${fmtHf(s.trigger)}: once your health factor falls below this, any keeper may rescue the loan.`,
+      `Target ${fmtHf(s.target)}: a rescue repays just enough debt to bring the health factor back up to here.`,
+      `Cap ${fmtAmount(s.cap)} PUSD: the most one rescue may repay from your reserve.`,
+      "Each rescue pays the keeper a fee from your reserve, capped by the guard: 0.25% of the amount repaid at the trigger, rising to 2% as the health factor nears 1.00 (contracts/guard/src/fee.rs).",
+    ],
+    build: {
+      kind: "soroban",
+      op: contractCall(st.contracts.guard!, "register", [sv.addr(account), sv.i128(s.trigger), sv.i128(s.target), sv.i128(s.cap)]),
+      owners: { [account]: owner },
+    },
+  };
+}
+
+export function pausePlan(owner: string, account: string, paused: boolean): Plan {
+  return {
+    id: paused ? "pause" : "resume",
+    title: paused ? "Pause protection" : "Resume protection",
+    summary: paused
+      ? ["Stops every rescue: your account refuses the rescue delegate until you resume. Your settings stay as they are.", "Blend can still liquidate the loan while protection is paused."]
+      : ["Lets keepers rescue the loan again when it falls below the trigger."],
+    build: { kind: "soroban", op: contractCall(account, "set_paused", [sv.bool(paused)]), owners: { [account]: owner } },
+  };
+}
+
+export function withdrawPlan(st: Deployment, owner: string, account: string, amount: bigint): Plan {
+  return {
+    id: "withdraw",
+    title: `Withdraw ${fmtAmount(amount)} PUSD from the reserve`,
+    summary: [`Sends ${fmtAmount(amount)} PUSD from your account's reserve to your wallet. A smaller reserve means smaller rescues.`],
+    build: { kind: "soroban", op: tokenCall(st.assets.pusd!.sac, "transfer", [sv.addr(account), sv.addr(owner), sv.i128(amount)]), owners: { [account]: owner } },
+  };
+}
+
+export function repayPlan(st: Deployment, owner: string, account: string, amount: bigint): Plan {
+  return {
+    id: "repay",
+    title: `Repay ${fmtAmount(amount)} PUSD`,
+    summary: [`Repays ${fmtAmount(amount)} PUSD of your Blend debt from your account's reserve. Anything above the debt comes back to your account.`],
+    build: { kind: "soroban", op: submitOp(st, account, [request(REQ.REPAY, st.assets.pusd!.sac, amount)]), owners: { [account]: owner } },
+  };
+}
+
+export function trustlinePlan(st: Deployment): Plan {
+  const p = st.assets.pusd!;
+  return {
+    id: "trustline",
+    title: "Add PUSD to your wallet",
+    summary: ["Adds a PUSD trustline to your wallet so it can receive PUSD from your reserve. This locks 0.5 XLM of your wallet's balance as a reserve."],
+    build: { kind: "classic", ops: [Operation.changeTrust({ asset: new Asset(p.code, p.issuer!) })] },
+  };
+}
+
+function contractCall(contract: string, fn: string, args: xdr.ScVal[]): xdr.Operation {
+  return Operation.invokeContractFunction({ contract, function: fn, args });
+}
+const tokenCall = contractCall;
+function submitOp(st: Deployment, account: string, reqs: xdr.ScVal[]): xdr.Operation {
+  return contractCall(st.contracts.pool!, "submit", [sv.addr(account), sv.addr(account), sv.addr(account), sv.vec(reqs)]);
+}
+
+// ---------- readback: what the prepared transaction itself says ----------
+
+export type Names = Record<string, string>;
+
+/** Labels for every address a Parachute transaction can name. */
+export function namesFor(st: Deployment, extra: Names = {}): Names {
+  return {
+    [st.contracts.pool!]: "Blend pool",
+    [st.contracts.guard!]: "Parachute guard",
+    [st.contracts.rescue_delegate!]: "rescue delegate",
+    [st.contracts.demo_oracle!]: "demo oracle",
+    [st.assets.xlm!.sac]: "XLM token",
+    [st.assets.pusd!.sac]: "PUSD token",
+    [st.assets.pusd!.issuer!]: "PUSD issuer",
+    ...extra,
+  };
+}
+
+export type Readback = {
+  source: string;
+  /** maximum network fee in XLM */
+  fee: string;
+  /** the transaction's operation, decoded */
+  calls: string[];
+  /** every authorization in it: who authorizes what */
+  auths: string[];
+};
+
+const REQ_NAMES: Record<number, string> = { 0: "supply", 1: "withdraw", 2: "supply collateral", 3: "withdraw collateral", 4: "borrow", 5: "repay", 6: "fill liquidation", 9: "delete liquidation" };
+
+/** Decodes a prepared (unsigned) transaction into readable lines. */
+export function readback(tx: Transaction, st: Deployment, names: Names): Readback {
+  const name = (a: string) => names[a] ?? short(a);
+  const tokenOf = (sac: string) => (sac === st.assets.xlm!.sac ? "XLM" : sac === st.assets.pusd!.sac ? "PUSD" : name(sac));
+  const calls: string[] = [];
+  const auths: string[] = [];
+
+  const callText = (contract: string, fn: string, args: unknown[]): string => {
+    if (fn === "submit" && contract === st.contracts.pool && Array.isArray(args[3])) {
+      const reqs = (args[3] as { request_type: number; address: string; amount: bigint }[]).map(
+        (r) => `${REQ_NAMES[r.request_type] ?? `request ${r.request_type}`} ${fmtAmount(BigInt(r.amount), 7)} ${tokenOf(r.address)}`,
+      );
+      const [from, spender, to] = args as string[];
+      const parties = from === spender && from === to ? `for ${name(from!)}` : `from ${name(from!)}, paid by ${name(spender!)}, to ${name(to!)}`;
+      return `Blend pool.submit ${parties}: ${reqs.join("; ")}`;
+    }
+    if (fn === "transfer" && args.length === 3) {
+      const [from, to, amount] = args as [string, string, bigint];
+      return `${name(contract)}.transfer ${fmtAmount(BigInt(amount), 7)} ${tokenOf(contract)} from ${name(from)} to ${name(to)}`;
+    }
+    if (fn === "register" && contract === st.contracts.guard) {
+      const [acct, trigger, target, cap] = args as [string, bigint, bigint, bigint];
+      return `Parachute guard.register ${name(acct)}: trigger ${fmtHf(BigInt(trigger))}, target ${fmtHf(BigInt(target))}, cap ${fmtAmount(BigInt(cap))} PUSD`;
+    }
+    if (fn === "set_paused") return `${name(contract)}.set_paused(${String(args[0])}): ${args[0] ? "pause" : "resume"} rescues`;
+    if (fn === "__check_auth") {
+      const p = args[0] instanceof Uint8Array ? Buffer.from(args[0]).toString("hex") : String(args[0]);
+      return `${name(contract)}.__check_auth for payload ${p.slice(0, 16)}...: approves the authorization above, and only it`;
+    }
+    return `${name(contract)}.${fn}(${args.map((a) => (typeof a === "string" ? name(a) : typeof a === "bigint" ? a.toString() : JSON.stringify(a))).join(", ")})`;
+  };
+
+  const invokeText = (ica: xdr.InvokeContractArgs): string =>
+    callText(Address.fromScAddress(ica.contractAddress).toString(), String(ica.functionName), ica.args.map((a) => scValToNative(a)));
+
+  const createText = (cca: xdr.CreateContractArgsV2): string => {
+    const pre = cca.contractIdPreimage as unknown as { type: string; value: { address: xdr.ScAddress } };
+    const deployer = pre.type === "contractIdPreimageFromAddress" ? name(Address.fromScAddress(pre.value.address).toString()) : "?";
+    // ContractExecutable XDR: a 4-byte arm then, for contractExecutableWasm, the 32-byte wasm hash.
+    const exe = Buffer.from(cca.executable.toXDR());
+    const wasm = exe.length === 36 ? exe.subarray(4, 8).toString("hex") : "?";
+    const args = cca.constructorArgs.map((a) => scValToNative(a) as unknown);
+    const owner = typeof args[0] === "string" ? name(args[0]) : "?";
+    const delegate = typeof args[1] === "string" ? name(args[1]) : "none";
+    return `deploy a Parachute account (wasm ${wasm}...) from ${deployer}: owner ${owner}, rescue delegate ${delegate}`;
+  };
+
+  const tree = (inv: xdr.SorobanAuthorizedInvocation, depth: number, out: string[]) => {
+    const f = inv.function as unknown as { type: string; value: unknown };
+    const text =
+      f.type === "sorobanAuthorizedFunctionTypeContractFn"
+        ? invokeText(f.value as xdr.InvokeContractArgs)
+        : f.type === "sorobanAuthorizedFunctionTypeCreateContractV2HostFn"
+          ? createText(f.value as xdr.CreateContractArgsV2)
+          : f.type;
+    out.push(`${"  ".repeat(depth)}${depth ? "then " : ""}${text}`);
+    for (const s of inv.subInvocations) tree(s, depth + 1, out);
+  };
+
+  for (const op of tx.operations) {
+    if (op.type === "invokeHostFunction") {
+      const func = op.func as unknown as { type: string; value: unknown };
+      if (func.type === "hostFunctionTypeInvokeContract") calls.push(invokeText(func.value as xdr.InvokeContractArgs));
+      else if (func.type === "hostFunctionTypeCreateContractV2") calls.push(createText(func.value as xdr.CreateContractArgsV2));
+      else calls.push(func.type);
+      for (const e of op.auth ?? []) {
+        const cr = e.credentials as unknown as { type: string; value: { address?: xdr.ScAddress; addressCredentials?: { address: xdr.ScAddress } } };
+        const lines: string[] = [];
+        tree(e.rootInvocation, 1, lines);
+        const who =
+          cr.type === "sorobanCredentialsSourceAccount"
+            ? `${name(tx.source)} (covered by this transaction's signature)`
+            : name(Address.fromScAddress(cr.value.address ?? cr.value.addressCredentials!.address).toString());
+        auths.push(`${who} authorizes:`, ...lines);
+      }
+    } else if (op.type === "changeTrust") {
+      const line = (op as unknown as { line: Asset }).line;
+      calls.push(`add a ${line.getCode()} trustline (issuer ${name(line.getIssuer() ?? "?")}) to ${name(tx.source)}`);
+    } else {
+      calls.push(op.type);
+    }
+  }
+  return { source: tx.source, fee: fmtAmount(BigInt(tx.fee), 7), calls, auths };
+}
+
+// ---------- the loan, read live ----------
+
+type Reserve = { config: { index: number; c_factor: number; l_factor: number }; data: { b_rate: bigint; d_rate: bigint } };
+type PriceData = { price: bigint; timestamp: bigint };
+const stellarAsset = (a: string) => sv.vec([xdr.ScVal.scvSymbol("Stellar"), sv.addr(a)]);
+
+export type LoanMarket = { cXlm: bigint; lPusd: bigint; bRateXlm: bigint; dRatePusd: bigint; xlmPrice: bigint; pusdPrice: bigint; priceTime: bigint };
+
+export async function readMarketView(c: Chain, st: Deployment): Promise<LoanMarket> {
+  const xlm = st.assets.xlm!.sac;
+  const pusd = st.assets.pusd!.sac;
+  const pool = st.contracts.pool!;
+  const oracle = st.contracts.demo_oracle!;
+  const [rx, rp, px, pp] = await Promise.all([
+    view<Reserve>(c, pool, "get_reserve", [sv.addr(xlm)]),
+    view<Reserve>(c, pool, "get_reserve", [sv.addr(pusd)]),
+    view<PriceData>(c, oracle, "lastprice", [stellarAsset(xlm)]),
+    view<PriceData>(c, oracle, "lastprice", [stellarAsset(pusd)]),
+  ]);
+  return {
+    cXlm: BigInt(rx.config.c_factor),
+    lPusd: BigInt(rp.config.l_factor),
+    bRateXlm: BigInt(rx.data.b_rate),
+    dRatePusd: BigInt(rp.data.d_rate),
+    xlmPrice: BigInt(px.price),
+    pusdPrice: BigInt(pp.price),
+    priceTime: BigInt(px.timestamp < pp.timestamp ? px.timestamp : pp.timestamp),
+  };
+}
+
+/** Blend's HF for XLM collateral and PUSD debt (pool/src/pool/health_factor.rs:27-84), as market.ts healthFactor. */
+export function hfFrom(collateralXlm: bigint, debtPusd: bigint, m: LoanMarket): bigint {
+  if (debtPusd <= 0n) return HF_NO_DEBT;
+  const coll = mulFloor(collateralXlm, m.xlmPrice, SCALAR_7);
+  const liab = mulCeil(debtPusd, m.pusdPrice, SCALAR_7);
+  const collBase = mulFloor(coll, m.cXlm, SCALAR_7);
+  const liabBase = mulCeil(liab, SCALAR_7, m.lPusd);
+  return mulFloor(collBase, SCALAR_7, liabBase);
+}
+
+/** The borrow that gives `hf` for `collateralXlm` at today's price (rounded down to whole PUSD). */
+export function borrowFor(collateralXlm: bigint, hf: bigint, m: LoanMarket): bigint {
+  const collBase = mulFloor(mulFloor(collateralXlm, m.xlmPrice, SCALAR_7), m.cXlm, SCALAR_7);
+  const liab = mulFloor(mulFloor(collBase, SCALAR_7, hf), m.lPusd, SCALAR_7);
+  const pusd = mulFloor(liab, SCALAR_7, m.pusdPrice);
+  return (pusd / S7) * S7;
+}
+
+export type Loan = {
+  account: string;
+  owner: string;
+  delegate: string | null;
+  paused: boolean;
+  config: AccountConfig | null;
+  hf: bigint;
+  collateralXlm: bigint;
+  debtPusd: bigint;
+  /** PUSD in the account: what rescues and repays are paid from */
+  reservePusd: bigint;
+  /** XLM in the account itself, not yet supplied */
+  accountXlm: bigint;
+  ownerXlm: bigint;
+  /** null when the wallet has no PUSD trustline */
+  ownerPusd: bigint | null;
+  auctionOpen: boolean;
+  market: LoanMarket;
+};
+
+async function balanceOr<T>(p: Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await p;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function readLoan(c: Chain, st: Deployment, account: string): Promise<Loan> {
+  const pool = st.contracts.pool!;
+  const xlm = st.assets.xlm!.sac;
+  const pusd = st.assets.pusd!.sac;
+  const owner = await view<unknown>(c, account, "owner");
+  if (typeof owner !== "string") throw new Error(`${account} is an older Parachute account (its owner is a raw ed25519 key, not an address): open a new one`);
+  const [market, pos, delegate, paused, config, reservePusd, accountXlm, ownerXlm, ownerPusd, auction] = await Promise.all([
+    readMarketView(c, st),
+    view<{ collateral: Record<string, bigint>; liabilities: Record<string, bigint> }>(c, pool, "get_positions", [sv.addr(account)]),
+    view<string | null>(c, account, "rescue_delegate"),
+    balanceOr(view<boolean>(c, account, "paused"), false),
+    view<AccountConfig | null>(c, st.contracts.guard!, "account_config", [sv.addr(account)]),
+    view<bigint>(c, pusd, "balance", [sv.addr(account)]),
+    view<bigint>(c, xlm, "balance", [sv.addr(account)]),
+    balanceOr(view<bigint>(c, xlm, "balance", [sv.addr(owner)]), 0n),
+    balanceOr(view<bigint>(c, pusd, "balance", [sv.addr(owner)]).then((v) => v as bigint | null), null),
+    balanceOr(view<unknown>(c, pool, "get_auction", [sv.u32(0), sv.addr(account)]).then(() => true), false),
+  ]);
+  const collateralXlm = mulFloor(BigInt(pos.collateral["0"] ?? 0n), market.bRateXlm, SCALAR_12);
+  const debtPusd = mulCeil(BigInt(pos.liabilities["1"] ?? 0n), market.dRatePusd, SCALAR_12);
+  return {
+    account,
+    owner,
+    delegate: delegate ?? null,
+    paused,
+    config: config ?? null,
+    hf: hfFrom(collateralXlm, debtPusd, market),
+    collateralXlm,
+    debtPusd,
+    reservePusd: BigInt(reservePusd),
+    accountXlm: BigInt(accountXlm),
+    ownerXlm: BigInt(ownerXlm),
+    ownerPusd: ownerPusd === null ? null : BigInt(ownerPusd),
+    auctionOpen: auction,
+    market,
+  };
+}
+
+// ---------- rescue history ----------
+
+export type RescueLine = {
+  hash: string;
+  ledger: number;
+  closedAt: string;
+  keeper: string;
+  repaid: bigint;
+  fee: bigint;
+  feeBps: bigint;
+  hfBefore: bigint;
+  hfAfter: bigint;
+};
+
+/** Ledger in a getEvents cursor (its high 32 bits). */
+const cursorLedger = (cursor: string): number => Number(BigInt(cursor.split("-")[0]!) >> 32n);
+
+/**
+ * Rescues of `account` from `startLedger` (clamped to what the RPC keeps) to
+ * the latest ledger. Candidates are the pool's repay events for the account;
+ * each candidate transaction is kept only if it invoked guard.rescue for this
+ * account, and its RescueReport gives the HF before and after and the fee the
+ * keeper was paid. Returns the lines and the ledger to resume from.
+ */
+export async function rescueHistory(c: Chain, st: Deployment, account: string, startLedger: number): Promise<{ lines: RescueLine[]; nextLedger: number }> {
+  const health = await c.server.getHealth();
+  const from = Math.max(startLedger, health.oldestLedger);
+  const end = health.latestLedger;
+  if (from > end) return { lines: [], nextLedger: from };
+  const sym = (s: string) => xdr.ScVal.scvSymbol(s).toXDR("base64");
+  const filters: rpc.Api.EventFilter[] = [
+    { type: "contract", contractIds: [st.contracts.pool!], topics: [[sym("repay"), sv.addr(st.assets.pusd!.sac).toXDR("base64"), sv.addr(account).toXDR("base64")]] },
+  ];
+  const hashes = new Map<string, { ledger: number; closedAt: string }>();
+  let req: rpc.Server.GetEventsRequest = { startLedger: from, endLedger: end + 1, filters, limit: 200 };
+  for (let page = 0; page < 40; page++) {
+    const r = await c.server.getEvents(req);
+    for (const e of r.events) hashes.set(e.txHash, { ledger: e.ledger, closedAt: e.ledgerClosedAt });
+    if (!r.cursor || cursorLedger(r.cursor) >= end) break;
+    req = { filters, limit: 200, cursor: r.cursor };
+  }
+  const lines: RescueLine[] = [];
+  for (const [hash, at] of hashes) {
+    const line = await rescueFromTx(c, st, account, hash, at);
+    if (line) lines.push(line);
+  }
+  lines.sort((a, b) => b.ledger - a.ledger);
+  return { lines, nextLedger: end + 1 };
+}
+
+async function rescueFromTx(c: Chain, st: Deployment, account: string, hash: string, at: { ledger: number; closedAt: string }): Promise<RescueLine | null> {
+  const t = await c.server.getTransaction(hash);
+  if (t.status !== "SUCCESS") return null;
+  const env = t.envelopeXdr as unknown as { value: { tx: { operations: { body: { value: { hostFunction?: { type: string; value: xdr.InvokeContractArgs } } } }[] } } };
+  const hf = env.value?.tx?.operations?.[0]?.body?.value?.hostFunction;
+  if (!hf || hf.type !== "hostFunctionTypeInvokeContract") return null;
+  const ica = hf.value;
+  if (Address.fromScAddress(ica.contractAddress).toString() !== st.contracts.guard || String(ica.functionName) !== "rescue") return null;
+  const args = ica.args.map((a) => scValToNative(a) as unknown);
+  if (args[0] !== account) return null;
+  const rep = scValToNative(t.returnValue!) as Report;
+  return {
+    hash,
+    ledger: at.ledger,
+    closedAt: at.closedAt,
+    keeper: String(args[1]),
+    repaid: BigInt(rep.repaid),
+    fee: BigInt(rep.fee),
+    feeBps: BigInt(rep.fee_bps),
+    hfBefore: BigInt(rep.hf_before),
+    hfAfter: BigInt(rep.hf_after),
+  };
+}
+
+// ---------- testnet crash drill ----------
+
+export type DrillStep = { text: string; hash?: string; kind?: "info" | "warn" | "error" };
+
+/**
+ * Testnet only. With a throwaway helper key (no wallet signature): take the
+ * shared oracle's lock, move XLM down until this loan is below its trigger
+ * (halfway between 1.00 and the trigger, so Blend cannot liquidate it), let
+ * the helper rescue it as the keeper, then put the price back and release
+ * the lock. HF is linear in the XLM price for XLM collateral and PUSD debt,
+ * so the drill price is price * hfDrill / hf.
+ */
+export async function crashDrill(c: Chain, st: Deployment, helper: Keypair, account: string, onStep: (s: DrillStep) => void): Promise<{ rescue: string | null }> {
+  const namer = new ErrorNamer(st);
+  namer.addAccount(account, "your account");
+  const xlm = st.assets.xlm!.sac;
+  const keeper = new Keeper(c, st, helper);
+  keeper.namer.addAccount(account, "your account");
+  const trust = await keeper.ensureTrustline();
+  if (trust) onStep({ text: "The helper key opened a PUSD trustline to receive the keeper fee.", hash: trust.hash });
+
+  const lock = new OracleLock(c, st, helper, {
+    ttl: LOCK_TTL_LEDGERS,
+    onWait: (w) => onStep({ text: `Another visitor holds the shared oracle, about ${w.secondsLeft}s left. Waiting.`, kind: "warn" }),
+  });
+  const got = await lock.acquire();
+  onStep({ text: `Took the shared oracle's lock for ${LOCK_TTL_LEDGERS} ledgers.`, hash: got.sent.hash });
+  let rescue: string | null = null;
+  let p0: bigint | null = null;
+  try {
+    for (const r of await ensureFreshPrices(c, st, helper)) onStep({ text: "Re-stamped a stale oracle price.", hash: r.hash });
+    p0 = (await lastPrice(c, st, helper.publicKey(), xlm))?.price ?? null;
+    if (p0 === null) throw new Error("the demo oracle has no XLM price");
+    const loan = await readLoan(c, st, account);
+    if (!loan.config) throw new Error("this account is not registered with the guard yet");
+    if (loan.debtPusd === 0n) throw new Error("this account has no debt to rescue");
+    const hfDrill = (S7 + loan.config.trigger) / 2n;
+    let price = p0;
+    if (loan.hf >= loan.config.trigger) {
+      price = (p0 * hfDrill) / loan.hf;
+      const r = await setPrice(c, st, helper, xlm, price);
+      onStep({ text: `Moved XLM from $${fmt7(p0)} to $${fmt7(price)}, so your health factor drops to about ${fmtHf(hfDrill)}, below your ${fmtHf(loan.config.trigger)} trigger.`, hash: r.hash });
+    }
+    const after = await readLoan(c, st, account);
+    onStep({ text: `Health factor now ${fmtHf(after.hf)} (trigger ${fmtHf(after.config!.trigger)}).` });
+    try {
+      const res = await keeper.rescue("your loan", account, after.delegate ?? st.contracts.rescue_delegate!);
+      rescue = res.hash;
+      onStep({
+        text: `The helper key, acting as a keeper, rescued your loan: repaid ${fmtAmount(res.report.repaid)} PUSD from your reserve, HF ${fmtHf(res.report.hf_before)} to ${fmtHf(res.report.hf_after)}, keeper paid ${fmtAmount(res.report.fee, 4)} PUSD.`,
+        hash: res.hash,
+      });
+    } catch (e) {
+      onStep({ text: `The rescue was refused: ${describeError(e, namer)}`, kind: after.paused ? "info" : "error" });
+    }
+  } finally {
+    if (p0 !== null) {
+      try {
+        const r = await setPrice(c, st, helper, xlm, p0);
+        onStep({ text: `Put XLM back to $${fmt7(p0)}.`, hash: r.hash });
+      } catch (e) {
+        onStep({ text: `Could not restore the XLM price: ${describeError(e, namer)}`, kind: "warn" });
+      }
+    }
+    try {
+      onStep({ text: "Released the oracle lock.", hash: (await lock.release()).hash });
+    } catch (e) {
+      onStep({ text: `Could not release the oracle lock (it expires by itself): ${describeError(e, namer)}`, kind: "warn" });
+    }
+  }
+  return { rescue };
+}
+
+export const explorerTx = (c: Chain, s: Sent | { hash: string }): string => txLink(c, s.hash);
