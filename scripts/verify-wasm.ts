@@ -129,7 +129,7 @@ for (const [name, path] of Object.entries(VENDORED)) {
 }
 // Account instances are per run and live in the gitignored local state.
 const accounts = new Map<string, string>();
-for (const [k, id] of Object.entries(local.contracts ?? {})) if (k.endsWith("_account")) accounts.set(k, id);
+for (const [k, id] of Object.entries(local.contracts ?? {})) if (/_account(_[0-9a-f]{8})?$/.test(k)) accounts.set(k, id); // setup names them <role>_account_<wasm hash prefix>
 for (const [k, u] of Object.entries(local.demo?.users ?? {})) if (u.account) accounts.set(`demo ${k}`, u.account);
 for (const [k, id] of accounts) targets.push([`account (${k})`, id, built.account!, "local build"]);
 if (accounts.size === 0) console.log("\nno per-run account ids in deployments/.demo-state.json: account instances not fetched");
