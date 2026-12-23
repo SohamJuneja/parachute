@@ -473,7 +473,7 @@ function Dashboard({ s, loan, session, txUrl }: { s: ProtectState; loan: Loan; s
       <section className="panel history" data-testid="history">
         <header>
           <h2>Rescue history</h2>
-          <span className="muted">{s.historyState === "scanning" ? "scanning pool events..." : "from pool repay events and the guard's rescue calls"}</span>
+          <span className="muted">{s.historyState === "scanning" ? "scanning the guard's rescue events..." : "from the guard's rescue events"}</span>
         </header>
         {s.history.length === 0 ? (
           <p className="muted">No rescues yet. A keeper can rescue this loan only when its health factor is below {fmtHf(cfg.trigger)}{loan.paused ? " and protection is on" : ""}.</p>
@@ -487,7 +487,7 @@ function Dashboard({ s, loan, session, txUrl }: { s: ProtectState; loan: Loan; s
                   <a className="mono" href={`${EXPLORER}/account/${l.keeper}`} target="_blank" rel="noreferrer">
                     {short(l.keeper)}
                   </a>{" "}
-                  paid {fmtAmount(l.fee, 4)} PUSD ({l.feeBps.toString()} bps).
+                  paid {fmtAmount(l.fee, 4)} PUSD.{l.auctionCancelled ? " It also cancelled a liquidation auction." : ""}
                 </span>
                 <a className="txlink" href={txUrl(l.hash)} target="_blank" rel="noreferrer">
                   tx {l.hash.slice(0, 8)}

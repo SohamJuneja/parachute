@@ -4,7 +4,8 @@
 // replays these exact numbers against the guard and the Blend v2 pool wasm.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { coveredRescues, DEMO_MARKET, feeBps, liquidatable, positionFor, stateAt, stressHf, stressTest } from "./stress.ts";
+import { EST_RESCUE_NETWORK_FEE, NotWorthIt, rescueWorth } from "./economics.ts";
+import { DEMO_MARKET, feeBps, liquidatable, positionFor, stateAt, stressHf, stressTest } from "./stress.ts";
 
 const S7 = 10_000_000n;
 const DEMO = { collateralXlm: 10_000n * S7, debtPusd: 1_710n * S7, reservePusd: 400n * S7, trigger: 10_500_000n, target: 11_500_000n, cap: 500n * S7 };
@@ -17,24 +18,22 @@ test("stress: the demo loan, rescue by rescue", () => {
   assert.deepEqual(rows, [
     [2_519_999n, 10_499_995n, 11_500_000n, 25n, 1_486_962_719n, 3_345_665n, 3_717_406n, 2_509_691_616n, 15_613_037_281n],
     [2_300_868n, 10_499_997n, 11_500_000n, 25n, 1_357_659_457n, 3_054_733n, 3_394_148n, 1_148_977_426n, 14_255_377_824n],
-    // The reserve runs short: 114.61 PUSD lifts HF to 1.1418, not 1.15.
-    [2_100_792n, 10_499_997n, 11_417_987n, 25n, 1_146_112_145n, 2_578_752n, 2_865_280n, 286_529n, 13_109_265_679n],
-    // Leftover the guard still accepts and the keeper (no minimum fee) still sends.
-    [1_931_891n, 10_499_995n, 10_500_224n, 25n, 285_814n, 642n, 714n, 73n, 13_108_979_865n],
-    [1_931_849n, 10_499_996n, 10_499_996n, 25n, 72n, 0n, 0n, 1n, 13_108_979_793n],
+    // The reserve runs short: the keeper sends its exact max, reserve - fee,
+    // 114.64 PUSD, which lifts HF to 1.1418, not 1.15, and spends the reserve.
+    [2_100_792n, 10_499_997n, 11_418_236n, 25n, 1_146_398_674n, 2_578_752n, 2_865_996n, 0n, 13_108_979_150n],
   ]);
   assert.deepEqual(
     s.rescues.map((r) => r.limitedBy),
-    ["need", "need", "reserve", "reserve", "reserve"],
+    ["need", "need", "reserve"],
   );
-  const { covered, leftover } = coveredRescues(s);
-  assert.equal(covered.length, 3);
-  assert.equal(leftover.length, 2);
+  // Each fee pays for the network fee (30,078 stroops of XLM) many times over.
+  assert.ok(s.rescues.every((r) => r.worthIt));
+  assert.deepEqual(s.sent, s.rescues);
   // Without Parachute: liquidatable once 7,500 * p < 1,800 (debt / l_factor), i.e. below $0.24.
   assert.equal(s.liquidationPriceWithout, 2_399_999n);
-  // With it: 1,310.8979793 PUSD left, liquidatable below 1,310.8979793 / 0.95 / 7,500.
+  // With it: 1,310.8979150 PUSD left, liquidatable below 1,310.8979150 / 0.95 / 7,500.
   assert.equal(s.liquidationPrice, 1_839_856n);
-  assert.equal(s.end.reserve, 1n);
+  assert.equal(s.end.reserve, 0n);
   // Every PUSD of the reserve went to a repay or a fee.
   const spent = s.rescues.reduce((a, r) => a + r.amount + r.fee, 0n);
   assert.equal(spent + s.end.reserve, DEMO.reservePusd);
@@ -62,7 +61,7 @@ test("stress: the slider state follows the rescues", () => {
   assert.equal(mid.reserve, 1_148_977_426n);
   assert.equal(mid.hf, 11_500_000n);
   const low = stateAt(s, 1_839_856n);
-  assert.equal(low.rescuesDone, 5);
+  assert.equal(low.rescuesDone, 3);
   assert.ok(low.liquidatable);
   assert.ok(!stateAt(s, 1_839_857n).liquidatable);
 });
@@ -89,4 +88,49 @@ test("stress: no debt, no rescue", () => {
   assert.equal(s.firstRescuePrice, null);
   assert.equal(s.rescues.length, 0);
   assert.equal(s.liquidationPrice, null);
+});
+
+test("keeper economics: fee against 1.5x the network fee, in USD", () => {
+  // 0.0045117 XLM at $0.20 is $0.00090234; 1.5x is $0.00135351.
+  const net = 45_117n;
+  assert.equal(rescueWorth(13_536n, net, 2_000_000n, S7).worth, true);
+  assert.equal(rescueWorth(13_535n, net, 2_000_000n, S7).worth, false);
+  const w = rescueWorth(13_535n, net, 2_000_000n, S7);
+  assert.equal(w.feeUsd, 13_535n);
+  assert.equal(w.costUsd, 9_023n);
+  assert.match(new NotWorthIt(w, "x").message, /^skipped: not worth it \(x\)$/);
+});
+
+test("stress: a dust rescue no keeper will send is listed, not applied", () => {
+  // 0.01 PUSD of reserve: the rescue would earn 0.0000224 PUSD for 0.0030078 XLM of network fee.
+  const s = stressTest({ ...DEMO, reservePusd: 100_000n });
+  assert.equal(s.rescues.length, 1);
+  const r = s.rescues[0]!;
+  assert.equal(r.worthIt, false);
+  assert.equal(r.fee, 224n);
+  assert.equal(r.networkFeeUsd, (EST_RESCUE_NETWORK_FEE * r.price) / S7);
+  assert.equal(s.sent.length, 0);
+  // Even at the fee curve's top before Blend can liquidate it never pays: nothing changes.
+  assert.equal(s.liquidationPrice, s.liquidationPriceWithout);
+  assert.equal(s.end.reserve, 100_000n);
+  assert.equal(stateAt(s, r.price).rescuesDone, 0);
+});
+
+test("stress: a small capped rescue waits for a fee rate that pays", () => {
+  // Cap 0.4 PUSD: at 25 bps the fee is 0.0009 PUSD, under 1.5x the network fee.
+  const s = stressTest({ ...DEMO, cap: 4_000_000n }, DEMO_MARKET, 6);
+  assert.deepEqual(
+    s.rescues.map((r) => [r.price, r.bps, r.fee, r.worthIt]),
+    [
+      [2_519_999n, 25n, 9_000n, false],
+      [2_515_201n, 32n, 11_520n, true],
+      [2_519_410n, 25n, 9_000n, false],
+      [2_514_612n, 32n, 11_520n, true],
+      [2_518_821n, 25n, 9_000n, false],
+      [2_514_024n, 32n, 11_520n, true],
+    ],
+  );
+  // The one it sends pays: one bps-step higher than the one it skips.
+  for (const r of s.sent) assert.ok(r.fee * 2n >= ((EST_RESCUE_NETWORK_FEE * r.price) / S7) * 3n);
+  assert.equal(s.sent.length, 3);
 });

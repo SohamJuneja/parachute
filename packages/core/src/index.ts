@@ -4,6 +4,7 @@
 export * from "./auction.ts";
 export * from "./chain.ts";
 export * from "./deployment.ts";
+export * from "./economics.ts";
 export * from "./errors.ts";
 export * from "./liquidation.ts";
 export * from "./market.ts";

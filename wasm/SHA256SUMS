@@ -1,4 +1,4 @@
-8935b5b1ae4f5dd83201183391699b641c23e628e618e8b7ea54a3c41d5d6677  target/wasm32v1-none/release/account.wasm
+8b408f9d4d49e03de836a6f8ff5e97a95fc8cdac84f6afc92f11a785b85c43bf  target/wasm32v1-none/release/account.wasm
 007cbf223a6b4e12634007622c494b9b6f3d0238f47b3982d885107daff01d1e  target/wasm32v1-none/release/demo_oracle.wasm
 825bc68af308fc7ac1b9ffd17c512276eed59dbe006fd325ff60f5b42899a2a6  target/wasm32v1-none/release/guard.wasm
 52112aa28989a3aa6071965673eb43126ecd1ecd2a31ee1bdd1fdb780a64430b  target/wasm32v1-none/release/mock_comet.wasm

@@ -11,6 +11,9 @@
 //   b) wrap the account's recorded entries with buildWithDelegatesEntry
 //      (rescue_delegate attached, Void signatures, validUntil = latest + 60)
 //   c) re-simulate in enforce mode, assemble, sign as the keeper, submit, poll
+// Before c)'s submit the keeper checks the economics (economics.ts): when the
+// PUSD fee is worth less than 1.5x the simulated network fee in XLM, at the
+// oracle's prices, it does not send and logs "skipped: not worth it".
 //
 // SDK references (@stellar/stellar-sdk 17.4.0, lib/esm/): buildWithDelegatesEntry
 // base/auth.d.ts:290-314; simulateTransaction authMode rpc/server.d.ts:681-732;
@@ -33,6 +36,8 @@ import {
 import { type Chain, classic, fmt7, read, sendAndPoll, type Sent, sv, TxFailed, txLink, withFeeMargin } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors, hostMessages } from "./errors.ts";
+import { NotWorthIt, rescueWorth, type Worth } from "./economics.ts";
+import { lastPrice } from "./prices.ts";
 
 const VALID_FOR_LEDGERS = 60;
 /** guard NEEDED_SLACK_BPS (contracts/guard/src/lib.rs). */
@@ -147,7 +152,8 @@ export class Keeper {
       try {
         done.push(await this.rescue(name, u.account, u.delegate));
       } catch (e) {
-        log(`${name}: rescue FAILED: ${describeError(e, this.namer)}`);
+        if (e instanceof NotWorthIt) log(`${name}: ${e.message}`);
+        else log(`${name}: rescue FAILED: ${describeError(e, this.namer)}`);
       }
     }
     return done;
@@ -231,13 +237,37 @@ export class Keeper {
     return { quote: q, amount, fee, partial, sim: sim2, ready };
   }
 
-  /** Quote, build the delegated-auth rescue, submit. Throws with named errors. */
+  /** Network fee the prepared rescue is expected to cost, in stroops of XLM:
+   *  the inclusion fee plus the simulated resource fee (before the 20% margin,
+   *  most of which is refunded). */
+  static estimatedNetworkFee(p: Prepared): bigint {
+    return BigInt(BASE_FEE) + BigInt(p.sim.minResourceFee);
+  }
+
+  /** The fee against the network fee, at the oracle's XLM and PUSD prices. */
+  async worth(fee: bigint, networkFee: bigint): Promise<Worth> {
+    const [px, pp] = await Promise.all([
+      lastPrice(this.chain, this.st, this.me, this.st.assets.xlm!.sac),
+      lastPrice(this.chain, this.st, this.me, this.st.assets.pusd!.sac),
+    ]);
+    if (!px || !pp) throw new Error("the demo oracle has no XLM or PUSD price");
+    return rescueWorth(fee, networkFee, BigInt(px.price), BigInt(pp.price));
+  }
+
+  /** Quote, build the delegated-auth rescue, check it pays, submit. Throws
+   *  NotWorthIt when it does not pay, otherwise with named errors. */
   async rescue(name: string, account: string, delegate: string): Promise<RescueResult> {
     const { print } = this.chain;
     const guard = this.st.contracts.guard!;
     const keeperBefore = await this.pusdBalance(this.me);
     const xlmBefore = await this.read<bigint>(this.st.assets.xlm!.sac, "balance", [sv.addr(this.me)]);
-    const { ready } = await this.prepare(account, delegate);
+    const prepared = await this.prepare(account, delegate);
+    const { ready } = prepared;
+    const est = Keeper.estimatedNetworkFee(prepared);
+    const w = await this.worth(prepared.fee, est);
+    const econ = `fee ${fmt7(prepared.fee)} PUSD ($${fmt7(w.feeUsd)}) vs 1.5 x network fee ${fmt7(est)} XLM ($${fmt7(w.costUsd)} each)`;
+    if (!w.worth) throw new NotWorthIt(w, econ);
+    this.chain.log(`  worth it: ${econ}`);
 
     let sent;
     try {

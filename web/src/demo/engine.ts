@@ -26,6 +26,7 @@ import {
   mergeDeployment,
   type FillQuote,
   Keeper,
+  NotWorthIt,
   Liquidator,
   REQ,
   S7,
@@ -357,7 +358,14 @@ export class DemoRun {
       this.push("warn", `The protected loan is at HF ${fmt.hf(s.hf)}, not below the 1.05 trigger: the shared oracle moved. Nothing to rescue.`);
       return;
     }
-    const r = await this.keeper!.rescue("protected", acct, DELEGATE);
+    let r;
+    try {
+      r = await this.keeper!.rescue("protected", acct, DELEGATE);
+    } catch (e) {
+      if (!(e instanceof NotWorthIt)) throw e;
+      this.push("warn", `Keeper ${e.message}: the PUSD fee does not cover the network fee, so no keeper will send this rescue.`);
+      return;
+    }
     this.tx(
       `You rescued the protected loan: repaid ${num(r.report.repaid)} PUSD from its own reserve, HF ${fmt.hf(r.report.hf_before)} to ${fmt.hf(r.report.hf_after)}, and earned ${num(r.report.fee, 4)} PUSD.`,
       { hash: r.hash },

@@ -128,7 +128,7 @@ fn sc<T: IntoVal<Env, Val>>(env: &Env, v: T) -> ScVal {
 fn inv(contract: &Address, fname: &str, args: std::vec::Vec<ScVal>) -> SorobanAuthorizedInvocation {
     SorobanAuthorizedInvocation {
         function: SorobanAuthorizedFunction::ContractFn(InvokeContractArgs {
-            contract_address: contract.clone().try_into().unwrap(),
+            contract_address: contract.clone().into(),
             function_name: StringM::try_from(fname).unwrap().into(),
             args: args.try_into().unwrap(),
         }),
@@ -142,7 +142,7 @@ fn v2_payload(env: &Env, addr: &Address, nonce: i64, exp: u32, root: &SorobanAut
         network_id: env.ledger().network_id().to_array().into(),
         nonce,
         signature_expiration_ledger: exp,
-        address: addr.clone().try_into().unwrap(),
+        address: addr.clone().into(),
         invocation: root.clone(),
     });
     let bytes = preimage.to_xdr(Limits::none()).unwrap();
@@ -152,7 +152,7 @@ fn v2_payload(env: &Env, addr: &Address, nonce: i64, exp: u32, root: &SorobanAut
 fn v2_entry(addr: &Address, nonce: i64, exp: u32, signature: ScVal, root: SorobanAuthorizedInvocation) -> SorobanAuthorizationEntry {
     SorobanAuthorizationEntry {
         credentials: SorobanCredentials::AddressV2(SorobanAddressCredentials {
-            address: addr.clone().try_into().unwrap(),
+            address: addr.clone().into(),
             nonce,
             signature_expiration_ledger: exp,
             signature,
@@ -188,13 +188,13 @@ fn delegated_entry(w: &W, account: &Address, delegate: &Address, root: SorobanAu
     SorobanAuthorizationEntry {
         credentials: SorobanCredentials::AddressWithDelegates(SorobanAddressCredentialsWithDelegates {
             address_credentials: SorobanAddressCredentials {
-                address: account.clone().try_into().unwrap(),
+                address: account.clone().into(),
                 nonce: w.next_nonce(),
                 signature_expiration_ledger: w.exp(),
                 signature: ScVal::Void,
             },
             delegates: std::vec![SorobanDelegateSignature {
-                address: delegate.clone().try_into().unwrap(),
+                address: delegate.clone().into(),
                 signature: ScVal::Void,
                 nested_delegates: VecM::default(),
             }]

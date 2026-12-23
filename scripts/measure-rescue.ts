@@ -232,13 +232,14 @@ async function main(): Promise<void> {
     await core.setPrice(chain, st, admin, XLM, core.parse7(price));
     log(`XLM -> $${price}`);
   };
-  const sign = () => ({ custom: { [account!]: core.accountOwnerSigner(chain, owner) } });
+  // Option 2 owner auth: the owner G address authorizes the account's __check_auth (contracts/account).
+  const sign = () => ({ owners: { [account!]: owner.publicKey() } });
   try {
     await core.ensureFreshPrices(chain, st, admin, admin.publicKey());
     await setXlm("0.30");
 
     const id = `measure:${Date.now().toString(36)}`;
-    const dep = await core.deployContract(chain, owner, accountWasm, saltFor(st.runId, id), [sv.bytes(owner.rawPublicKey()), sv.addr(delegate)], "deploy measured account");
+    const dep = await core.deployContract(chain, owner, accountWasm, saltFor(st.runId, id), [sv.addr(owner.publicKey()), sv.addr(delegate)], "deploy measured account");
     account = dep.id;
     log(`account ${account}`);
     await chain.server.fundAddress(account);

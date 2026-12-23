@@ -85,10 +85,11 @@ async function checkIdle(page) {
 
   const first = await text('[data-testid="stress-first"]');
   has("stress first rescue", first, price7(DEMO_STRESS.firstRescuePrice));
-  const covered = DEMO_STRESS.rescues.findIndex((r) => r.limitedBy === "reserve") + 1;
   const count = await text('[data-testid="stress-count"]');
-  has("stress count", count, `${covered}`);
-  has("stress count", count, `+${DEMO_STRESS.rescues.length - covered} more from the leftover`);
+  has("stress count", count, `${DEMO_STRESS.sent.length}`);
+  has("stress count", count, "the last one spends the reserve");
+  const skipped = DEMO_STRESS.rescues.length - DEMO_STRESS.sent.length;
+  if (skipped > 0) has("stress count", count, `${skipped} no keeper will send`);
   const liq = await text('[data-testid="stress-liq"]');
   has("stress liquidation", liq, price7(DEMO_STRESS.liquidationPrice));
   has("stress liquidation", liq, price7(DEMO_STRESS.liquidationPriceWithout));

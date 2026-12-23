@@ -13,9 +13,9 @@
 // - Pool events, observed on testnet (ledger 6404966, tx 4b751d6d): topics
 //   ["repay", asset, from], data [amount, d_tokens_burnt]. SAC transfer:
 //   topics ["transfer", from, to, "CODE:ISSUER"], data amount.
-// - The guard emits no events. A rescue is the tx whose host function is
-//   guard.rescue(account, keeper, amount, fee); its return value is the
-//   RescueReport (contracts/guard/src/lib.rs).
+// - The guard publishes a `rescue` event for every rescue that lands
+//   (contracts/guard/src/lib.rs RescueEvent): topics ["rescue", account,
+//   keeper], data {amount, fee, hf_before, hf_after, auction_cancelled}.
 // - getEvents scans at most 10,000 ledgers per request on the providers we use;
 //   the cursor's high 32 bits are the ledger it stopped at (research/blend_liquidations.ts).
 // - Testnet RPC keeps about 7 days of ledgers (getHealth oldestLedger).
@@ -29,6 +29,7 @@ import { describeError, ErrorNamer } from "./errors.ts";
 import { HF_NO_DEBT } from "./market.ts";
 import { LOCK_TTL_LEDGERS, OracleLock } from "./oracle-lock.ts";
 import { ensureFreshPrices, lastPrice, setPrice } from "./prices.ts";
+import { NotWorthIt } from "./economics.ts";
 import { type AccountConfig, Keeper, type Report } from "./rescuer.ts";
 
 // ---------- accounts ----------
@@ -450,69 +451,58 @@ export type RescueLine = {
   keeper: string;
   repaid: bigint;
   fee: bigint;
-  feeBps: bigint;
   hfBefore: bigint;
   hfAfter: bigint;
+  /** the rescue also deleted a live liquidation auction (Blend request 9) */
+  auctionCancelled: boolean;
 };
 
 /** Ledger in a getEvents cursor (its high 32 bits). */
 const cursorLedger = (cursor: string): number => Number(BigInt(cursor.split("-")[0]!) >> 32n);
 
+/** Data of the guard's `rescue` event (contracts/guard/src/lib.rs RescueEvent; topics: "rescue", account, keeper). */
+type RescueEventData = { amount: bigint; fee: bigint; hf_before: bigint; hf_after: bigint; auction_cancelled: boolean };
+
 /**
  * Rescues of `account` from `startLedger` (clamped to what the RPC keeps) to
- * the latest ledger. Candidates are the pool's repay events for the account;
- * each candidate transaction is kept only if it invoked guard.rescue for this
- * account, and its RescueReport gives the HF before and after and the fee the
- * keeper was paid. Returns the lines and the ledger to resume from.
+ * the latest ledger, read from the guard's `rescue` events, which the guard
+ * publishes only after a rescue's post-condition holds. Topic filter
+ * ["rescue", account, "*"] ("*" matches one segment: Stellar RPC getEvents,
+ * https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getEvents).
+ * Returns the lines, newest first, and the ledger to resume from.
  */
 export async function rescueHistory(c: Chain, st: Deployment, account: string, startLedger: number): Promise<{ lines: RescueLine[]; nextLedger: number }> {
   const health = await c.server.getHealth();
   const from = Math.max(startLedger, health.oldestLedger);
   const end = health.latestLedger;
   if (from > end) return { lines: [], nextLedger: from };
-  const sym = (s: string) => xdr.ScVal.scvSymbol(s).toXDR("base64");
   const filters: rpc.Api.EventFilter[] = [
-    { type: "contract", contractIds: [st.contracts.pool!], topics: [[sym("repay"), sv.addr(st.assets.pusd!.sac).toXDR("base64"), sv.addr(account).toXDR("base64")]] },
+    { type: "contract", contractIds: [st.contracts.guard!], topics: [[xdr.ScVal.scvSymbol("rescue").toXDR("base64"), sv.addr(account).toXDR("base64"), "*"]] },
   ];
-  const hashes = new Map<string, { ledger: number; closedAt: string }>();
+  const seen = new Map<string, RescueLine>();
   let req: rpc.Server.GetEventsRequest = { startLedger: from, endLedger: end + 1, filters, limit: 200 };
   for (let page = 0; page < 40; page++) {
     const r = await c.server.getEvents(req);
-    for (const e of r.events) hashes.set(e.txHash, { ledger: e.ledger, closedAt: e.ledgerClosedAt });
+    for (const e of r.events) {
+      if (e.inSuccessfulContractCall === false) continue;
+      const d = scValToNative(e.value) as RescueEventData;
+      seen.set(e.id, {
+        hash: e.txHash,
+        ledger: e.ledger,
+        closedAt: e.ledgerClosedAt,
+        keeper: String(scValToNative(e.topic[2]!)),
+        repaid: BigInt(d.amount),
+        fee: BigInt(d.fee),
+        hfBefore: BigInt(d.hf_before),
+        hfAfter: BigInt(d.hf_after),
+        auctionCancelled: Boolean(d.auction_cancelled),
+      });
+    }
     if (!r.cursor || cursorLedger(r.cursor) >= end) break;
     req = { filters, limit: 200, cursor: r.cursor };
   }
-  const lines: RescueLine[] = [];
-  for (const [hash, at] of hashes) {
-    const line = await rescueFromTx(c, st, account, hash, at);
-    if (line) lines.push(line);
-  }
-  lines.sort((a, b) => b.ledger - a.ledger);
+  const lines = [...seen.values()].sort((a, b) => b.ledger - a.ledger);
   return { lines, nextLedger: end + 1 };
-}
-
-async function rescueFromTx(c: Chain, st: Deployment, account: string, hash: string, at: { ledger: number; closedAt: string }): Promise<RescueLine | null> {
-  const t = await c.server.getTransaction(hash);
-  if (t.status !== "SUCCESS") return null;
-  const env = t.envelopeXdr as unknown as { value: { tx: { operations: { body: { value: { hostFunction?: { type: string; value: xdr.InvokeContractArgs } } } }[] } } };
-  const hf = env.value?.tx?.operations?.[0]?.body?.value?.hostFunction;
-  if (!hf || hf.type !== "hostFunctionTypeInvokeContract") return null;
-  const ica = hf.value;
-  if (Address.fromScAddress(ica.contractAddress).toString() !== st.contracts.guard || String(ica.functionName) !== "rescue") return null;
-  const args = ica.args.map((a) => scValToNative(a) as unknown);
-  if (args[0] !== account) return null;
-  const rep = scValToNative(t.returnValue!) as Report;
-  return {
-    hash,
-    ledger: at.ledger,
-    closedAt: at.closedAt,
-    keeper: String(args[1]),
-    repaid: BigInt(rep.repaid),
-    fee: BigInt(rep.fee),
-    feeBps: BigInt(rep.fee_bps),
-    hfBefore: BigInt(rep.hf_before),
-    hfAfter: BigInt(rep.hf_after),
-  };
 }
 
 // ---------- testnet crash drill ----------
@@ -568,7 +558,8 @@ export async function crashDrill(c: Chain, st: Deployment, helper: Keypair, acco
         hash: res.hash,
       });
     } catch (e) {
-      onStep({ text: `The rescue was refused: ${describeError(e, namer)}`, kind: after.paused ? "info" : "error" });
+      if (e instanceof NotWorthIt) onStep({ text: `The keeper ${e.message}: the PUSD fee does not cover the network fee, so no keeper will send this rescue.`, kind: "warn" });
+      else onStep({ text: `The rescue was refused: ${describeError(e, namer)}`, kind: after.paused ? "info" : "error" });
     }
   } finally {
     if (p0 !== null) {

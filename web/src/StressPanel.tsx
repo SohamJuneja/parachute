@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { coveredRescues, DEMO_MARKET, fmtAmount, parseAmount, stateAt, type StressInput, type StressMarket, type StressResult, stressTest } from "@parachute/core";
+import { DEMO_MARKET, EST_RESCUE_NETWORK_FEE, fmtAmount, parseAmount, stateAt, type StressInput, type StressMarket, type StressResult, stressTest } from "@parachute/core";
 import "./stress.css";
 
 /** Longer rescue tables show their first and last rows until expanded. */
@@ -11,7 +11,7 @@ const hf7 = (v: bigint | null): string => (v === null ? "no debt" : (Number(v) /
 const amt = (v: bigint): string => fmtAmount(v, 7);
 const text = (v: bigint, dp = 7) => fmtAmount(v, dp).replace(/,/g, "");
 
-type Field = keyof StressInput;
+type Field = Exclude<keyof StressInput, "networkFeeXlm">;
 const FIELDS: { key: Field; label: string; hint: string }[] = [
   { key: "collateralXlm", label: "Collateral (XLM)", hint: "XLM supplied to Blend." },
   { key: "debtPusd", label: "Debt (PUSD)", hint: "PUSD borrowed." },
@@ -40,7 +40,8 @@ export function StressPanel(props: { initial: StressInput; market?: StressMarket
   }, [key]);
   const input = useMemo(() => parse(fields), [fields]);
   const problem = input ? check(input) : "Every field needs a number.";
-  const s = useMemo(() => (input && !problem ? stressTest(input, market) : null), [input, problem, market]);
+  const net = props.initial.networkFeeXlm;
+  const s = useMemo(() => (input && !problem ? stressTest({ ...input, networkFeeXlm: net }, market) : null), [input, problem, market, net]);
 
   return (
     <section className={`stress card${props.compact ? " compact" : ""}`} data-testid="stress">
@@ -60,7 +61,8 @@ export function StressPanel(props: { initial: StressInput; market?: StressMarket
       {problem && <p className="warn-line">{problem}</p>}
       {s && <StressOutput s={s} input={input!} currentPrice={props.currentPrice} />}
       <p className="stress-note">
-        Assumes XLM falls in 0.0000001 steps and a keeper rescues at the first price where HF is under the trigger, taking the fee our keeper names (90% of the curve's bound);
+        Assumes XLM falls in 0.0000001 steps and a keeper rescues at the first price where HF is under the trigger, taking the fee our keeper names (90% of the curve's bound), and that no keeper sends a rescue whose fee is worth less than 1.5 times its network fee
+        ({amt(props.initial.networkFeeXlm ?? EST_RESCUE_NETWORK_FEE)} XLM, what a rescue cost on testnet);
         PUSD stays at {price7(market.pusdPrice)}, interest rates stay as they are. {props.marketNote ?? ""} Pinned by unit tests and replayed on the guard and Blend contracts
         (contracts/guard/tests/rescue_auth.rs).
       </p>
@@ -69,8 +71,9 @@ export function StressPanel(props: { initial: StressInput; market?: StressMarket
 }
 
 function StressOutput({ s, input, currentPrice }: { s: StressResult; input: StressInput; currentPrice?: bigint }) {
-  const { covered, leftover } = coveredRescues(s);
-  const last = covered.at(-1);
+  const sent = s.sent;
+  const skipped = s.rescues.length - sent.length;
+  const last = sent.at(-1);
   const [all, setAll] = useState(false);
   const long = s.rescues.length > HEAD_ROWS + TAIL_ROWS + 1;
   const rows = s.rescues.map((r, i) => ({ r, i })).filter(({ i }) => all || !long || i < HEAD_ROWS || i >= s.rescues.length - TAIL_ROWS);
@@ -91,11 +94,11 @@ function StressOutput({ s, input, currentPrice }: { s: StressResult; input: Stre
           <dd data-testid="stress-first">{s.firstRescuePrice === null ? "never (no debt)" : `XLM ${price7(s.firstRescuePrice)}`}</dd>
         </div>
         <div>
-          <dt>Rescues the reserve covers</dt>
+          <dt>Rescues keepers send</dt>
           <dd data-testid="stress-count">
-            {covered.length}
-            {last?.limitedBy === "reserve" && <span className="muted">the last one cut short by the reserve</span>}
-            {leftover.length > 0 && <span className="muted">+{leftover.length} more from the leftover</span>}
+            {sent.length}
+            {last?.limitedBy === "reserve" && <span className="muted">the last one spends the reserve</span>}
+            {skipped > 0 && <span className="muted">{skipped} no keeper will send</span>}
           </dd>
         </div>
         <div>
@@ -117,7 +120,7 @@ function StressOutput({ s, input, currentPrice }: { s: StressResult; input: Stre
           <rect className="zone rescue" x={(pct(s.liquidationPrice ?? lo) * 6).toFixed(1)} y={18} width={((pct(s.firstRescuePrice ?? lo) - pct(s.liquidationPrice ?? lo)) * 6).toFixed(1)} height={18} />
           <rect className="zone safe" x={(pct(s.firstRescuePrice ?? lo) * 6).toFixed(1)} y={18} width={((100 - pct(s.firstRescuePrice ?? lo)) * 6).toFixed(1)} height={18} />
           {s.liquidationPriceWithout !== null && <line className="mark without" x1={pct(s.liquidationPriceWithout) * 6} x2={pct(s.liquidationPriceWithout) * 6} y1={12} y2={42} />}
-          {covered.map((r, i) => (
+          {sent.map((r, i) => (
             <line key={i} className="mark rescue" x1={pct(r.price) * 6} x2={pct(r.price) * 6} y1={14} y2={40} />
           ))}
           {s.liquidationPrice !== null && <line className="mark liq" x1={pct(s.liquidationPrice) * 6} x2={pct(s.liquidationPrice) * 6} y1={12} y2={42} />}
@@ -162,7 +165,7 @@ function StressOutput({ s, input, currentPrice }: { s: StressResult; input: Stre
         </thead>
         <tbody>
           {rows.map(({ r, i }) => (
-            <tr key={i} className={i >= covered.length ? "dust" : ""}>
+            <tr key={i} className={r.worthIt ? "" : "dust"}>
               <td>{i + 1}</td>
               <td>{price7(r.price)}</td>
               <td>
@@ -174,6 +177,7 @@ function StressOutput({ s, input, currentPrice }: { s: StressResult; input: Stre
               </td>
               <td title={`the curve's bound is ${amt(r.maxFee)} PUSD`}>
                 {amt(r.fee)} ({String(r.bps)} bps)
+                {!r.worthIt && <span className="limit"> no keeper will send this</span>}
               </td>
               <td>{amt(r.reserveAfter)}</td>
             </tr>
@@ -185,12 +189,13 @@ function StressOutput({ s, input, currentPrice }: { s: StressResult; input: Stre
           {all ? "Show fewer" : `Show all ${s.rescues.length} rescues`}
         </button>
       )}
-      {leftover.length > 0 && (
+      {skipped > 0 && (
         <p className="stress-note">
-          Grey rows: once the reserve cuts a rescue short, the guard still accepts rescues of what is left and our keeper, with no minimum fee, sends them. "cap" and
-          "reserve" mark a rescue held below what the target asks for.
+          Grey rows: the fee is worth less than 1.5 times the rescue's network fee at that XLM price, so no keeper will send this and the loan stays as it was. The next row,
+          if any, is the highest lower price where the fee rate pays.
         </p>
       )}
+      <p className="stress-note">"cap" and "reserve" mark a rescue held below what the target asks for; the keeper then sends the most the guard accepts.</p>
     </>
   );
 }
