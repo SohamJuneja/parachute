@@ -8,10 +8,14 @@
 // the protected account), to $0.225 (the liquidator opens the twin's auction)
 // and back to $0.30, and the script prints both accounts' equity.
 //
+// In full mode the realised numbers (tx hashes, k at the fill, both equity
+// changes) are written to docs/evidence.json, which the web banner reads.
+//
 // The oracle is shared with every other run (the web demo included), so the
 // run takes its lock first (LOCK_TTL_LEDGERS), renews it before each price
 // step and releases it at the end, also on failure (packages/core/src/oracle-lock.ts).
 
+import { writeFileSync } from "node:fs";
 import type { Keypair } from "@stellar/stellar-sdk";
 import { LOCK_TTL_LEDGERS, OracleLock } from "../packages/core/src/index.ts";
 import { type AuctionData, quoteFill, firstProfitable, usd } from "../keeper/src/auction.ts";
@@ -247,6 +251,16 @@ async function main(): Promise<void> {
     console.log(`\n  rescue fee paid by the protected account: ${fmt7(rescue.report.fee)} PUSD (${rescue.report.fee_bps} bps), repaid ${fmt7(rescue.report.repaid)} PUSD`);
     if (filled) {
       printFill(filled);
+      writeEvidence(st, {
+        protectedAccount: prot.account,
+        twinAccount: twin.account,
+        rescue: rescue.hash,
+        rescueFee: rescue.report.fee,
+        auction: created.hash,
+        fill: filled,
+        protectedChange: now.protected.equity - start.protected.equity,
+        twinChange: now.twin.equity - start.twin.equity,
+      });
     }
     console.log(`\nelapsed ${elapsed()} (before releasing the lock)`);
     if (!FULL) {
@@ -256,6 +270,37 @@ async function main(): Promise<void> {
       );
     }
   }
+}
+
+// docs/evidence.json: the realised numbers of the last full run, read by the web
+// banner. Amounts are equity changes at XLM $0.30, formatted and with 7 decimals.
+function writeEvidence(
+  st: NonNullable<ReturnType<typeof loadState>>,
+  e: { protectedAccount: string; twinAccount: string; rescue: string; rescueFee: bigint; auction: string; fill: Filled; protectedChange: bigint; twinChange: bigint },
+): void {
+  const tx = (hash: string) => ({ hash, url: txLink(hash) });
+  const amount = (v: bigint) => ({ usd: usd(v), value: fmt7(v) });
+  const out = {
+    date: new Date().toISOString(),
+    network: "testnet",
+    runId: st.runId,
+    contracts: {
+      pool: st.contracts.pool,
+      guard: st.contracts.guard,
+      rescue_delegate: st.contracts.rescue_delegate,
+      demo_oracle: st.contracts.demo_oracle,
+      backstop: st.contracts.backstop,
+    },
+    accounts: { protected: e.protectedAccount, twin: e.twinAccount },
+    txs: { rescue: tx(e.rescue), auction: tx(e.auction), fill: tx(e.fill.hash) },
+    k: e.fill.k,
+    fillLedger: e.fill.ledger,
+    protectedChange: amount(e.protectedChange),
+    twinChange: amount(e.twinChange),
+    rescueFeePusd: fmt7(e.rescueFee),
+  };
+  writeFileSync(new URL("../docs/evidence.json", import.meta.url), JSON.stringify(out, null, 2) + "\n");
+  say("wrote docs/evidence.json");
 }
 
 main().catch((e) => {

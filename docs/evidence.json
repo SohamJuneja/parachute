@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-23T18:10:15.172Z",
+  "network": "testnet",
+  "runId": "b14c9ab0a65802d7",
+  "contracts": {
+    "pool": "CACDXIP2BCCS427G3SXMBB62B376U3GR56BVQHAOR7UDV2G57W43B4B7",
+    "guard": "CCZCQITGWBLNL5ZALC4465T4WBEDWLZGNB5VXESJ72FVPUHSHW43T5CA",
+    "rescue_delegate": "CCG7BSTLRKPDXZJLC4JYIMLZYZAUYMMRFCOQ6D2FALWHE4Z7GHYTFGWX",
+    "demo_oracle": "CATPOASQ7I6VVQ4WMOCV56LKQ5UF72SWUGRZITNXNAK62KBGLB3NR5O6",
+    "backstop": "CBILNYNY4BCULF4YVKYWNI3S3L4234CXXXXVAJQDXOEKFZUCRZN7GTJS"
+  },
+  "accounts": {
+    "protected": "CC4QG74Y4XBPRYVMKKNHOTQMYQ7SSQ55EDDZ57DTPCQZAE7YOYOFYDPD",
+    "twin": "CB6RZB72RGRGR3HM4KAM7DX6FN46UJQWDAXPR6C3ZFRZSRE75LHKRI25"
+  },
+  "txs": {
+    "rescue": {
+      "hash": "4b751d6d219e9bd4b9911dc7358e332da297071a81c79171f5db03a5a1344b79",
+      "url": "https://stellar.expert/explorer/testnet/tx/4b751d6d219e9bd4b9911dc7358e332da297071a81c79171f5db03a5a1344b79"
+    },
+    "auction": {
+      "hash": "192ac51ced530a949c977ddd22439ddb0f85c156e248f15d5789773457fe7cdc",
+      "url": "https://stellar.expert/explorer/testnet/tx/192ac51ced530a949c977ddd22439ddb0f85c156e248f15d5789773457fe7cdc"
+    },
+    "fill": {
+      "hash": "99602d4dd8e48b3ad299769842e30715fd140c8917d804da1bf29485f8fac73a",
+      "url": "https://stellar.expert/explorer/testnet/tx/99602d4dd8e48b3ad299769842e30715fd140c8917d804da1bf29485f8fac73a"
+    }
+  },
+  "k": 176,
+  "fillLedger": 6405149,
+  "protectedChange": {
+    "usd": "-$2.20",
+    "value": "-2.1957291"
+  },
+  "twinChange": {
+    "usd": "-$368.44",
+    "value": "-368.4370367"
+  },
+  "rescueFeePusd": "2.1953055"
+}

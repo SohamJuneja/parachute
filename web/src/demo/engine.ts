@@ -58,6 +58,7 @@ import {
 } from "@parachute/core";
 import { Keypair, Networks } from "@stellar/stellar-sdk";
 import deploymentJson from "../../../deployments/testnet.json";
+import evidence from "../../../docs/evidence.json";
 
 // The static infra file only (deployments/testnet.json); per-run state never reaches the web build.
 export const st: Deployment = mergeDeployment(deploymentJson as StaticDeployment);
@@ -68,10 +69,15 @@ const GUARD = st.contracts.guard!;
 const DELEGATE = st.contracts.rescue_delegate!;
 
 export const EXPLORER = "https://stellar.expert/explorer/testnet";
+// The realised numbers of the last `npm run demo:full`, which writes docs/evidence.json.
+// `current` is false if that run used an earlier pool than the one this page drives.
 export const FULL_RUN = {
-  change: "-$368.44",
-  k: 176,
-  hash: "8d14cf8abfde26d3aedd43a1edfef9ad537b27e5df4a15cab010a0c4dab3c55d",
+  change: evidence.twinChange.usd,
+  protectedChange: evidence.protectedChange.usd,
+  k: evidence.k,
+  fillUrl: evidence.txs.fill.url,
+  date: evidence.date.slice(0, 10),
+  current: evidence.contracts.pool === POOL,
 };
 
 // Guard registration for the protected account (as the CLI demo uses).

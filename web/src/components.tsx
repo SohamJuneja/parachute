@@ -199,8 +199,9 @@ export function ResultBanner({ s }: { s: DemoState }) {
           <p className="muted">No auction was open on this run, so there is nothing to project.</p>
         )}
         <p className="realised">
-          Realised in our full run: {FULL_RUN.change} (k = {FULL_RUN.k}){" "}
-          <a href={`${EXPLORER}/tx/${FULL_RUN.hash}`} target="_blank" rel="noreferrer">
+          Realised in our full run: {FULL_RUN.change} (k = {FULL_RUN.k}
+          {FULL_RUN.current ? "" : ", on an earlier deployment"}){" "}
+          <a href={FULL_RUN.fillUrl} target="_blank" rel="noreferrer" data-testid="fill-link">
             fill tx
           </a>
         </p>
@@ -250,7 +251,7 @@ export function Footnote() {
         <li>PUSD is a testnet asset that stands in for USDC.</li>
         <li>
           The unprotected fill is projected in the browser with the same auction mirror the CLI uses; a real fill needs about 15 minutes of ledgers.{" "}
-          <a href={`${EXPLORER}/tx/${FULL_RUN.hash}`} target="_blank" rel="noreferrer">
+          <a href={FULL_RUN.fillUrl} target="_blank" rel="noreferrer">
             Our full run filled one for real.
           </a>
         </li>

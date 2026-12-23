@@ -12,8 +12,9 @@
 // docs/screenshot-final.png at 1366 px wide. Exits non-zero if a run fails or
 // the console shows an error.
 //
-// Environment: E2E_PORT (default 4173) for the preview server, so several
-// instances can run side by side; E2E_SCREENSHOT to save the screenshot
+// Environment: E2E_URL to test a deployed site (for example the live GitHub
+// Pages URL) instead of serving web/dist; E2E_PORT (default 4173) for the
+// local preview server, so several instances can run side by side; E2E_SCREENSHOT to save the screenshot
 // elsewhere; E2E_REPORT to write the full report as JSON; CHROME_PATH.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -32,11 +33,15 @@ const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Applic
 const RUN_TIMEOUT_MS = 15 * 60 * 1000;
 const PORT = Number(process.env.E2E_PORT ?? 4173);
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error(`E2E_PORT must be a port number, got "${process.env.E2E_PORT}"`);
-const SCREENSHOT = process.env.E2E_SCREENSHOT ?? join(ROOT, "docs", "screenshot-final.png");
+// Relative paths are taken from where npm was run (INIT_CWD), not from web/,
+// which is the working directory of `npm run e2e -w web`.
+const fromCaller = (p) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
+const SCREENSHOT = process.env.E2E_SCREENSHOT ? fromCaller(process.env.E2E_SCREENSHOT) : join(ROOT, "docs", "screenshot-final.png");
 
-const server = await preview({ root: WEB, preview: { port: PORT, strictPort: true } });
-const url = server.resolvedUrls.local[0];
-console.log(`serving ${url}`);
+// With E2E_URL there is no local server: the page under test is the deployed one.
+const server = process.env.E2E_URL ? null : await preview({ root: WEB, preview: { port: PORT, strictPort: true } });
+const url = process.env.E2E_URL ?? server.resolvedUrls.local[0];
+console.log(server ? `serving ${url}` : `testing deployed site ${url}`);
 
 // Each instance gets its own fresh Chrome profile, and a launch that dies at
 // start-up (seen when two instances start Chrome at the same moment) is tried
@@ -132,12 +137,12 @@ try {
 } finally {
   // Never leave a headless Chrome running a half-finished demo (it would keep the oracle lock).
   await browser.close().catch(() => browser.process()?.kill("SIGKILL"));
-  await new Promise((r) => server.httpServer.close(r));
+  if (server) await new Promise((r) => server.httpServer.close(r));
   rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
 }
 
 const outJson = process.env.E2E_REPORT;
-if (outJson) writeFileSync(outJson, JSON.stringify(report, null, 2));
+if (outJson) writeFileSync(fromCaller(outJson), JSON.stringify(report, null, 2));
 for (const r of report.runs) {
   console.log(`\n=== run ${r.run}: ${r.status}, ${r.seconds.toFixed(1)} s`);
   for (const l of r.log) console.log(`  [${l.kind}] ${l.text}${l.tx ? `  ${l.tx}` : ""}`);
