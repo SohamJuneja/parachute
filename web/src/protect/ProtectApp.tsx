@@ -11,8 +11,11 @@ import {
   type Settings,
   settingsProblems,
   S7,
+  type StressInput,
+  stressTest,
 } from "@parachute/core";
 import { EventLog, Gauge } from "../components.tsx";
+import { StressPanel } from "../StressPanel.tsx";
 import { EXPLORER, type ProtectSession, type ProtectState, short, stageOf, st } from "./session.ts";
 
 const DEMO_URL = import.meta.env.BASE_URL;
@@ -84,7 +87,7 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
         {stage === "open" && s.loan && <OpenLoan loan={s.loan} session={session} busy={s.busy !== null} />}
         {stage === "protect" && s.loan && (
           <Panel title="Set protection" testid="step-protect">
-            <SettingsForm loan={s.loan} busy={s.busy !== null} onSubmit={(v) => void session.register(v)} submitLabel="Review: turn on protection" />
+            <SettingsWithStress loan={s.loan} busy={s.busy !== null} onSubmit={(v) => void session.register(v)} submitLabel="Review: turn on protection" />
           </Panel>
         )}
         {stage === "dashboard" && s.loan && <Dashboard s={s} loan={s.loan} session={session} txUrl={txUrl} />}
@@ -291,12 +294,30 @@ function OpenLoan({ loan, session, busy }: { loan: Loan; session: ProtectSession
   );
 }
 
-/** Repay that takes HF from `trigger` back to `target`: HF = K / debt, so debt * (1 - trigger / target). */
-function rescueAtTrigger(debt: bigint, trigger: bigint, target: bigint): bigint {
-  return debt - (debt * trigger) / target;
+const stressInput = (loan: Loan, v: Settings): StressInput => ({ collateralXlm: loan.collateralXlm, debtPusd: loan.debtPusd, reservePusd: loan.reservePusd, ...v });
+
+/** The settings form with the stress test under it, fed by the loan and whatever the form holds now. */
+function SettingsWithStress(props: { loan: Loan; busy: boolean; onSubmit: (s: Settings) => void; submitLabel: string; initial?: Settings }) {
+  const [v, setV] = useState<Settings | null>(null);
+  const shown = v ?? props.initial ?? null;
+  return (
+    <>
+      <SettingsForm {...props} onValues={setV} />
+      {shown && (
+        <StressPanel
+          compact
+          title="Stress test for these settings"
+          initial={stressInput(props.loan, shown)}
+          market={props.loan.market}
+          currentPrice={props.loan.market.xlmPrice}
+          marketNote="Uses this pool's live factors and interest rates, and the amounts above."
+        />
+      )}
+    </>
+  );
 }
 
-function SettingsForm(props: { loan: Loan; busy: boolean; onSubmit: (s: Settings) => void; submitLabel: string; initial?: Settings }) {
+function SettingsForm(props: { loan: Loan; busy: boolean; onSubmit: (s: Settings) => void; submitLabel: string; initial?: Settings; onValues?: (v: Settings) => void }) {
   const { loan } = props;
   const init = props.initial ?? { trigger: DEFAULTS.trigger, target: DEFAULTS.target, cap: ((loan.debtPusd * 3n) / 10n / S7) * S7 || 100n * S7 };
   const [trigger, setTrigger] = useState(HF_TEXT(init.trigger));
@@ -304,8 +325,11 @@ function SettingsForm(props: { loan: Loan; busy: boolean; onSubmit: (s: Settings
   const [cap, setCap] = useState(fmtAmount(init.cap, 0).replace(/,/g, ""));
   const v = { trigger: parseAmount(trigger) ?? 0n, target: parseAmount(target) ?? 0n, cap: parseAmount(cap) ?? 0n };
   const problems = settingsProblems(v);
-  const firstRescue = v.target > v.trigger ? rescueAtTrigger(loan.debtPusd, v.trigger, v.target) : 0n;
-  const repaid = firstRescue < v.cap ? firstRescue : v.cap;
+  const vKey = `${v.trigger}/${v.target}/${v.cap}`;
+  useEffect(() => props.onValues?.(v), [vKey]);
+  // The first rescue exactly as the guard would size it (packages/core/src/stress.ts).
+  const first = problems.length === 0 && loan.debtPusd > 0n ? (stressTest(stressInput(loan, v), loan.market).rescues[0] ?? null) : null;
+  const reserveShort = first !== null && first.amount < v.cap && first.hfAfter !== null && first.hfAfter < v.target;
   return (
     <div className="settings">
       <div className="fields">
@@ -328,12 +352,16 @@ function SettingsForm(props: { loan: Loan; busy: boolean; onSubmit: (s: Settings
         </label>
       </div>
       <p className="reserve-line" data-testid="reserve-line">
-        Reserve: <strong>{fmtAmount(loan.reservePusd)} PUSD</strong> in your account. Rescues and their keeper fee are paid from it. With this debt ({fmtAmount(loan.debtPusd)}{" "}
-        PUSD), a rescue at the trigger repays about {fmtAmount(repaid)} PUSD{firstRescue > v.cap && v.cap > 0n ? " (held to the cap)" : ""}, plus a fee of 0.25% of that.
+        Reserve: <strong>{fmtAmount(loan.reservePusd)} PUSD</strong> in your account. Rescues and their keeper fee are paid from it.
+        {first && (
+          <>
+            {" "}
+            With this debt ({fmtAmount(loan.debtPusd)} PUSD), the first rescue fires below XLM ${fmtAmount(first.price, 7)} and repays {fmtAmount(first.amount, 7)} PUSD
+            {first.amount === v.cap ? " (held to the cap)" : ""}, plus a {fmtAmount(first.fee, 7)} PUSD fee.
+          </>
+        )}
       </p>
-      {loan.reservePusd < repaid && (
-        <p className="warn-line">Your reserve is below one full rescue. A rescue can only spend what the reserve holds, so it would repay less.</p>
-      )}
+      {reserveShort && <p className="warn-line">Your reserve is below one full rescue. A rescue can only spend what the reserve holds, so it would repay less.</p>}
       {problems.map((p) => (
         <p className="warn-line" key={p}>
           {p}
@@ -411,7 +439,7 @@ function Dashboard({ s, loan, session, txUrl }: { s: ProtectState; loan: Loan; s
           </button>
         </div>
         {editing && (
-          <SettingsForm loan={loan} busy={busy} initial={cfg} onSubmit={(v) => void session.register(v)} submitLabel="Review: change settings" />
+          <SettingsWithStress loan={loan} busy={busy} initial={cfg} onSubmit={(v) => void session.register(v)} submitLabel="Review: change settings" />
         )}
         <div className="money">
           <div className="field-row">

@@ -30,7 +30,7 @@ import {
   TransactionBuilder,
   type xdr,
 } from "@stellar/stellar-sdk";
-import { type Chain, classic, fmt7, read, sendAndPoll, type Sent, sv, TxFailed, txLink } from "./chain.ts";
+import { type Chain, classic, fmt7, read, sendAndPoll, type Sent, sv, TxFailed, txLink, withFeeMargin } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors, hostMessages } from "./errors.ts";
 
@@ -226,7 +226,7 @@ export class Keeper {
     const sim2 = await server.simulateTransaction(tx2, undefined, "enforce");
     if (rpc.Api.isSimulationError(sim2)) throw this.simFailure("enforce simulation", sim2);
     if (!rpc.Api.isSimulationSuccess(sim2)) throw new Error("enforce simulation: needs restore");
-    const ready = rpc.assembleTransaction(tx2, sim2).build();
+    const ready = rpc.assembleTransaction(tx2, withFeeMargin(sim2)).build();
     ready.sign(this.kp);
     return { quote: q, amount, fee, partial, sim: sim2, ready };
   }

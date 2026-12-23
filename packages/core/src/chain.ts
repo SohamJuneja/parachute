@@ -455,7 +455,27 @@ export async function prepareOp(c: Chain, source: string, op: xdr.Operation, lab
     if (!rpc.Api.isSimulationSuccess(sim2)) throw new Error(`${label}: enforce-mode simulation needs restore`);
     finalSim = sim2;
   }
-  return rpc.assembleTransaction(finalTx, finalSim).build();
+  return rpc.assembleTransaction(finalTx, withFeeMargin(finalSim)).build();
+}
+
+/** Extra resource fee on top of the simulated one, in percent. */
+export const RESOURCE_FEE_MARGIN_PCT = 20n;
+
+/**
+ * Raises the simulated resource fee by RESOURCE_FEE_MARGIN_PCT before the
+ * transaction is assembled. The network refunds the unused refundable part, so
+ * this costs nothing when the simulation was exact. Without it a transaction
+ * whose rent grows between simulation and inclusion (a TTL extension on a shared
+ * entry, for example) fails with invokeHostFunctionInsufficientRefundableFee, as
+ * one keeper rescue did on testnet (tx 7c0640c0, 2026-12-24). The builder adds
+ * the soroban data's resource fee to the transaction fee
+ * (@stellar/stellar-sdk lib/esm/base/transaction_builder.js:799).
+ */
+export function withFeeMargin<T extends rpc.Api.SimulateTransactionSuccessResponse>(sim: T): T {
+  const fee = BigInt(sim.minResourceFee);
+  const bumped = fee + (fee * RESOURCE_FEE_MARGIN_PCT + 99n) / 100n;
+  sim.transactionData.setResourceFee(bumped.toString());
+  return { ...sim, minResourceFee: bumped.toString() };
 }
 
 /** prepareOp, signed by the source, submitted and polled. */

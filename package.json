@@ -17,7 +17,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p web/tsconfig.json",
     "keeper": "node keeper/src/keeper.ts",
     "ledger-time": "node scripts/ledger-time.ts",
-    "test": "node --test packages/core/src/auction.test.ts packages/core/src/errors.test.ts packages/core/src/protect.test.ts",
+    "test": "node --test packages/core/src/auction.test.ts packages/core/src/errors.test.ts packages/core/src/protect.test.ts packages/core/src/stress.test.ts packages/core/src/liquidation-stats.test.ts",
     "liquidator": "node keeper/src/liquidator.ts",
     "demo": "node scripts/demo.ts",
     "demo:full": "node scripts/demo.ts --full",

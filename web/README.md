@@ -6,7 +6,7 @@ A static page that runs the whole crash-and-recover demo in the browser, on Stel
 npm install
 npm run web:dev       # http://localhost:5173/parachute/
 npm run web:build     # static site in web/dist
-npm run web:e2e       # build first; runs the flow twice in local Chrome, saves docs/screenshot-final.png
+npm run web:e2e       # build first; checks the idle page, runs the flow twice in local Chrome; saves docs/screenshot-idle.png, screenshot-stress.png, screenshot-final.png
 npm run web:e2e:protect  # build first; runs /protect end to end with a test key, saves docs/screenshot-protect.png
 ```
 
@@ -15,6 +15,9 @@ npm run web:e2e:protect  # build first; runs /protect end to end with a test key
 - The rescue, health, equity, price and auction-mirror code is `packages/core`, the same code the CLI (`keeper/`, `scripts/`) runs.
 - The demo oracle is shared by every visitor, so a run takes the oracle's lock (40 ledgers, about 200 s) once its keys are funded, renews it before each step and releases it at the end or when a step fails. While the lock is held only its holder can set prices. A second visitor sees "Another visitor is running the crash, about Ns left", the page polls every 5 s and starts by itself when the lock frees. A tab closed mid-run frees the oracle when its lock expires, within 40 ledgers. The lock has no queue: with several visitors waiting, the first to poll after a release goes next.
 - Transient RPC failures (timeouts, rate limits, TRY_AGAIN_LATER, a transaction not yet found while polling) are retried up to 3 times with backoff and shown in the event log; contract errors are never retried and are shown by name.
+- Before any run the page shows the last recorded full run from `docs/evidence.json` in the cards ("Recorded run, <date>": both equity changes, XLM held, debt, reserve, the rescue, auction and fill tx links). "Run it yourself" clears them and plays live.
+- "Why this matters" is computed at build time from `research/blend_mainnet_liquidations.csv` (a Vite virtual module, `virtual:research`, in `vite.config.ts`; the numbers come from `packages/core/src/liquidation-stats.ts`, tested against `research/README.md`).
+- The stress test (also under the settings on `/protect`) walks XLM down rescue by rescue with the guard's and Blend's integer math (`packages/core/src/stress.ts`): the price of the first rescue, how many rescues the reserve covers, the price where Blend could liquidate with and without Parachute, and each rescue's fee. `stress.test.ts` pins the demo loan's numbers and `contracts/guard/tests/rescue_auth.rs` replays them on the guard and the Blend pool wasm.
 - The unprotected loan's fill is projected with the auction mirror; `npm run demo:full` performs a real one (about 17 minutes) and writes its tx hashes, k at the fill and both equity changes to `docs/evidence.json`. The "Realised in our full run" line and its fill link are read from that file at build time, and say "on an earlier deployment" if its pool is not the current one.
 - `e2e/run.mjs` uses `puppeteer-core` with the installed Chrome (`CHROME_PATH` to override). `E2E_URL` tests a deployed site instead of serving `web/dist` (for example `E2E_URL=https://sohamjuneja.github.io/parachute/`). `E2E_PORT` (default 4173) lets several local instances run side by side; `E2E_SCREENSHOT` and `E2E_REPORT` choose where the screenshot and the JSON report go.
 

@@ -1,0 +1,207 @@
+/* Stress test panel, shared by the demo page and /protect. */
+.stress {
+  margin-top: 18px;
+}
+.stress header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.stress-fields {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.stress.compact .stress-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.stress-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.stress-field > span {
+  color: var(--muted);
+}
+.stress-field small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.stress-field input {
+  font: 14px var(--mono);
+  color: var(--text);
+  background: #0e1115;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 9px;
+  min-width: 0;
+}
+.stress-field input:focus {
+  outline: 1px solid var(--accent);
+}
+.stress-out {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 6px 0 12px;
+}
+.stress.compact .stress-out {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.stress-out dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.stress-out dd {
+  margin: 2px 0 0;
+  font: 15px var(--mono);
+}
+.stress-out .muted {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ladder svg {
+  width: 100%;
+  height: 48px;
+  display: block;
+}
+.ladder p.axis {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+.ladder .zone.safe {
+  fill: color-mix(in srgb, var(--green) 22%, transparent);
+}
+.ladder .zone.rescue {
+  fill: color-mix(in srgb, var(--amber) 26%, transparent);
+}
+.ladder .zone.liq {
+  fill: color-mix(in srgb, var(--red) 28%, transparent);
+}
+.ladder .mark {
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.ladder .mark.rescue {
+  stroke: var(--amber);
+}
+.ladder .mark.liq {
+  stroke: var(--red);
+}
+.ladder .mark.without {
+  stroke: var(--muted);
+  stroke-dasharray: 3 3;
+}
+.ladder .cursor {
+  fill: var(--accent);
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.ladder input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+  margin: 4px 0 2px;
+}
+.ladder .legend {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 2px 0;
+}
+.ladder .legend .k {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin: 0 4px 0 10px;
+  vertical-align: -1px;
+}
+.ladder .legend .k:first-child {
+  margin-left: 0;
+}
+.ladder .legend .k.safe {
+  background: color-mix(in srgb, var(--green) 45%, transparent);
+}
+.ladder .legend .k.rescue {
+  background: var(--amber);
+}
+.ladder .legend .k.liq {
+  background: var(--red);
+}
+.ladder .legend .k.without {
+  border: 1px dashed var(--muted);
+}
+.ladder .at {
+  margin: 8px 0 4px;
+  font-size: 14px;
+}
+.stress-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 13px var(--mono);
+  margin-top: 10px;
+}
+.stress-table th {
+  text-align: left;
+  font: 12px var(--sans, inherit);
+  color: var(--muted);
+  font-weight: normal;
+  border-bottom: 1px solid var(--line);
+  padding: 4px 6px;
+}
+.stress-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+}
+.stress-table tr.dust td {
+  color: var(--muted);
+}
+.stress-note {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 8px 0 0;
+}
+@media (max-width: 1100px) {
+  .stress-fields {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .stress-out {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .stress-fields,
+  .stress-out {
+    grid-template-columns: 1fr 1fr;
+  }
+  .stress-table {
+    font-size: 11px;
+  }
+}
+.stress-table .limit {
+  font: 11px var(--sans);
+  color: var(--amber);
+}
+.stress-more {
+  margin-top: 6px;
+  font: 12px var(--sans);
+  color: var(--accent);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+/* The panel's own text runs the full width, also inside /protect's narrower cards. */
+.card.stress p {
+  max-width: none;
+}

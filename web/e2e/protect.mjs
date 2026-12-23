@@ -30,6 +30,7 @@ const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Applic
 const PORT = Number(process.env.E2E_PORT ?? 4174);
 const fromCaller = (p) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
 const SCREENSHOT = process.env.E2E_SCREENSHOT ? fromCaller(process.env.E2E_SCREENSHOT) : join(ROOT, "docs", "screenshot-protect.png");
+const STRESS_SHOT = process.env.E2E_STRESS_SCREENSHOT ? fromCaller(process.env.E2E_STRESS_SCREENSHOT) : join(ROOT, "docs", "screenshot-protect-stress.png");
 const STEP_TIMEOUT = 3 * 60_000;
 // The drill may wait for another visitor's oracle lock (up to about 200 s) and then runs about 8 transactions.
 const DRILL_TIMEOUT = 10 * 60_000;
@@ -157,6 +158,19 @@ try {
   await setInput("trigger", "1.05");
   await setInput("target", "1.15");
   await setInput("cap", "500");
+  // The stress panel under the form follows it, with the loan's amounts and the pool's live rates.
+  await until(
+    "stress panel follows the settings",
+    () => {
+      const v = (k) => document.querySelector(`[data-testid="stress-${k}"]`)?.value;
+      return v("trigger") === "1.05" && v("target") === "1.15" && v("cap") === "500" && /XLM \$0\.\d+/.test(document.querySelector('[data-testid="stress-first"]')?.textContent ?? "");
+    },
+    20_000,
+  );
+  report.stress = await page.$eval('[data-testid="stress"]', (el) => el.innerText);
+  const stressPanel = await page.$('[data-testid="stress"]');
+  await stressPanel.screenshot({ path: STRESS_SHOT });
+  console.log(`[${secs()}] stress panel: ${(await text("stress-first")).trim()}; ${(await text("stress-liq")).trim()} (${STRESS_SHOT})`);
   await signed("turn on protection", "settings-submit", ["Parachute guard.register", "trigger 1.050, target 1.150, cap 500 PUSD"]);
   await until("dashboard", () => document.body.dataset.stage === "dashboard");
   const opened = { hfAtOpen: hfOpen, status: await text("protection-status"), hf: await text("hf-value"), collateral: await text("collateral-value"), debt: await text("debt-value"), reserve: await text("reserve-value") };

@@ -63,16 +63,20 @@ export function AccountCard(props: {
   account: string | null;
   note: ReactNode;
   projection?: { k: number; xlmHeld: bigint; equity: bigint } | null;
+  /** the recorded full run, shown before any live run */
+  recorded?: { tag: ReactNode; change: string; bad: boolean; links: { label: string; url: string }[] };
 }) {
   const { card } = props;
   const hf = card ? hfNum(card.hf) : null;
-  const tone = hf === null || hf > 1000 ? "" : hfClass(hf);
+  // A recorded loss (the liquidated twin, healthy again after its fill) reads as red, whatever its HF now.
+  const tone = props.recorded?.bad ? "red" : hf === null || hf > 1000 ? "" : hfClass(hf);
   return (
     <section className={`card ${tone}`} data-testid={`card-${props.title.toLowerCase()}`}>
       <header>
         <h2>{props.title}</h2>
         <span className="sub">{props.subtitle}</span>
       </header>
+      {props.recorded && props.recorded.tag}
       <Gauge hf={hf} />
       <dl className="stats">
         <div>
@@ -93,6 +97,16 @@ export function AccountCard(props: {
         </div>
       </dl>
       <p className="note">{props.note}</p>
+      {props.recorded && (
+        <p className="recorded-line" data-testid={`recorded-${props.title.toLowerCase()}`}>
+          Equity change <strong className={props.recorded.bad ? "red" : "green"}>{props.recorded.change}</strong>
+          {props.recorded.links.map((l) => (
+            <a key={l.label} href={l.url} target="_blank" rel="noreferrer">
+              {l.label}
+            </a>
+          ))}
+        </p>
+      )}
       {props.projection && (
         <p className="projected">
           <span className="tag">projection</span> filled at k = {props.projection.k}: {fmt.num(props.projection.xlmHeld)} XLM, equity {fmt.usd(props.projection.equity)}
@@ -166,7 +180,15 @@ export function ResultBanner({ s }: { s: DemoState }) {
   if (!r) {
     return (
       <section className="result pending" data-testid="result">
-        <p>Run the crash to see what each loan has left when XLM comes back to $0.30.</p>
+        <p>
+          Recorded run, {FULL_RUN.date}: back at $0.30 the protected loan is down <strong>{FULL_RUN.protectedChange}</strong> (the rescue fee) and the unprotected one{" "}
+          <strong className="red">{FULL_RUN.change}</strong>, realised when a liquidator filled its auction at k = {FULL_RUN.k}
+          {FULL_RUN.current ? "" : " on an earlier deployment"}.{" "}
+          <a href={FULL_RUN.fillUrl} target="_blank" rel="noreferrer" data-testid="fill-link">
+            fill tx
+          </a>
+          . A live run projects the unprotected fill instead of waiting about 15 minutes for one.
+        </p>
       </section>
     );
   }

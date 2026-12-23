@@ -96,3 +96,12 @@ test("readback names the call, its arguments and the contracts", () => {
   const repay = readback(build(repayPlan(st, owner, account, 100_0000000n)), st, names);
   assert.match(repay.calls.join("\n"), /Blend pool\.submit for your account: repay 100 PUSD/);
 });
+
+test("withFeeMargin raises the simulated resource fee by 20%, rounded up", async () => {
+  const { SorobanDataBuilder } = await import("@stellar/stellar-sdk");
+  const { withFeeMargin } = await import("./chain.ts");
+  const sim = { minResourceFee: "66192", transactionData: new SorobanDataBuilder().setResourceFee("66192") } as unknown as Parameters<typeof withFeeMargin>[0];
+  const out = withFeeMargin(sim);
+  assert.equal(out.minResourceFee, "79431");
+  assert.equal(out.transactionData.build().resourceFee.toString(), "79431");
+});

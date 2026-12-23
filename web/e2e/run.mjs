@@ -16,13 +16,23 @@
 // Pages URL) instead of serving web/dist; E2E_PORT (default 4173) for the
 // local preview server, so several instances can run side by side; E2E_SCREENSHOT to save the screenshot
 // elsewhere; E2E_REPORT to write the full report as JSON; CHROME_PATH.
+//
+// Before the first run it checks the idle page: both cards show the recorded run
+// from docs/evidence.json, "Why this matters" shows the numbers computed from
+// research/blend_mainnet_liquidations.csv, "How it works" is there, and the stress
+// panel shows the levels packages/core/src/stress.ts gives for the demo loan, and
+// follows its price slider. It saves docs/screenshot-idle.png and
+// docs/screenshot-stress.png (E2E_IDLE_SCREENSHOT, E2E_STRESS_SCREENSHOT), then
+// checks that pressing the button clears the recorded cards.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { preview } from "vite";
+import { liquidationStats } from "../../packages/core/src/liquidation-stats.ts";
+import { stressTest } from "../../packages/core/src/stress.ts";
 
 const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = resolve(WEB, "..");
@@ -37,6 +47,75 @@ if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error(`E2E_PO
 // which is the working directory of `npm run e2e -w web`.
 const fromCaller = (p) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
 const SCREENSHOT = process.env.E2E_SCREENSHOT ? fromCaller(process.env.E2E_SCREENSHOT) : join(ROOT, "docs", "screenshot-final.png");
+const IDLE_SHOT = process.env.E2E_IDLE_SCREENSHOT ? fromCaller(process.env.E2E_IDLE_SCREENSHOT) : join(ROOT, "docs", "screenshot-idle.png");
+const STRESS_SHOT = process.env.E2E_STRESS_SCREENSHOT ? fromCaller(process.env.E2E_STRESS_SCREENSHOT) : join(ROOT, "docs", "screenshot-stress.png");
+const EVIDENCE = JSON.parse(readFileSync(join(ROOT, "docs", "evidence.json"), "utf8"));
+const RESEARCH = liquidationStats(readFileSync(join(ROOT, "research", "blend_mainnet_liquidations.csv"), "utf8"));
+const S7 = 10_000_000n;
+const DEMO_STRESS = stressTest({ collateralXlm: 10_000n * S7, debtPusd: 1_710n * S7, reservePusd: 400n * S7, trigger: 10_500_000n, target: 11_500_000n, cap: 500n * S7 });
+const price7 = (v) => `$${(Number(v) / 1e7).toFixed(7).replace(/0+$/, "").replace(/\.$/, "")}`;
+
+/** The idle page: recorded run, research strip, how it works, stress panel. Throws on the first mismatch. */
+async function checkIdle(page) {
+  const out = {};
+  const has = (label, haystack, needle) => {
+    if (!haystack.includes(needle)) throw new Error(`idle: ${label} lacks "${needle}":\n${haystack}`);
+  };
+  const text = (sel) => page.$eval(sel, (el) => el.innerText);
+  const button = await text('[data-testid="run"]');
+  has("run button", button, "Run it yourself (about 2.5 min)");
+  const prot = await text('[data-testid="card-protected"]');
+  const twin = await text('[data-testid="card-unprotected"]');
+  for (const [label, t] of [["protected card", prot], ["unprotected card", twin]]) has(label, t, `Recorded run, ${EVIDENCE.date.slice(0, 10)}`);
+  has("protected card", prot, EVIDENCE.protectedChange.usd);
+  has("unprotected card", twin, EVIDENCE.twinChange.usd);
+  const links = await page.$$eval('[data-testid^="recorded-"] a', (as) => as.map((a) => a.href));
+  for (const tx of ["rescue", "auction", "fill"]) if (!links.includes(EVIDENCE.txs[tx].url)) throw new Error(`idle: no ${tx} tx link ${EVIDENCE.txs[tx].url} in ${links.join(", ")}`);
+  out.cards = { protected: prot, unprotected: twin, links };
+
+  const why = await text('[data-testid="why"]');
+  has("why strip", why, String(RESEARCH.all.fills));
+  has("why strip", why, `k = ${RESEARCH.all.medianK}`);
+  has("why strip", why, `${RESEARCH.all.shareAtOrPast200}%`);
+  has("why strip", why, `${RESEARCH.window.fills} fills, k = ${RESEARCH.window.medianK}, ${RESEARCH.window.shareAtOrPast200}%`);
+  has("why strip", why, "research/README.md");
+  out.why = why;
+  out.how = await text('[data-testid="how"]');
+  has("how it works", out.how, "Rescue delegate");
+
+  const first = await text('[data-testid="stress-first"]');
+  has("stress first rescue", first, price7(DEMO_STRESS.firstRescuePrice));
+  const covered = DEMO_STRESS.rescues.findIndex((r) => r.limitedBy === "reserve") + 1;
+  const count = await text('[data-testid="stress-count"]');
+  has("stress count", count, `${covered}`);
+  has("stress count", count, `+${DEMO_STRESS.rescues.length - covered} more from the leftover`);
+  const liq = await text('[data-testid="stress-liq"]');
+  has("stress liquidation", liq, price7(DEMO_STRESS.liquidationPrice));
+  has("stress liquidation", liq, price7(DEMO_STRESS.liquidationPriceWithout));
+  const rows = await page.$$eval('[data-testid="stress-table"] tbody tr', (trs) => trs.length);
+  if (rows !== DEMO_STRESS.rescues.length) throw new Error(`idle: stress table has ${rows} rows, the model ${DEMO_STRESS.rescues.length}`);
+  // Move the slider to just below the second rescue: two rescues done, HF back at the target.
+  const p2 = DEMO_STRESS.rescues[1].price;
+  await page.$eval(
+    '[data-testid="stress-slider"]',
+    (el, v) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    },
+    String(p2),
+  );
+  const at = await text('[data-testid="stress-at"]');
+  has("stress slider readout", at, price7(p2));
+  has("stress slider readout", at, "2 rescues done");
+  out.stress = { first, liq, rows, at };
+
+  mkdirSync(dirname(IDLE_SHOT), { recursive: true });
+  await page.screenshot({ path: IDLE_SHOT, fullPage: true });
+  const panel = await page.$('[data-testid="stress"]');
+  await panel.screenshot({ path: STRESS_SHOT });
+  console.log(`idle checks passed; screenshots: ${IDLE_SHOT}, ${STRESS_SHOT}`);
+  return out;
+}
 
 // With E2E_URL there is no local server: the page under test is the deployed one.
 const server = process.env.E2E_URL ? null : await preview({ root: WEB, preview: { port: PORT, strictPort: true } });
@@ -81,8 +160,24 @@ try {
     page.on("requestfailed", (r) => consoleErrors.push(`requestfailed: ${r.url()} ${r.failure()?.errorText ?? ""}`));
 
     await page.goto(url, { waitUntil: "networkidle0" });
+    if (i === 1) {
+      try {
+        report.idle = await checkIdle(page);
+      } catch (e) {
+        failed = true;
+        report.idle = { error: String(e?.message ?? e) };
+        console.log(`IDLE CHECK FAILED: ${report.idle.error}`);
+      }
+    }
     await page.click('[data-testid="run"]');
     const t0 = Date.now();
+    if (i === 1) {
+      // Pressing the button clears the recorded cards and plays live.
+      await page.waitForFunction(() => !document.querySelector('[data-testid="recorded"]'), { timeout: 10_000 }).catch(() => {
+        failed = true;
+        consoleErrors.push("e2e: the recorded cards did not clear when the run started");
+      });
+    }
     // Watch for the waiting message while the run is in progress.
     let sawWaiting = null;
     let tick = 0;

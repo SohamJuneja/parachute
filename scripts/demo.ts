@@ -250,7 +250,16 @@ async function main(): Promise<void> {
     console.log(`\n  rescue fee paid by the protected account: ${fmt7(rescue.report.fee)} PUSD (${rescue.report.fee_bps} bps), repaid ${fmt7(rescue.report.repaid)} PUSD`);
     if (filled) {
       printFill(filled);
+      const card = async (account: string, e: typeof now.protected) => ({
+        hf: fmt7(await healthFactor(st, A, account, mEnd)),
+        xlmHeld: fmt7(e.collateralXlm + e.walletXlm),
+        debtPusd: fmt7(e.liabilityPusd),
+        reservePusd: fmt7(e.pusdBalance),
+        equityUsd: fmt7(e.equity),
+      });
       writeEvidence(st, {
+        cards: { protected: await card(prot.account, now.protected), twin: await card(twin.account, now.twin) },
+        startEquityUsd: { protected: fmt7(start.protected.equity), twin: fmt7(start.twin.equity) },
         protectedAccount: prot.account,
         twinAccount: twin.account,
         rescue: rescue.hash,
@@ -272,10 +281,14 @@ async function main(): Promise<void> {
 }
 
 // docs/evidence.json: the realised numbers of the last full run, read by the web
-// banner. Amounts are equity changes at XLM $0.30, formatted and with 7 decimals.
+// banner and idle cards. Amounts are at XLM $0.30, formatted and with 7 decimals.
 function writeEvidence(
   st: NonNullable<ReturnType<typeof loadState>>,
-  e: { protectedAccount: string; twinAccount: string; rescue: string; rescueFee: bigint; auction: string; fill: Filled; protectedChange: bigint; twinChange: bigint },
+  e: {
+    cards: Record<"protected" | "twin", { hf: string; xlmHeld: string; debtPusd: string; reservePusd: string; equityUsd: string }>;
+    startEquityUsd: Record<"protected" | "twin", string>;
+    protectedAccount: string;
+    twinAccount: string; rescue: string; rescueFee: bigint; auction: string; fill: Filled; protectedChange: bigint; twinChange: bigint },
 ): void {
   const tx = (hash: string) => ({ hash, url: txLink(hash) });
   const amount = (v: bigint) => ({ usd: usd(v), value: fmt7(v) });
@@ -297,6 +310,10 @@ function writeEvidence(
     protectedChange: amount(e.protectedChange),
     twinChange: amount(e.twinChange),
     rescueFeePusd: fmt7(e.rescueFee),
+    // End state at XLM $0.30, after the recovery: what the web page shows as the recorded run.
+    xlmPriceEnd: "0.3000000",
+    startEquityUsd: e.startEquityUsd,
+    cards: e.cards,
   };
   writeFileSync(new URL("../docs/evidence.json", import.meta.url), JSON.stringify(out, null, 2) + "\n");
   say("wrote docs/evidence.json");

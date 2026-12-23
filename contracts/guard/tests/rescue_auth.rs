@@ -741,3 +741,68 @@ fn rescue_delegate_cannot_toggle_pause() {
     assert_code(&ev, 205, "delegate set_paused(true) on a live account");
     assert!(!account::AccountClient::new(env, &r.account).paused());
 }
+
+// ---------- stress model, replayed on the contracts ----------
+
+/// packages/core/src/stress.test.ts pins these numbers for the demo loan from the
+/// TypeScript stress model. Here the guard and the Blend v2 pool wasm produce them:
+/// at each pinned price the guard says HF is below the trigger (and not one stroop
+/// higher), quotes the pinned amount and fee, and the rescue lands with the pinned
+/// HF and reserve. Auth is mocked here; the tests above cover it.
+#[test]
+fn stress_model_matches_guard_and_blend() {
+    let w = blend_world();
+    let env = &w.env;
+    env.mock_all_auths();
+    let guard_id = Address::generate(env);
+    let delegate = env.register(RescueDelegate, (guard_id.clone(), w.pool.clone(), w.usdc.clone()));
+    env.register_at(&guard_id, Guard, (w.pool.clone(), w.oracle.clone(), w.usdc.clone(), delegate.clone()));
+    let account = env.register(account::Account, (Address::generate(env), Some(delegate)));
+    open_position(&w, &account);
+    let guard = GuardClient::new(env, &guard_id);
+    guard.register(&account, &TRIGGER, &TARGET, &CAP);
+    let keeper = Address::generate(env);
+    // The account's repay is authorized below the guard's root call.
+    env.mock_all_auths_allowing_non_root_auth();
+    // No ledger time passes, so the rates are still 1.0 (pool/src/pool/config.rs:138-139), as DEMO_MARKET assumes.
+    assert_eq!(w.pool().get_reserve(&w.xlm).data.b_rate, 1_000_000_000_000);
+    assert_eq!(w.pool().get_reserve(&w.usdc).data.d_rate, 1_000_000_000_000);
+
+    // Without Parachute: the same loan, no delegate. Blend refuses at $0.2400000 and accepts at $0.2399999.
+    let twin = env.register(account::Account, (Address::generate(env), None::<Address>));
+    open_position(&w, &twin);
+    env.mock_all_auths_allowing_non_root_auth();
+    let liquidate = |user: &Address, price: i128| -> Option<u32> {
+        w.set_xlm(price);
+        (1..=100u32).find(|&pct| w.pool().try_new_auction(&0, user, &vec![env, w.usdc.clone()], &vec![env, w.xlm.clone()], &pct).is_ok())
+    };
+    assert_eq!(liquidate(&twin, 2_400_000), None, "twin: no liquidation at $0.24");
+    let pct = liquidate(&twin, 2_399_999).expect("twin: Blend accepts a liquidation at $0.2399999");
+    println!("[stress] without Parachute, Blend liquidation first possible at $0.2399999 (auction at {pct}%)");
+
+    // (price, hf_before, hf_after, fee_bps, amount, fee, reserve_after)
+    let rescues: [(i128, i128, i128, i128, i128, i128, i128); 5] = [
+        (2_519_999, 10_499_995, 11_500_000, 25, 1_486_962_719, 3_345_665, 2_509_691_616),
+        (2_300_868, 10_499_997, 11_500_000, 25, 1_357_659_457, 3_054_733, 1_148_977_426),
+        (2_100_792, 10_499_997, 11_417_987, 25, 1_146_112_145, 2_578_752, 286_529),
+        (1_931_891, 10_499_995, 10_500_224, 25, 285_814, 642, 73),
+        (1_931_849, 10_499_996, 10_499_996, 25, 72, 0, 1),
+    ];
+    for (n, &(price, hf_before, hf_after, bps, amount, fee, reserve_after)) in rescues.iter().enumerate() {
+        w.set_xlm(price + 1);
+        assert!(guard.health(&account) >= TRIGGER, "rescue {}: one stroop above ${} is not below the trigger", n + 1, fmt7(price));
+        w.set_xlm(price);
+        let q = guard.quote(&account);
+        assert_eq!((q.hf, q.fee_bps, q.amount, q.suggested_fee), (hf_before, bps, amount, fee), "rescue {} quote", n + 1);
+        let report = guard.rescue(&account, &keeper, &q.amount, &q.suggested_fee);
+        assert_eq!(report.hf_after, hf_after, "rescue {} hf_after", n + 1);
+        assert_eq!(w.usdc_balance(&account), reserve_after, "rescue {} reserve", n + 1);
+        println!("[stress] rescue {} at ${}: repaid {} fee {}, HF {} -> {}", n + 1, fmt7(price), fmt7(amount), fmt7(fee), fmt7(hf_before), fmt7(hf_after));
+    }
+    assert_eq!(guard.try_quote(&account).err(), Some(Ok(GuardError::NothingToRepay)));
+
+    // With Parachute: Blend refuses every auction at $0.1839857 and accepts one at $0.1839856.
+    assert_eq!(liquidate(&account, 1_839_857), None, "no liquidation one stroop above the predicted price");
+    let pct = liquidate(&account, 1_839_856).expect("Blend accepts a liquidation at the predicted price");
+    println!("[stress] Blend liquidation first possible at $0.1839856 (auction at {pct}%)");
+}

@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-23T18:10:15.172Z",
+  "date": "2026-12-23T19:55:39.070Z",
   "network": "testnet",
   "runId": "b14c9ab0a65802d7",
   "contracts": {
@@ -10,32 +10,53 @@
     "backstop": "CBILNYNY4BCULF4YVKYWNI3S3L4234CXXXXVAJQDXOEKFZUCRZN7GTJS"
   },
   "accounts": {
-    "protected": "CC4QG74Y4XBPRYVMKKNHOTQMYQ7SSQ55EDDZ57DTPCQZAE7YOYOFYDPD",
-    "twin": "CB6RZB72RGRGR3HM4KAM7DX6FN46UJQWDAXPR6C3ZFRZSRE75LHKRI25"
+    "protected": "CBEN33JCBEL4AOC4NQ52P3DYP6DXH2RYFQYISMPZ4ITCNHLBZ6E2VORC",
+    "twin": "CCTYC6ZGLXZS665APMTMBYKOOBZBQR6NCUQS6MQZK6YWRWGUS67WUWJQ"
   },
   "txs": {
     "rescue": {
-      "hash": "4b751d6d219e9bd4b9911dc7358e332da297071a81c79171f5db03a5a1344b79",
-      "url": "https://stellar.expert/explorer/testnet/tx/4b751d6d219e9bd4b9911dc7358e332da297071a81c79171f5db03a5a1344b79"
+      "hash": "2bc408e0c1b6557f2509306287bbac4f22672e81ef1872b090e175a0d4b4a6ea",
+      "url": "https://stellar.expert/explorer/testnet/tx/2bc408e0c1b6557f2509306287bbac4f22672e81ef1872b090e175a0d4b4a6ea"
     },
     "auction": {
-      "hash": "192ac51ced530a949c977ddd22439ddb0f85c156e248f15d5789773457fe7cdc",
-      "url": "https://stellar.expert/explorer/testnet/tx/192ac51ced530a949c977ddd22439ddb0f85c156e248f15d5789773457fe7cdc"
+      "hash": "2d7b9a6521f2cd1180ba7431c80e4e82c15986af071a162e9561babc1c0a0fd0",
+      "url": "https://stellar.expert/explorer/testnet/tx/2d7b9a6521f2cd1180ba7431c80e4e82c15986af071a162e9561babc1c0a0fd0"
     },
     "fill": {
-      "hash": "99602d4dd8e48b3ad299769842e30715fd140c8917d804da1bf29485f8fac73a",
-      "url": "https://stellar.expert/explorer/testnet/tx/99602d4dd8e48b3ad299769842e30715fd140c8917d804da1bf29485f8fac73a"
+      "hash": "9d19de82dc9954173efd1af5adc55d41e91b7d2c68acfa78f5cc777a502165b4",
+      "url": "https://stellar.expert/explorer/testnet/tx/9d19de82dc9954173efd1af5adc55d41e91b7d2c68acfa78f5cc777a502165b4"
     }
   },
   "k": 176,
-  "fillLedger": 6405149,
+  "fillLedger": 6406412,
   "protectedChange": {
     "usd": "-$2.20",
-    "value": "-2.1957291"
+    "value": "-2.1957327"
   },
   "twinChange": {
     "usd": "-$368.44",
-    "value": "-368.4370367"
+    "value": "-368.4370382"
   },
-  "rescueFeePusd": "2.1953055"
+  "rescueFeePusd": "2.1953055",
+  "xlmPriceEnd": "0.3000000",
+  "startEquityUsd": {
+    "protected": "1689.9999949",
+    "twin": "1689.9999949"
+  },
+  "cards": {
+    "protected": {
+      "hf": "1.4081628",
+      "xlmHeld": "10000.0000000",
+      "debtPusd": "1517.9351997",
+      "reservePusd": "205.7394619",
+      "equityUsd": "1687.8042622"
+    },
+    "twin": {
+      "hf": "1.7502958",
+      "xlmHeld": "5180.8771200",
+      "debtPusd": "632.7001793",
+      "reservePusd": "400.0000000",
+      "equityUsd": "1321.5629567"
+    }
+  }
 }
