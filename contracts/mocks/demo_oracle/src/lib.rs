@@ -14,6 +14,7 @@
 //! - `lock_status()` returns the active lock (holder and expiry ledger), or None.
 //! - While a lock is active, `set_price` needs `caller == holder` and the
 //!   caller's auth. An expired lock is treated as free.
+//!
 //! A lock is active while the current ledger sequence is below `expires_ledger`.
 //!
 //! The pool reads exactly two functions (Blend v2.0.0):
@@ -204,6 +205,9 @@ impl DemoOracle {
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
         let admin: Address = env.storage().instance().get(&Key::Admin).expect("admin set in the constructor");
         admin.require_auth();
+        // Kept as deployed on testnet: switching to `update_current_contract`
+        // would change this wasm's hash.
+        #[allow(deprecated)]
         env.deployer().update_current_contract_wasm(new_wasm_hash);
     }
 
