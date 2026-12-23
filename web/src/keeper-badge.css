@@ -1,0 +1,36 @@
+.keeper-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font: 12px/1.4 var(--mono);
+  color: var(--muted);
+}
+
+.keeper-badge .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.keeper-badge.ok {
+  color: var(--text);
+}
+
+.keeper-badge.ok .dot {
+  background: var(--green);
+  box-shadow: 0 0 6px var(--green);
+}
+
+.keeper-badge.bad {
+  color: var(--red);
+  border-color: var(--red);
+}
+
+.keeper-badge.bad .dot {
+  background: var(--red);
+}

@@ -1,0 +1,24 @@
+// Parachute public keeper (src/index.ts). Limits that shape this config:
+// https://developers.cloudflare.com/workers/platform/limits/ and
+// https://developers.cloudflare.com/kv/platform/limits/
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "parachute-keeper",
+  "main": "src/index.ts",
+  // Dates from 2026-08-04 enable nodejs_compat by default; the flag is kept explicit.
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "triggers": { "crons": ["* * * * *"] },
+  // No id: wrangler deploy creates the namespace on first deploy.
+  "kv_namespaces": [{ "binding": "KEEPER_KV" }],
+  "vars": {
+    // Workers Free allows 50 subrequests per invocation; Paid 10,000.
+    "SUBREQUEST_BUDGET": "45",
+    // 0 writes the state every run (1,440 writes a day). Workers KV Free
+    // allows 1,000 writes a day: set 110 there (about 790 a day).
+    "STATE_WRITE_MIN_INTERVAL_S": "0",
+    // Skip a rescue whose fee is worth less than 1.5x its network fee.
+    "MIN_FEE_MULTIPLE_BPS": "15000"
+  },
+  "observability": { "enabled": true }
+}

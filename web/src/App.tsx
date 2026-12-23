@@ -7,6 +7,7 @@ import { StressPanel } from "./StressPanel.tsx";
 const S7 = 10_000_000n;
 /** The demo loan (scripts/demo.ts, web/src/demo/engine.ts): 10,000 XLM, 1,710 PUSD, 400 PUSD kept, 1.05 / 1.15 / 500. */
 const DEMO_LOAN = { collateralXlm: 10_000n * S7, debtPusd: 1_710n * S7, reservePusd: 400n * S7, trigger: 10_500_000n, target: 11_500_000n, cap: 500n * S7 };
+import { KeeperBadge } from "./KeeperBadge.tsx";
 
 export function App() {
   const [run, setRun] = useState(() => new DemoRun());
@@ -63,6 +64,7 @@ export function App() {
           <a className="protect-link" href={`${import.meta.env.BASE_URL}protect/`} data-testid="protect-link">
             Protect a loan of your own
           </a>
+          <KeeperBadge />
         </div>
         <div className="controls">
           {s.status === "done" || s.status === "error" ? (

@@ -1,0 +1,352 @@
+// One keeper run: discover protected accounts, health-check them, rescue the
+// ones under their trigger. The same run serves the CLI keeper
+// (keeper/src/keeper.ts, npm run keeper) and the public keeper Worker
+// (keeper-worker/src/index.ts); the rescue itself is Keeper.prepare and
+// Keeper.submit (rescuer.ts).
+//
+// Discovery. guard.register writes Key::Account(account) to the guard's
+// persistent storage and emits no event (contracts/guard/src/lib.rs, register),
+// so registrations are found from candidates:
+//   - every address in a topic of a pool event (a protected account must
+//     supply and borrow in the pool first), and the account topic of the
+//     guard's "rescue" events (RescueEvent, contracts/guard/src/lib.rs);
+//   - then the guard's Key::Account entry of each candidate, read in batches
+//     of up to 200 keys with getLedgerEntries
+//     (https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getLedgerEntries).
+//     A found entry is the account's AccountConfig {trigger, target, cap}.
+// The event scan starts at the guard's deploy ledger: the guard writes its
+// instance storage only in __constructor, so the instance entry's
+// lastModifiedLedgerSeq is that ledger.
+
+import { Account, Address, BASE_FEE, Contract, Keypair, Networks, rpc, scValToNative, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { fmt7, makeChain, S7, sv } from "./chain.ts";
+import { type Deployment, mergeDeployment, type StaticDeployment } from "./deployment.ts";
+import { describeError, ErrorNamer, fmtErrors } from "./errors.ts";
+import type { PriceData } from "./prices.ts";
+import { Keeper, type Prepared } from "./rescuer.ts";
+import {
+  addCandidates,
+  adopt,
+  applyRegistrations,
+  feeWorthIt,
+  pushRecent,
+  recordRescue,
+  STATE_KEY,
+  type State,
+  type Check,
+  totals,
+  healthWindow,
+  infraAddresses,
+  scanDone,
+} from "./keeper-state.ts";
+
+/** The subset of Workers KV this code uses. */
+export type KV = {
+  get(key: string, type: "json"): Promise<unknown>;
+  put(key: string, value: string): Promise<void>;
+};
+
+export type Options = {
+  /** Subrequests one run may make (Workers Free: 50 per invocation, Paid: 10,000). */
+  subrequestBudget: number;
+  /** Minimum seconds between state writes when nothing new happened (Workers KV Free: 1,000 writes a day). */
+  writeMinIntervalS: number;
+  /** Rescue only if fee >= this many bps of the network fee (15000 = 1.5x). */
+  minFeeMultipleBps: bigint;
+  log: (m: string) => void;
+};
+
+const EVENT_PAGE = 1_000;
+const MAX_EVENT_PAGES = 4;
+const LEDGER_KEYS_PER_CALL = 200;
+/** Subrequests held back for one rescue: quote, getAccount, 2 simulations, 2 prices, send, about 6 polls, status reads. */
+const RESCUE_RESERVE = 16;
+/** Concurrent health simulations (Workers: 6 simultaneous outgoing connections). */
+const CONCURRENCY = 6;
+
+class Budget {
+  used = 0;
+  readonly limit: number;
+  constructor(limit: number) {
+    this.limit = limit;
+  }
+  take(n = 1): void {
+    if (this.used + n > this.limit) throw new Error(`subrequest budget of ${this.limit} reached`);
+    this.used += n;
+  }
+  left(): number {
+    return this.limit - this.used;
+  }
+}
+
+type RawEvent = { contractId: string; ledger: number; txHash: string; topic: string[]; value: string; inSuccessfulContractCall?: boolean };
+
+/** Plain JSON-RPC for the calls whose SDK parsing we do not need (cheaper in Worker CPU). */
+async function rpcCall<T>(url: string, method: string, params: unknown): Promise<T> {
+  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  if (!res.ok) throw new Error(`${method}: HTTP ${res.status}`);
+  const body = (await res.json()) as { result?: T; error?: { code: number; message: string } };
+  if (body.error) throw new Error(`${method}: ${body.error.code} ${body.error.message}`);
+  return body.result as T;
+}
+
+const accountKey = (guard: string, account: string): xdr.LedgerKey =>
+  xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(guard).toScAddress(),
+      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Account"), new Address(account).toScVal()]),
+      durability: xdr.ContractDataDurability.persistent,
+    }),
+  );
+
+function addressOf(b64: string): string | undefined {
+  const v = xdr.ScVal.fromXDR(b64, "base64");
+  return v.type === "scvAddress" ? Address.fromScAddress(v.address).toString() : undefined;
+}
+
+/** `st0`: deployments/testnet.json as built (the Worker) or with local state merged (the CLI, which names its own accounts in errors). */
+export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret: string, o: Options): Promise<State> {
+  const t0 = Date.now();
+  const st: Deployment = "users" in st0 ? st0 : mergeDeployment(st0);
+  const guard = st.contracts.guard!;
+  const pool = st.contracts.pool!;
+  const delegate = st.contracts.rescue_delegate!;
+  const rpcUrl = st.network.rpc;
+  const kp = Keypair.fromSecret(secret);
+  const me = kp.publicKey();
+  const budget = new Budget(o.subrequestBudget);
+  const explorer = st.network.passphrase === Networks.TESTNET ? "https://stellar.expert/explorer/testnet" : "https://stellar.expert/explorer/public";
+  const chain = makeChain({ rpcUrl, passphrase: st.network.passphrase, explorer, log: o.log, print: o.log, warn: (m) => o.log(`retrying: ${m}`) });
+  const namer = new ErrorNamer(st);
+
+  budget.take(); // KV read
+  const s = adopt(await kv.get(STATE_KEY, "json"), { guard, keeper: me, pool, network: st.network.passphrase });
+  const before = { accounts: Object.keys(s.accounts).length, rescues: Object.keys(s.rescues).length };
+  let changed = false;
+  let latestLedger = 0;
+  const checks: Check[] = [];
+  let checked = 0;
+  let below = 0;
+
+  try {
+    // ---------- discovery: events ----------
+    if (!s.scan.cursor && s.scan.startLedger === null) {
+      budget.take(2);
+      const [health, inst] = await Promise.all([
+        rpcCall<{ latestLedger: number; oldestLedger: number }>(rpcUrl, "getHealth", {}),
+        rpcCall<{ entries: { lastModifiedLedgerSeq: number }[] }>(rpcUrl, "getLedgerEntries", { keys: [new Contract(guard).getFootprint().toXDR("base64")] }),
+      ]);
+      const deployed = inst.entries[0]?.lastModifiedLedgerSeq;
+      if (deployed === undefined) throw new Error(`guard ${guard} not found on ${rpcUrl}`);
+      s.scan.startLedger = Math.max(deployed, health.oldestLedger);
+      o.log(`first run: scanning pool and guard events from ledger ${s.scan.startLedger} (guard deployed at ${deployed})`);
+    }
+    const exclude = infraAddresses(st, me);
+    const filters = [{ type: "contract", contractIds: [pool, guard] }];
+    for (let page = 0; page < MAX_EVENT_PAGES; page++) {
+      budget.take();
+      const params = s.scan.cursor
+        ? { filters, pagination: { cursor: s.scan.cursor, limit: EVENT_PAGE } }
+        : { startLedger: s.scan.startLedger, filters, pagination: { limit: EVENT_PAGE } };
+      const r = await rpcCall<{ events: RawEvent[]; cursor: string; latestLedger: number }>(rpcUrl, "getEvents", params);
+      latestLedger = r.latestLedger;
+      for (const e of r.events) {
+        if (e.inSuccessfulContractCall === false) continue;
+        if (e.contractId === guard) {
+          // RescueEvent: topics ["rescue", account, keeper]; data {amount, fee, hf_before, hf_after, auction_cancelled}.
+          const [name, acct, keeper] = e.topic;
+          const sym = name ? xdr.ScVal.fromXDR(name, "base64") : undefined;
+          if (!sym || sym.type !== "scvSymbol" || sym.sym.toString() !== "rescue" || !acct || !keeper) continue;
+          const account = addressOf(acct);
+          if (account) addCandidates(s, [account], e.ledger, exclude);
+          if (account && addressOf(keeper) === me) {
+            const d = scValToNative(xdr.ScVal.fromXDR(e.value, "base64")) as Record<string, bigint | boolean>;
+            changed =
+              recordRescue(s, {
+                hash: e.txHash,
+                account,
+                amount: String(d.amount),
+                fee: String(d.fee),
+                hfBefore: String(d.hf_before),
+                hfAfter: String(d.hf_after),
+                auctionCancelled: Boolean(d.auction_cancelled),
+                ledger: e.ledger,
+                at: new Date().toISOString(),
+                source: "event",
+              }) || changed;
+          }
+        } else {
+          addCandidates(s, e.topic.map(addressOf).filter((a): a is string => !!a), e.ledger, exclude);
+        }
+      }
+      const moved = r.cursor !== s.scan.cursor;
+      s.scan.cursor = r.cursor;
+      // A page scans a bounded ledger window; an empty page can be a quiet window, not the tip.
+      if (scanDone({ moved, events: r.events.length, pageSize: EVENT_PAGE, cursor: r.cursor, latestLedger: r.latestLedger })) break;
+    }
+
+    // ---------- discovery: registrations ----------
+    const toCheck = [...new Set([...Object.keys(s.accounts), ...Object.keys(s.candidates)])];
+    const found: Record<string, { trigger: string; target: string; cap: string }> = {};
+    for (let i = 0; i < toCheck.length; i += LEDGER_KEYS_PER_CALL) {
+      budget.take();
+      const batch = toCheck.slice(i, i + LEDGER_KEYS_PER_CALL);
+      const res = await chain.server.getLedgerEntries(...batch.map((a) => accountKey(guard, a)));
+      for (const e of res.entries) {
+        if (e.val.type !== "contractData") continue;
+        const key = scValToNative(e.val.contractData.key) as [string, string];
+        const cfg = scValToNative(e.val.contractData.val) as { trigger: bigint; target: bigint; cap: bigint };
+        found[key[1]] = { trigger: String(cfg.trigger), target: String(cfg.target), cap: String(cfg.cap) };
+      }
+      latestLedger = Math.max(latestLedger, res.latestLedger);
+    }
+    applyRegistrations(s, found, latestLedger);
+    const watched = Object.keys(s.accounts).sort();
+    if (watched.length !== before.accounts) changed = true;
+
+    // ---------- keeper account ----------
+    budget.take();
+    let source: Account;
+    try {
+      source = await chain.server.getAccount(me);
+    } catch (e) {
+      throw new Error(`keeper account ${me} not found on ${rpcUrl}: fund it (testnet: friendbot). ${describeError(e)}`);
+    }
+    const keeper = new Keeper(chain, st, kp);
+    if (!s.trustline) {
+      budget.take(3);
+      await keeper.ensureTrustline();
+      s.trustline = true;
+      changed = true;
+    }
+
+    // ---------- health ----------
+    const simRead = async <T>(contract: string, method: string, args: xdr.ScVal[]): Promise<T> => {
+      budget.take();
+      const tx = new TransactionBuilder(source, { fee: BASE_FEE, networkPassphrase: st.network.passphrase })
+        .addOperation(new Contract(contract).call(method, ...args))
+        .setTimeout(60)
+        .build();
+      const sim = await chain.server.simulateTransaction(tx);
+      if (rpc.Api.isSimulationError(sim)) {
+        const named = [...namer.fromEvents(sim.events ?? []), ...namer.fromText(sim.error)];
+        throw new Error(named.length ? fmtErrors(named) : sim.error.split("\n")[0]);
+      }
+      if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) throw new Error(`${method}: no result`);
+      return scValToNative(sim.result.retval) as T;
+    };
+    const affordable = Math.max(0, budget.left() - RESCUE_RESERVE - 1);
+    const { pick, next } = healthWindow(watched, s.rotation, affordable);
+    s.rotation = next;
+    const due: string[] = [];
+    for (let i = 0; i < pick.length; i += CONCURRENCY) {
+      await Promise.all(
+        pick.slice(i, i + CONCURRENCY).map(async (a) => {
+          const trigger = BigInt(s.accounts[a]!.trigger);
+          try {
+            const hf = await simRead<bigint>(guard, "health", [sv.addr(a)]);
+            checks.push({ account: a, hf: hf.toString(), trigger: trigger.toString() });
+            if (hf < trigger) due.push(a);
+          } catch (e) {
+            // e.g. NoDebt (303) once a loan is repaid, StalePrice (304) when the oracle is stale.
+            checks.push({ account: a, hf: null, trigger: trigger.toString(), error: e instanceof Error ? e.message : String(e) });
+          }
+          checked++;
+        }),
+      );
+    }
+    below = due.length;
+    o.log(`checked ${checked} of ${watched.length} watched accounts (${Object.keys(s.candidates).length} candidates); ${below} under the trigger`);
+
+    // ---------- rescues ----------
+    let prices: { xlm: bigint; pusd: bigint } | undefined;
+    for (const a of due) {
+      if (budget.left() < RESCUE_RESERVE) {
+        o.log(`subrequest budget left ${budget.left()}: ${a} waits for the next run`);
+        break;
+      }
+      const name = `${a.slice(0, 6)}...${a.slice(-4)}`;
+      let p: Prepared;
+      try {
+        budget.take(5);
+        p = await keeper.prepare(a, delegate);
+      } catch (e) {
+        throw new Error(`prepare ${name}: ${describeError(e, namer)}`);
+      }
+      if (!prices) {
+        const ps = await Promise.all(
+          [st.assets.xlm!.sac, st.assets.pusd!.sac].map((asset) =>
+            simRead<PriceData | undefined>(st.contracts.demo_oracle!, "lastprice", [sv.vec([xdr.ScVal.scvSymbol("Stellar"), sv.addr(asset)])]),
+          ),
+        );
+        if (!ps[0] || !ps[1]) throw new Error("oracle has no XLM or PUSD price");
+        prices = { xlm: ps[0].price, pusd: ps[1].price };
+      }
+      const networkFee = BigInt(p.ready.fee);
+      if (!feeWorthIt(p.fee, prices.pusd, networkFee, prices.xlm, o.minFeeMultipleBps)) {
+        const reason =
+          `fee ${fmt7(p.fee)} PUSD ($${fmt7((p.fee * prices.pusd) / S7)}) is under ${Number(o.minFeeMultipleBps) / 10_000}x ` +
+          `the network fee ${fmt7(networkFee)} XLM ($${fmt7((networkFee * prices.xlm) / S7)})`;
+        o.log(`${name}: skipped: ${reason}`);
+        s.status.recentSkips = pushRecent(s.status.recentSkips, { at: new Date().toISOString(), account: a, reason });
+        changed = true;
+        continue;
+      }
+      budget.take(8);
+      const r = await keeper.submit(name, p);
+      o.log(`${name}: rescued, HF ${fmt7(r.report.hf_before)} -> ${fmt7(r.report.hf_after)}, fee ${fmt7(r.report.fee)} PUSD, tx ${r.hash}`);
+      recordRescue(s, {
+        hash: r.hash,
+        account: a,
+        amount: r.report.repaid.toString(),
+        fee: r.report.fee.toString(),
+        hfBefore: r.report.hf_before.toString(),
+        hfAfter: r.report.hf_after.toString(),
+        auctionCancelled: null,
+        ledger: latestLedger,
+        at: new Date().toISOString(),
+        source: "submit",
+      });
+      changed = true;
+    }
+    s.status.lastRunOk = true;
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    o.log(`run failed: ${message}`);
+    s.status.lastRunOk = false;
+    s.status.lastError = { at: new Date().toISOString(), message: message.slice(0, 500) };
+    changed = true;
+  }
+
+  // ---------- status ----------
+  const t = totals(s);
+  const prevChecks = new Map(s.status.accounts.map((c) => [c.account, c]));
+  for (const c of checks) prevChecks.set(c.account, c);
+  s.status = {
+    ...s.status,
+    lastRun: new Date().toISOString(),
+    durationMs: Date.now() - t0,
+    scanLedger: latestLedger || s.status.scanLedger,
+    watched: Object.keys(s.accounts).length,
+    checked,
+    candidates: Object.keys(s.candidates).length,
+    belowTrigger: below,
+    rescuesDone: t.rescuesDone,
+    feesEarned: t.feesEarned.toString(),
+    lastRescue: t.lastRescue,
+    accounts: Object.keys(s.accounts)
+      .sort()
+      .map((a) => prevChecks.get(a))
+      .filter((c): c is Check => !!c),
+  };
+  if (t.rescuesDone !== before.rescues) changed = true;
+  const age = s.writtenAt ? (Date.now() - Date.parse(s.writtenAt)) / 1000 : Infinity;
+  if (changed || age >= o.writeMinIntervalS) {
+    s.writtenAt = new Date().toISOString();
+    await kv.put(STATE_KEY, JSON.stringify(s));
+    o.log(`state written (${budget.used + 1} subrequests this run)`);
+  } else {
+    o.log(`state not written: last write ${age.toFixed(0)} s ago, under ${o.writeMinIntervalS} s (${budget.used} subrequests this run)`);
+  }
+  return s;
+}

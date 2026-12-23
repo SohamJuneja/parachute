@@ -29,3 +29,11 @@ web/dist/
 
 # Per-run testnet state (demo accounts, setup users, tx log); the static infra is deployments/testnet.json
 deployments/.demo-state.json
+
+# Cloudflare Worker local secrets and wrangler state (the keeper secret is a Worker secret, never in the repo)
+.dev.vars
+.dev.vars.*
+.wrangler/
+
+# CLI keeper memory (npm run keeper)
+.keeper/

@@ -66,6 +66,9 @@ export type Prepared = {
   ready: ReturnType<TransactionBuilder["build"]>;
 };
 
+/** A rescue that landed: its hash, the guard's report and the XLM fee charged (stroops). */
+export type Submitted = { hash: string; report: Report; networkFee: bigint };
+
 export type RescueResult = { hash: string; report: Report; keeperDelta: bigint; networkFee: bigint; keeperPusdAfter: bigint };
 
 export class Keeper {
@@ -262,24 +265,12 @@ export class Keeper {
     const keeperBefore = await this.pusdBalance(this.me);
     const xlmBefore = await this.read<bigint>(this.st.assets.xlm!.sac, "balance", [sv.addr(this.me)]);
     const prepared = await this.prepare(account, delegate);
-    const { ready } = prepared;
     const est = Keeper.estimatedNetworkFee(prepared);
     const w = await this.worth(prepared.fee, est);
     const econ = `fee ${fmt7(prepared.fee)} PUSD ($${fmt7(w.feeUsd)}) vs 1.5 x network fee ${fmt7(est)} XLM ($${fmt7(w.costUsd)} each)`;
     if (!w.worth) throw new NotWorthIt(w, econ);
     this.chain.log(`  worth it: ${econ}`);
-
-    let sent;
-    try {
-      sent = await sendAndPoll(this.chain, ready, `rescue ${name}`);
-    } catch (e) {
-      if (e instanceof TxFailed) {
-        const msgs = hostMessages(e.events).map((m) => `\n    host: ${m}`).join("");
-        throw new Error(`${e.message}: ${fmtErrors(this.namer.fromEvents(e.events))}${msgs}`);
-      }
-      throw e;
-    }
-    const report = scValToNative(sent.ret!) as Report;
+    const { hash, report, networkFee } = await this.submit(name, prepared);
     const keeperAfter = await this.pusdBalance(this.me);
     const xlmAfter = await this.read<bigint>(this.st.assets.xlm!.sac, "balance", [sv.addr(this.me)]);
     const hfNow = await this.read<bigint>(guard, "health", [sv.addr(account)]);
@@ -287,10 +278,25 @@ export class Keeper {
     print(
       `  after:  HF ${fmt7(report.hf_after)} (live ${fmt7(hfNow)})  repaid ${fmt7(report.repaid)} PUSD  ` +
         `fee ${fmt7(report.fee)} PUSD (${report.fee_bps} bps)  keeper PUSD ${fmt7(keeperAfter)} ` +
-        `(+${fmt7(keeperAfter - keeperBefore)}), keeper XLM ${fmt7(xlmAfter - xlmBefore)} (network fee ${fmt7(BigInt(sent.feeCharged))})`,
+        `(+${fmt7(keeperAfter - keeperBefore)}), keeper XLM ${fmt7(xlmAfter - xlmBefore)} (network fee ${fmt7(networkFee)})`,
     );
-    print(`  tx ${sent.hash}  ${txLink(this.chain, sent.hash)}`);
-    return { hash: sent.hash, report, keeperDelta: keeperAfter - keeperBefore, networkFee: BigInt(sent.feeCharged), keeperPusdAfter: keeperAfter };
+    print(`  tx ${hash}  ${txLink(this.chain, hash)}`);
+    return { hash, report, keeperDelta: keeperAfter - keeperBefore, networkFee, keeperPusdAfter: keeperAfter };
+  }
+
+  /** Sends a prepared rescue and waits for it. Throws with named errors. */
+  async submit(name: string, p: Prepared): Promise<Submitted> {
+    let sent;
+    try {
+      sent = await sendAndPoll(this.chain, p.ready, `rescue ${name}`);
+    } catch (e) {
+      if (e instanceof TxFailed) {
+        const msgs = hostMessages(e.events).map((m) => `\n    host: ${m}`).join("");
+        throw new Error(`${e.message}: ${fmtErrors(this.namer.fromEvents(e.events))}${msgs}`);
+      }
+      throw e;
+    }
+    return { hash: sent.hash, report: scValToNative(sent.ret!) as Report, networkFee: BigInt(sent.feeCharged) };
   }
 
   private simFailure(what: string, sim: rpc.Api.SimulateTransactionErrorResponse): Error {
