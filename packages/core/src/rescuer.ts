@@ -2,8 +2,11 @@
 //
 // For each watched account with a rescue delegate:
 // guard.health; if HF < the account's trigger, guard.quote and then
-// guard.rescue(account, keeper, needed_amount, suggested_fee), authorized for
-// the account through its rescue delegate (CAP-71 delegated auth):
+// guard.rescue(account, keeper, amount, suggested_fee), authorized for the
+// account through its rescue delegate (CAP-71 delegated auth). amount is
+// needed_amount, or, when the cap or the balance stops short of it, exactly
+// the most guard.rescue accepts: min(cap, balance - fee, needed * 1.01)
+// (contracts/guard/src/lib.rs, rescue; a smaller partial is RescueTooSmall 317).
 //   a) simulate in a recording auth mode with the keeper as source
 //   b) wrap the account's recorded entries with buildWithDelegatesEntry
 //      (rescue_delegate attached, Void signatures, validUntil = latest + 60)
@@ -32,6 +35,8 @@ import type { Deployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors, hostMessages } from "./errors.ts";
 
 const VALID_FOR_LEDGERS = 60;
+/** guard NEEDED_SLACK_BPS (contracts/guard/src/lib.rs). */
+const NEEDED_SLACK_BPS = 100n;
 export type AccountConfig = { trigger: bigint; target: bigint; cap: bigint };
 export type Quote = {
   hf: bigint;
@@ -45,6 +50,16 @@ export type Quote = {
 export type Report = { hf_before: bigint; hf_after: bigint; repaid: bigint; fee_bps: bigint; fee: bigint };
 
 export type Watched = { name: string; account: string; delegate: string | null };
+
+/** A rescue built and simulated in enforce mode, signed, not yet sent. */
+export type Prepared = {
+  quote: Quote;
+  amount: bigint;
+  fee: bigint;
+  partial: boolean;
+  sim: rpc.Api.SimulateTransactionSuccessResponse;
+  ready: ReturnType<TransactionBuilder["build"]>;
+};
 
 export type RescueResult = { hash: string; report: Report; keeperDelta: bigint; networkFee: bigint; keeperPusdAfter: bigint };
 
@@ -121,24 +136,33 @@ export class Keeper {
     return done;
   }
 
-  /** Quote, build the delegated-auth rescue, submit. Throws with named errors. */
-  async rescue(name: string, account: string, delegate: string): Promise<RescueResult> {
-    const { log, print, server, passphrase } = this.chain;
+  /** Quote, choose the amount, record auth, wrap it for the delegate,
+   *  re-simulate in enforce mode, assemble and sign. Nothing is sent. */
+  async prepare(account: string, delegate: string): Promise<Prepared> {
+    const { log, server, passphrase } = this.chain;
     const guard = this.st.contracts.guard!;
     const q = await this.read<Quote>(guard, "quote", [sv.addr(account)]);
     log(
       `  quote: hf ${fmt7(q.hf)} needed ${fmt7(q.needed_amount)} amount ${fmt7(q.amount)} ` +
         `fee_bps ${q.fee_bps} max_fee ${fmt7(q.max_fee)} suggested_fee ${fmt7(q.suggested_fee)} hf_after ${fmt7(q.hf_after)}`,
     );
-    let amount = q.needed_amount;
-    if (amount > q.amount) {
-      // needed exceeds the cap or what the account can afford; suggested_fee is for q.amount.
-      log(`  needed ${fmt7(amount)} is above the quoted amount ${fmt7(q.amount)} (cap or balance): using the quoted amount`);
-      amount = q.amount;
-    }
     const fee = q.suggested_fee;
-    const keeperBefore = await this.pusdBalance(this.me);
-    const xlmBefore = await this.read<bigint>(this.st.assets.xlm!.sac, "balance", [sv.addr(this.me)]);
+    let amount = q.needed_amount;
+    const partial = amount > q.amount;
+    if (partial) {
+      // The cap or the balance stops short of the target. The guard accepts a
+      // rescue that misses the trigger only at its max, so send exactly that.
+      // amount >= q.amount, so suggested_fee (for q.amount) stays in the bound.
+      const s = await this.status(account);
+      if (!s) throw new Error("account is not registered with the guard");
+      const balance = await this.pusdBalance(account);
+      const bound = (q.needed_amount * (10_000n + NEEDED_SLACK_BPS)) / 10_000n;
+      amount = [s.cfg.cap, balance - fee, bound].reduce((a, b) => (b < a ? b : a));
+      log(
+        `  needed ${fmt7(q.needed_amount)} is above the quoted amount ${fmt7(q.amount)} (cap or balance): ` +
+          `partial rescue at the max ${fmt7(amount)} (cap ${fmt7(s.cfg.cap)}, balance ${fmt7(balance)}, fee ${fmt7(fee)})`,
+      );
+    }
 
     const op = new Contract(guard).call("rescue", sv.addr(account), sv.addr(this.me), sv.i128(amount), sv.i128(fee));
     const seq = (await server.getAccount(this.me)).sequenceNumber();
@@ -179,7 +203,7 @@ export class Keeper {
     );
     const auth = entries.map((e) => (isAccount(e) ? wrapped[mine.indexOf(e)]! : e));
 
-    // c) enforce-mode simulation with the delegated entries, then submit.
+    // c) enforce-mode simulation with the delegated entries, then assemble and sign.
     const func = (tx.operations[0] as unknown as { func: xdr.HostFunction }).func;
     const tx2 = build(Operation.invokeHostFunction({ func, auth }));
     const sim2 = await server.simulateTransaction(tx2, undefined, "enforce");
@@ -187,6 +211,16 @@ export class Keeper {
     if (!rpc.Api.isSimulationSuccess(sim2)) throw new Error("enforce simulation: needs restore");
     const ready = rpc.assembleTransaction(tx2, sim2).build();
     ready.sign(this.kp);
+    return { quote: q, amount, fee, partial, sim: sim2, ready };
+  }
+
+  /** Quote, build the delegated-auth rescue, submit. Throws with named errors. */
+  async rescue(name: string, account: string, delegate: string): Promise<RescueResult> {
+    const { print } = this.chain;
+    const guard = this.st.contracts.guard!;
+    const keeperBefore = await this.pusdBalance(this.me);
+    const xlmBefore = await this.read<bigint>(this.st.assets.xlm!.sac, "balance", [sv.addr(this.me)]);
+    const { ready } = await this.prepare(account, delegate);
 
     let sent;
     try {

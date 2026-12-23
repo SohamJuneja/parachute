@@ -6,7 +6,9 @@
 //! price crash, an optional live liquidation auction at a random offset, and
 //! random rescue inputs. Properties:
 //!
-//! - P1 `successful_rescue_never_lowers_hf`
+//! - P1 `successful_rescue_never_lowers_hf`: HF rises, and reaches the
+//!   trigger unless the amount was the most the rescue may use (a partial
+//!   rescue); during an auction HF also clears Blend's 1.0000100.
 //! - P2 `fee_never_exceeds_curve_bound`
 //! - P3 `arm_never_usable_twice`
 //! - P4 `guard_never_panics`: any input gives `Ok` or a typed `GuardError`.
@@ -82,6 +84,7 @@ struct Built {
     r: Rig,
     keeper: Address,
     auction: bool,
+    cap: i128,
 }
 
 fn build(s: &Scenario) -> Built {
@@ -121,7 +124,7 @@ fn build(s: &Scenario) -> Built {
         }
     }
     let keeper = Address::generate(&w.env);
-    Built { w, r, keeper, auction }
+    Built { w, r, keeper, auction, cap: s.cap_usdc }
 }
 
 fn runner() -> TestRunner {
@@ -141,9 +144,12 @@ struct Pick {
     fee_permille: i128,
 }
 
+/// amount_permille sentinel: send exactly the max this rescue may use.
+const MAX_PERMILLE: i128 = 0;
+
 fn pick() -> impl Strategy<Value = Pick> {
     (
-        prop_oneof![2 => Just(1_000i128), 2 => 900i128..=1_010, 1 => 1i128..=1_010],
+        prop_oneof![2 => Just(1_000i128), 1 => Just(MAX_PERMILLE), 2 => 900i128..=1_010, 1 => 1i128..=1_010],
         prop_oneof![2 => Just(900i128), 3 => 0i128..=1_000, 1 => 1_000i128..=1_100],
     )
         .prop_map(|(a, f)| Pick { amount_permille: a, fee_permille: f })
@@ -154,6 +160,7 @@ fn pick() -> impl Strategy<Value = Pick> {
 struct Tally {
     ok: Cell<u32>,
     ok_auction: Cell<u32>,
+    ok_partial: Cell<u32>,
     typed: std::cell::RefCell<std::collections::BTreeMap<u32, u32>>,
     not_rescuable: Cell<u32>,
 }
@@ -164,8 +171,13 @@ impl Tally {
     }
     fn print(&self, label: &str) {
         println!(
-            "[{label}] {CASES} cases: {} rescued ({} during an auction), {} not rescuable at quote time, typed errors by code {:?}",
-            self.ok.get(), self.ok_auction.get(), self.not_rescuable.get(), self.typed.borrow()
+            "[{label}] {CASES} cases: {} rescued ({} during an auction{}), {} not rescuable at quote time, typed errors by code {:?}",
+            self.ok.get(),
+            self.ok_auction.get(),
+            // only P1 counts partial rescues
+            if self.ok_partial.get() > 0 { std::format!(", {} partial at the max", self.ok_partial.get()) } else { std::string::String::new() },
+            self.not_rescuable.get(),
+            self.typed.borrow()
         );
     }
 }
@@ -177,6 +189,8 @@ struct Attempt {
     fee: i128,
     hf_before: i128,
     acct_before: i128,
+    /// min(cap, balance - fee, needed * slack), as in guard.rescue.
+    max: i128,
     res: Result<guard::RescueReport, GuardError>,
 }
 
@@ -188,10 +202,22 @@ fn attempt(b: &Built, p: &Pick) -> Result<Option<Attempt>, TestCaseError> {
         Err(Ok(_)) => return Ok(None),
         other => return Err(TestCaseError::fail(std::format!("quote not typed: {other:?}"))),
     };
-    let amount = (q.amount * p.amount_permille / 1_000).max(1);
-    let fee_amt = fee::fee_for(amount, q.fee_bps).unwrap() * p.fee_permille / 1_000;
     let hf_before = g.health(&b.r.account);
     let acct_before = b.w.usdc_balance(&b.r.account);
+    let bound = q.needed_amount * (10_000 + guard::NEEDED_SLACK_BPS) / 10_000;
+    let max_for = |fee_amt: i128| b.cap.min(acct_before - fee_amt).min(bound);
+    let fee_of = |amount: i128| fee::fee_for(amount, q.fee_bps).unwrap() * p.fee_permille / 1_000;
+    let (amount, fee_amt) = if p.amount_permille == MAX_PERMILLE {
+        // fee from the quoted amount, then the max for that fee, then the fee
+        // for the max (smaller or equal), whose max is then at least as large,
+        // so the fee stays within the bound for the amount sent.
+        let fee1 = fee_of(max_for(fee_of(q.amount)).max(0));
+        (max_for(fee1).max(1), fee1)
+    } else {
+        let amount = (q.amount * p.amount_permille / 1_000).max(1);
+        (amount, fee_of(amount))
+    };
+    let max = max_for(fee_amt);
     env.set_auths(&rescue_entries_auto(&b.w, &b.r, &b.keeper, amount, fee_amt));
     lift_budget(env);
     let res = match g.try_rescue(&b.r.account, &b.keeper, &amount, &fee_amt) {
@@ -202,7 +228,7 @@ fn attempt(b: &Built, p: &Pick) -> Result<Option<Attempt>, TestCaseError> {
         Err(Ok(e)) => Err(e),
         other => return Err(TestCaseError::fail(std::format!("rescue not typed: {other:?}; diag tail {:?}", tail(env)))),
     };
-    Ok(Some(Attempt { amount, fee: fee_amt, hf_before, acct_before, res }))
+    Ok(Some(Attempt { amount, fee: fee_amt, hf_before, acct_before, max, res }))
 }
 
 fn tail(env: &soroban_sdk::Env) -> std::vec::Vec<std::string::String> {
@@ -233,7 +259,13 @@ fn successful_rescue_never_lowers_hf() {
                     }
                     let live = GuardClient::new(&b.w.env, &b.r.guard).health(&b.r.account);
                     prop_assert!(live > a.hf_before, "HF {} -> {} for {s:?} {p:?}", a.hf_before, live);
-                    prop_assert!(live >= TRIGGER, "HF after {} under trigger for {s:?} {p:?}", live);
+                    if live < TRIGGER {
+                        t.ok_partial.set(t.ok_partial.get() + 1);
+                        prop_assert_eq!(a.amount, a.max, "partial rescue below the max for {:?} {:?}", s, p);
+                    }
+                    if b.auction {
+                        prop_assert!(live >= fee::HF_FLOOR, "auction rescue left HF {} for {s:?} {p:?}", live);
+                    }
                     prop_assert_eq!(rep.hf_before, a.hf_before);
                     prop_assert_eq!(rep.hf_after, live);
                 }
@@ -244,6 +276,7 @@ fn successful_rescue_never_lowers_hf() {
         .unwrap();
     t.print("P1 HF never lowered");
     assert!(t.ok.get() > 0 && t.ok_auction.get() > 0, "P1 must see successful rescues, with and without an auction");
+    assert!(t.ok_partial.get() > 0, "P1 must see partial rescues at the max");
 }
 
 #[test]

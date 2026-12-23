@@ -24,7 +24,7 @@ use common::*;
 use guard::{fee, GuardClient, GuardError};
 use rescue_delegate::RescueDelegateClient;
 use soroban_sdk::{
-    testutils::{Address as _, Ledger, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, Events as _, Ledger, MockAuth, MockAuthInvoke},
     vec, Address, BytesN, IntoVal, Vec,
 };
 
@@ -288,4 +288,85 @@ fn delegate_refuses_request_9_for_another_user() {
     assert!(w.has_auction(&acct));
     let arm = RescueDelegateClient::new(env, &r.delegate).get_arm(&acct).unwrap();
     assert!(!arm.repay_used);
+}
+
+// ---------- partial rescues during an auction ----------
+
+/// Spike position with `cap`, crashed to $0.225 with an auction at k=50.
+/// HF is 0.9359567 and the target needs about 319 USDC: a 150 USDC cap
+/// reaches about 1.026 (over Blend's 1.0000100, under the 1.05 trigger),
+/// an 80 USDC cap only about 0.982.
+fn auction_capped(cap: i128) -> (World, Rig) {
+    let w = blend_world();
+    let r = rig_with(&w, &PositionParams::default(), 30 * DAY, 0_3000000, cap);
+    w.set_xlm(CRASH);
+    let a = open_auction(&w, &r.account);
+    go_to_k(&w, &a, 50);
+    (w, r)
+}
+
+/// A capped rescue at the max still lands during an auction when it clears
+/// Blend's own final check (submit.rs:186-195), and it cancels the auction.
+/// The event says so.
+#[test]
+fn auction_partial_rescue_at_max_succeeds_and_emits_event() {
+    let cap = 150 * S7;
+    let (w, r) = auction_capped(cap);
+    let env = &w.env;
+    let guard = GuardClient::new(env, &r.guard);
+    let keeper = Address::generate(env);
+    let q = guard.quote(&r.account);
+    print_quote("auction, cap 150", &q);
+    assert!(q.amount == cap && q.hf_after < TRIGGER && q.hf_after >= fee::HF_FLOOR);
+    let fee_amt = q.suggested_fee;
+
+    env.set_auths(&rescue_entries_auction(&w, &r, &keeper, cap, fee_amt));
+    lift_budget(env);
+    let report = guard.rescue(&r.account, &keeper, &cap, &fee_amt);
+    let events = env.events().all().filter_by_contract(&r.guard);
+    assert_fits_mainnet(env, "auction partial rescue");
+    let live = guard.health(&r.account);
+    println!(
+        "[auction partial] amount {} fee {}: HF {} -> {} (live {}), auction left: {}",
+        fmt7(cap), fmt7(fee_amt), fmt7(report.hf_before), fmt7(report.hf_after), fmt7(live), w.has_auction(&r.account)
+    );
+    assert!(!w.has_auction(&r.account));
+    assert!(report.hf_after > report.hf_before);
+    assert!(report.hf_after >= fee::HF_FLOOR && report.hf_after < TRIGGER);
+    assert_eq!(report.hf_after, live);
+    assert_eq!(w.usdc_balance(&keeper), fee_amt);
+
+    let want = guard::RescueEvent {
+        account: r.account.clone(),
+        keeper: keeper.clone(),
+        amount: cap,
+        fee: fee_amt,
+        hf_before: report.hf_before,
+        hf_after: report.hf_after,
+        auction_cancelled: true,
+    };
+    println!("[auction partial] guard events: {}", events.events().len());
+    assert_eq!(events.events(), &[soroban_sdk::Event::to_xdr(&want, env, &r.guard)]);
+}
+
+/// A capped rescue at the max that would leave HF under Blend's 1.0000100
+/// cannot cancel the auction (InvalidHf, 1205); the guard refuses it first
+/// with a typed error and nothing moves.
+#[test]
+fn auction_partial_rescue_below_blend_floor_is_typed() {
+    let cap = 80 * S7;
+    let (w, r) = auction_capped(cap);
+    let env = &w.env;
+    let guard = GuardClient::new(env, &r.guard);
+    let keeper = Address::generate(env);
+    let q = guard.quote(&r.account);
+    print_quote("auction, cap 80", &q);
+    assert!(q.amount == cap && q.hf_after > q.hf && q.hf_after < fee::HF_FLOOR);
+    let before = (w.usdc_balance(&r.account), w.usdc_balance(&keeper));
+    env.set_auths(&rescue_entries_auction(&w, &r, &keeper, cap, q.suggested_fee));
+    let got = guard.try_rescue(&r.account, &keeper, &cap, &q.suggested_fee);
+    println!("[auction, cap 80, at max] -> {:?}", got);
+    assert_eq!(got.err(), Some(Ok(GuardError::BelowBlendHfFloor)));
+    assert!(w.has_auction(&r.account));
+    assert_eq!((w.usdc_balance(&r.account), w.usdc_balance(&keeper)), before);
 }

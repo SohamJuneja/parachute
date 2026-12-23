@@ -34,6 +34,7 @@ const GUARD: Table = {
     311: "InsufficientBalance", 312: "AboveNeeded", 313: "MathOverflow", 314: "MathDivByZero",
     315: "NegativeFee", 316: "FeeAboveBound", 317: "RescueTooSmall", 318: "PostHfNotImproved",
     319: "PostHfBelowTrigger", 320: "AuctionDeleteNotAllowed", 321: "BelowMinCollateral",
+    322: "BelowBlendHfFloor",
   },
 };
 const ORACLE: Table = { name: "OracleError", codes: { 401: "NonPositivePrice", 402: "LockHeld", 403: "NotHolder", 404: "BadTtl" } };

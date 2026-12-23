@@ -25,7 +25,8 @@
     "web:build": "npm run build -w web",
     "web:e2e": "npm run e2e -w web",
     "scan:secrets": "node scripts/scan-secrets.ts",
-    "verify:wasm": "node scripts/verify-wasm.ts"
+    "verify:wasm": "node scripts/verify-wasm.ts",
+    "measure:rescue": "node scripts/measure-rescue.ts"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.4.0"

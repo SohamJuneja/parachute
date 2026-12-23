@@ -20,22 +20,31 @@
 //! and turns on the final health check (submit.rs:186-195), which requires
 //! HF >= 1.0000100 and collateral >= the pool's `min_collateral`.
 //!
-//! Rescue outcome checks, both typed errors that revert everything:
-//! - before the pool is called, the mirror's predicted HF after the repay must
-//!   be above HF before and at least the trigger (`RescueTooSmall`);
-//! - after the submit, positions and oracle are read again and the live HF
-//!   must satisfy the same two conditions (`PostHfNotImproved`,
+//! Rescue outcome rule: HF after must be above HF before, always. It must
+//! also reach the trigger, unless `amount` is the most this rescue may use,
+//! `min(cap, balance - fee, needed * (1 + NEEDED_SLACK_BPS / 10000))`: a
+//! rescue limited by the cap or the account's reserve still lowers the
+//! liquidation risk, so it is allowed to land short of the trigger. During an
+//! auction Blend's own final check still applies (HF >= 1.0000100,
+//! submit.rs:186-195); the guard refuses a rescue that would miss it first
+//! (`BelowBlendHfFloor`). The rule is checked twice, each time with typed
+//! errors that revert everything:
+//! - before the pool is called, on the mirror's predicted HF (`RescueTooSmall`,
+//!   `BelowBlendHfFloor`);
+//! - after the submit, on positions and oracle read again (`PostHfNotImproved`,
 //!   `PostHfBelowTrigger`). The mirror is exact for Blend v2.0.0, so the
 //!   post-condition is the backstop for a divergence between the mirror and
 //!   the pool, not the primary check.
+//!
+//! Every successful rescue publishes a `rescue` event (`RescueEvent`).
 
 pub mod fee;
 pub mod health;
 
 use health::{HealthError, Positions, Prices, ReserveState, SCALAR_7};
 use soroban_sdk::{
-    contract, contractclient, contracterror, contractimpl, contracttype, token::TokenClient, vec,
-    Address, Env,
+    contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token::TokenClient,
+    vec, Address, Env,
 };
 
 /// Blend v2.0.0 pool interface and types, generated from the vendored wasm spec.
@@ -142,6 +151,23 @@ pub struct RescueReport {
     pub fee: i128,
 }
 
+/// Published by every successful `rescue`. Topics: `"rescue"`, account, keeper.
+/// HF values with 7 decimals. `auction_cancelled` is true when the submit
+/// carried request 9 and deleted a live liquidation auction.
+#[contractevent(topics = ["rescue"])]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RescueEvent {
+    #[topic]
+    pub account: Address,
+    #[topic]
+    pub keeper: Address,
+    pub amount: i128,
+    pub fee: i128,
+    pub hf_before: i128,
+    pub hf_after: i128,
+    pub auction_cancelled: bool,
+}
+
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
@@ -163,17 +189,23 @@ pub enum GuardError {
     NegativeFee = 315,
     FeeAboveBound = 316,
     /// Pre-check: the mirror predicts HF after the repay is not above HF before,
-    /// or is below the trigger. Nothing was armed or called.
+    /// or is below the trigger while `amount` is less than the most this
+    /// rescue may use. Nothing was armed or called.
     RescueTooSmall = 317,
     /// Post-condition: live HF after the submit is not above HF before.
     PostHfNotImproved = 318,
-    /// Post-condition: live HF after the submit is below the trigger.
+    /// Post-condition: live HF after the submit is below the trigger while
+    /// `amount` is less than the most this rescue may use.
     PostHfBelowTrigger = 319,
     /// A liquidation auction is live but the pool status forbids request 9.
     AuctionDeleteNotAllowed = 320,
     /// A liquidation auction is live and the account's collateral is below the
     /// pool's `min_collateral`, so Blend's final check would refuse request 9.
     BelowMinCollateral = 321,
+    /// A liquidation auction is live and the predicted HF after the repay is
+    /// below 1.0000100, so Blend's final check would refuse request 9
+    /// (submit.rs:186-191, InvalidHf 1205).
+    BelowBlendHfFloor = 322,
 }
 
 impl From<HealthError> for GuardError {
@@ -259,8 +291,10 @@ impl Guard {
 
     /// Permissionless conditional rescue with a keeper-chosen amount and a
     /// keeper-named fee. HF is always measured here, never taken from the caller.
-    /// Reverts with a typed error unless HF after the rescue is above HF before
-    /// and at least the trigger, measured from live positions and the oracle.
+    /// Reverts with a typed error unless HF after the rescue, measured from live
+    /// positions and the oracle, is above HF before and either at least the
+    /// trigger or the result of the largest amount this rescue may use
+    /// (min(cap, balance - fee, needed * (1 + NEEDED_SLACK_BPS / 10000))).
     pub fn rescue(env: Env, account: Address, keeper: Address, amount: i128, fee: i128) -> Result<RescueReport, GuardError> {
         let cfg = config(&env);
         let acfg = account_cfg(&env, &account)?;
@@ -298,12 +332,14 @@ impl Guard {
         if amount > bound {
             return Err(GuardError::AboveNeeded);
         }
-        // Pre-check with the mirror. Blend's own health check (submit.rs:186-195)
-        // runs only when request 9 is present and would surface as a pool panic;
-        // a Repay that burns zero dTokens panics too (user.rs:83-86). Both are
-        // caught here as one typed error instead.
+        // The most this rescue may use. The checks above make amount <= max;
+        // a rescue at the max may land short of the trigger.
+        let max_amount = acfg.cap.min(balance - fee).min(bound);
+        let at_max = amount == max_amount;
+        // Pre-check with the mirror. A Repay that burns zero dTokens panics in
+        // Blend (user.rs:83-86); it shows up here as no HF improvement.
         let predicted = to7(snap.hf_after_repay(&ev, amount)?, ev.os)?;
-        if predicted <= hf7 || predicted < acfg.trigger {
+        if predicted <= hf7 || (predicted < acfg.trigger && !at_max) {
             return Err(GuardError::RescueTooSmall);
         }
 
@@ -314,6 +350,7 @@ impl Guard {
         ];
         // get_auction panics when there is none (pool/src/contract.rs:580-582,
         // storage.rs:607-616 `unwrap_optimized`); try_ turns that into Err.
+        let mut auction_cancelled = false;
         if let Ok(Ok(_)) = pool.try_get_auction(&AUCTION_USER_LIQUIDATION, &account) {
             let pcfg = pool.get_config();
             if pcfg.status > MAX_STATUS_FOR_DELETE {
@@ -324,11 +361,17 @@ impl Guard {
             if ev.c < pcfg.min_collateral {
                 return Err(GuardError::BelowMinCollateral);
             }
+            // Blend's final check, HF >= 1.0000100 (submit.rs:186-191). Only a
+            // rescue at the max can get here below the trigger.
+            if predicted < fee::HF_FLOOR {
+                return Err(GuardError::BelowBlendHfFloor);
+            }
             requests.push_back(blend::Request {
                 request_type: REQUEST_DELETE_LIQUIDATION_AUCTION,
                 address: account.clone(),
                 amount: 0,
             });
+            auction_cancelled = true;
         }
 
         RescueDelegateClient::new(&env, &cfg.rescue_delegate).arm(&account, &amount, &fee, &keeper);
@@ -340,13 +383,14 @@ impl Guard {
         if hf_after <= hf7 {
             return Err(GuardError::PostHfNotImproved);
         }
-        if hf_after < acfg.trigger {
+        if hf_after < acfg.trigger && !at_max {
             return Err(GuardError::PostHfBelowTrigger);
         }
 
         if fee > 0 {
             TokenClient::new(&env, &cfg.debt_asset).transfer(&account, &keeper, &fee);
         }
+        RescueEvent { account, keeper, amount, fee, hf_before: hf7, hf_after, auction_cancelled }.publish(&env);
         Ok(RescueReport { hf_before: hf7, hf_after, repaid: amount, fee_bps: bps, fee })
     }
 }
