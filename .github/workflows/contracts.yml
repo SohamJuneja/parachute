@@ -1,0 +1,53 @@
+# Contracts: tests, clippy and the reproducible-wasm hash check on every push.
+# The toolchain comes from rust-toolchain.toml (rustc 1.100.1, wasm32v1-none).
+name: Contracts
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo test
+        run: cargo test --workspace --locked
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  wasm-hashes:
+    runs-on: ubuntu-latest
+    env:
+      STELLAR_CLI_VERSION: 30.0.1
+      # Digest GitHub publishes for stellar-cli-30.0.1-x86_64-unknown-linux-gnu.tar.gz
+      # (gh api repos/stellar/stellar-cli/releases/tags/v30.0.1).
+      STELLAR_CLI_SHA256: 48c70074020e09af0a3ebbd2bf62d53c9aec47935e49a112d3cd90fb4e37658f
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Install stellar-cli
+        run: |
+          f=stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz
+          curl -fsSLO "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/$f"
+          echo "${STELLAR_CLI_SHA256}  $f" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$f" -C "$HOME/.local/bin" stellar
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Build and compare with wasm/SHA256SUMS
+        run: npm run verify:wasm -- --build-only

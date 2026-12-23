@@ -1,0 +1,7 @@
+# Pinned so wasm/SHA256SUMS reproduces: the wasm hash depends on the rustc
+# version (soroban-sdk embeds it as `rsver` meta). See wasm/README.md.
+[toolchain]
+channel = "1.100.1"
+targets = ["wasm32v1-none"]
+components = ["clippy"]
+profile = "minimal"

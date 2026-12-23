@@ -22,7 +22,8 @@ const RESCUE: Table = {
     201: "NotArmed", 202: "ArmStale", 203: "ArmConsumed", 204: "NoContext", 205: "WrongRoot",
     206: "WrongParties", 207: "WrongRequestType", 208: "WrongAsset", 209: "OverArmed", 210: "BadTransfer",
     211: "UnexpectedContext", 212: "BadArgs", 213: "NonPositive", 215: "WrongFeeRecipient",
-    216: "FeeMismatch", 217: "FeeBeforeRepay", 218: "FeeConsumed",
+    216: "FeeMismatch", 217: "FeeBeforeRepay", 218: "FeeConsumed", 219: "DeleteWithoutRepay",
+    220: "WrongAuctionUser", 221: "DuplicateDelete",
   },
 };
 const GUARD: Table = {
@@ -31,7 +32,8 @@ const GUARD: Table = {
     301: "NotRegistered", 302: "HfAboveTrigger", 303: "NoDebt", 304: "StalePrice", 305: "NothingToRepay",
     306: "TooManyPositions", 307: "BadConfig", 308: "MissingPrice", 309: "NonPositiveAmount", 310: "AboveCap",
     311: "InsufficientBalance", 312: "AboveNeeded", 313: "MathOverflow", 314: "MathDivByZero",
-    315: "NegativeFee", 316: "FeeAboveBound",
+    315: "NegativeFee", 316: "FeeAboveBound", 317: "RescueTooSmall", 318: "PostHfNotImproved",
+    319: "PostHfBelowTrigger", 320: "AuctionDeleteNotAllowed", 321: "BelowMinCollateral",
   },
 };
 const ORACLE: Table = { name: "OracleError", codes: { 401: "NonPositivePrice", 402: "LockHeld", 403: "NotHolder", 404: "BadTtl" } };

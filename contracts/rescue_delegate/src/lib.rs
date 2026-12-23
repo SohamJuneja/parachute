@@ -7,8 +7,15 @@
 //! `guard.rescue` and valid only in the ledger it was set, authorizes exactly two
 //! contexts, each at most once:
 //!
-//! 1. Repay: `pool.submit(account, account, account, [Repay(debt_asset, <= amount)])`
-//!    with its only sub-invocation `debt_asset.transfer(account, pool, total)`.
+//! 1. Repay: `pool.submit(account, account, account, requests)` with its only
+//!    sub-invocation `debt_asset.transfer(account, pool, total)`, where
+//!    `requests` holds one or more `Repay(debt_asset, amount > 0)` summing to at
+//!    most the armed amount, plus at most one
+//!    `DeleteLiquidationAuction(address = account, amount = 0)`. Request 9 is
+//!    accepted only next to a Repay in the same submit, so a delegated auth can
+//!    cancel an auction only while paying the debt down. Blend applies request 9
+//!    to `from` (pool/src/pool/actions.rs:267-276) and then requires
+//!    HF >= 1.0000100 for the whole submit (pool/src/pool/submit.rs:186-195).
 //! 2. Fee:   `debt_asset.transfer(account, keeper, fee)`, exact keeper and exact fee,
 //!    only after the repay was authorized.
 //!
@@ -33,6 +40,8 @@ pub struct Request {
 
 /// Blend v2 RequestType::Repay (pool/src/pool/actions.rs:29).
 pub const REQUEST_REPAY: u32 = 5;
+/// Blend v2 RequestType::DeleteLiquidationAuction (pool/src/pool/actions.rs:33).
+pub const REQUEST_DELETE_LIQUIDATION_AUCTION: u32 = 9;
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +89,12 @@ pub enum RescueError {
     FeeMismatch = 216,
     FeeBeforeRepay = 217,
     FeeConsumed = 218,
+    /// Request 9 in a submit with no Repay.
+    DeleteWithoutRepay = 219,
+    /// Request 9 whose address is not the armed account.
+    WrongAuctionUser = 220,
+    /// More than one request 9 in a submit.
+    DuplicateDelete = 221,
 }
 
 const ARM_TTL: u32 = 100;
@@ -190,17 +205,40 @@ fn check_repay(env: &Env, cfg: &Config, root: &ContractContext, contexts: &Vec<C
         return Err(RescueError::BadArgs);
     }
     let mut total: i128 = 0;
+    let mut repays: u32 = 0;
+    let mut delete = false;
     for r in requests.iter() {
-        if r.request_type != REQUEST_REPAY {
-            return Err(RescueError::WrongRequestType);
+        match r.request_type {
+            REQUEST_REPAY => {
+                if r.address != cfg.debt_asset {
+                    return Err(RescueError::WrongAsset);
+                }
+                if r.amount <= 0 {
+                    return Err(RescueError::NonPositive);
+                }
+                total = total.checked_add(r.amount).ok_or(RescueError::BadArgs)?;
+                repays += 1;
+            }
+            REQUEST_DELETE_LIQUIDATION_AUCTION => {
+                if delete {
+                    return Err(RescueError::DuplicateDelete);
+                }
+                // Blend ignores the address and deletes the auction of `from`
+                // (actions.rs:268-269). Requiring it to name the account keeps
+                // the signed request honest about whose auction it cancels.
+                if r.address != account {
+                    return Err(RescueError::WrongAuctionUser);
+                }
+                if r.amount != 0 {
+                    return Err(RescueError::BadArgs);
+                }
+                delete = true;
+            }
+            _ => return Err(RescueError::WrongRequestType),
         }
-        if r.address != cfg.debt_asset {
-            return Err(RescueError::WrongAsset);
-        }
-        if r.amount <= 0 {
-            return Err(RescueError::NonPositive);
-        }
-        total = total.checked_add(r.amount).ok_or(RescueError::BadArgs)?;
+    }
+    if delete && repays == 0 {
+        return Err(RescueError::DeleteWithoutRepay);
     }
     if total > arm.amount {
         return Err(RescueError::OverArmed);

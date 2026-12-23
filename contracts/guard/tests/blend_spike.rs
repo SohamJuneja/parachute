@@ -18,12 +18,15 @@ use soroban_sdk::{
     vec, Address, BytesN, Env, Error, String, Vec,
 };
 
+#[allow(clippy::too_many_arguments)]
 mod pool {
     soroban_sdk::contractimport!(file = "../../vendor/blend/v2.0.0/pool_v2.0.0.wasm");
 }
+#[allow(clippy::too_many_arguments)]
 mod backstop {
     soroban_sdk::contractimport!(file = "../../vendor/blend/v2.0.0/backstop_v2.0.0.wasm");
 }
+#[allow(clippy::too_many_arguments)]
 mod pool_factory {
     soroban_sdk::contractimport!(file = "../../vendor/blend/v2.0.0/pool-factory_v2.0.0.wasm");
 }
@@ -313,5 +316,5 @@ fn blend_v2_borrow_crash_liquidation_under_sdk30() {
     // Post-liquidation HF per the mirror, inside Blend's [1.03, 1.15] window.
     let hf_post = hf(&[(0, coll[0].1 - lot)], &[(1, liab[0].1 - bid)], &reserves, &prices);
     println!("mirror HF after the quoted liquidation: {}", fmt7(hf_post));
-    assert!(hf_post >= 1_0300000 && hf_post <= 1_1500000);
+    assert!((1_0300000..=1_1500000).contains(&hf_post));
 }

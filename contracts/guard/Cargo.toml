@@ -18,3 +18,7 @@ rescue_delegate = { path = "../rescue_delegate" }
 demo_oracle = { path = "../mocks/demo_oracle" }
 mock_comet = { path = "../mocks/mock_comet" }
 ed25519-dalek = "2.2.0"
+proptest = "=1.11.0"
+
+[lints]
+workspace = true

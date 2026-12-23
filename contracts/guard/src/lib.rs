@@ -8,8 +8,26 @@
 //! oracle and computes HF with `health` (a pure mirror of Blend's math). It
 //! refuses with a typed error unless every bound holds, then arms the rescue
 //! delegate for exactly (amount, fee, keeper), calls
-//! `pool.submit(account, account, account, [Repay amount])`, and pays the
-//! keeper `usdc.transfer(account, keeper, fee)`.
+//! `pool.submit(account, account, account, requests)`, and pays the keeper
+//! `usdc.transfer(account, keeper, fee)`.
+//!
+//! `requests` is `[Repay amount]`, or `[Repay amount, DeleteLiquidationAuction]`
+//! when a user-liquidation auction is live for the account. Blend v2.0.0
+//! refuses any submit that leaves `from` with a live liquidation auction
+//! (pool/src/pool/submit.rs:170-177, `AuctionInProgress`), so a lone Repay
+//! cannot land during an auction. Request 9 deletes it in the same submit
+//! (pool/src/pool/actions.rs:267-276 calling pool/src/auctions/auction.rs:121-126)
+//! and turns on the final health check (submit.rs:186-195), which requires
+//! HF >= 1.0000100 and collateral >= the pool's `min_collateral`.
+//!
+//! Rescue outcome checks, both typed errors that revert everything:
+//! - before the pool is called, the mirror's predicted HF after the repay must
+//!   be above HF before and at least the trigger (`RescueTooSmall`);
+//! - after the submit, positions and oracle are read again and the live HF
+//!   must satisfy the same two conditions (`PostHfNotImproved`,
+//!   `PostHfBelowTrigger`). The mirror is exact for Blend v2.0.0, so the
+//!   post-condition is the backstop for a divergence between the mirror and
+//!   the pool, not the primary check.
 
 pub mod fee;
 pub mod health;
@@ -21,6 +39,7 @@ use soroban_sdk::{
 };
 
 /// Blend v2.0.0 pool interface and types, generated from the vendored wasm spec.
+#[allow(clippy::too_many_arguments)]
 pub mod blend {
     soroban_sdk::contractimport!(file = "../../vendor/blend/v2.0.0/pool_v2.0.0.wasm");
 }
@@ -38,7 +57,18 @@ pub trait RescueDelegateApi {
 }
 
 /// Blend v2 RequestType::Repay (pool/src/pool/actions.rs:29).
-const REQUEST_REPAY: u32 = 5;
+pub const REQUEST_REPAY: u32 = 5;
+/// Blend v2 RequestType::DeleteLiquidationAuction (pool/src/pool/actions.rs:33).
+/// Blend ignores the request's address and amount (actions.rs:268, "request
+/// object is ignored besides type"); amount must still be >= 0 (actions.rs:140).
+/// The guard sends `address = account, amount = 0`, the shape the rescue
+/// delegate accepts.
+pub const REQUEST_DELETE_LIQUIDATION_AUCTION: u32 = 9;
+/// Blend v2 AuctionType::UserLiquidation (pool/src/auctions/auction.rs:19-20).
+pub const AUCTION_USER_LIQUIDATION: u32 = 0;
+/// Request 9 is refused for pool status > 1 (pool/src/pool/pool.rs:75-81,
+/// `InvalidPoolStatus`).
+const MAX_STATUS_FOR_DELETE: u32 = 1;
 /// Blend rejects prices older than this (pool/src/pool/pool.rs:126).
 const MAX_PRICE_AGE: u64 = 24 * 60 * 60;
 /// Most reserves a single account position may touch in this spike.
@@ -132,6 +162,18 @@ pub enum GuardError {
     MathDivByZero = 314,
     NegativeFee = 315,
     FeeAboveBound = 316,
+    /// Pre-check: the mirror predicts HF after the repay is not above HF before,
+    /// or is below the trigger. Nothing was armed or called.
+    RescueTooSmall = 317,
+    /// Post-condition: live HF after the submit is not above HF before.
+    PostHfNotImproved = 318,
+    /// Post-condition: live HF after the submit is below the trigger.
+    PostHfBelowTrigger = 319,
+    /// A liquidation auction is live but the pool status forbids request 9.
+    AuctionDeleteNotAllowed = 320,
+    /// A liquidation auction is live and the account's collateral is below the
+    /// pool's `min_collateral`, so Blend's final check would refuse request 9.
+    BelowMinCollateral = 321,
 }
 
 impl From<HealthError> for GuardError {
@@ -217,6 +259,8 @@ impl Guard {
 
     /// Permissionless conditional rescue with a keeper-chosen amount and a
     /// keeper-named fee. HF is always measured here, never taken from the caller.
+    /// Reverts with a typed error unless HF after the rescue is above HF before
+    /// and at least the trigger, measured from live positions and the oracle.
     pub fn rescue(env: Env, account: Address, keeper: Address, amount: i128, fee: i128) -> Result<RescueReport, GuardError> {
         let cfg = config(&env);
         let acfg = account_cfg(&env, &account)?;
@@ -254,23 +298,55 @@ impl Guard {
         if amount > bound {
             return Err(GuardError::AboveNeeded);
         }
+        // Pre-check with the mirror. Blend's own health check (submit.rs:186-195)
+        // runs only when request 9 is present and would surface as a pool panic;
+        // a Repay that burns zero dTokens panics too (user.rs:83-86). Both are
+        // caught here as one typed error instead.
+        let predicted = to7(snap.hf_after_repay(&ev, amount)?, ev.os)?;
+        if predicted <= hf7 || predicted < acfg.trigger {
+            return Err(GuardError::RescueTooSmall);
+        }
+
+        let pool = blend::Client::new(&env, &cfg.pool);
+        let mut requests = vec![
+            &env,
+            blend::Request { request_type: REQUEST_REPAY, address: cfg.debt_asset.clone(), amount },
+        ];
+        // get_auction panics when there is none (pool/src/contract.rs:580-582,
+        // storage.rs:607-616 `unwrap_optimized`); try_ turns that into Err.
+        if let Ok(Ok(_)) = pool.try_get_auction(&AUCTION_USER_LIQUIDATION, &account) {
+            let pcfg = pool.get_config();
+            if pcfg.status > MAX_STATUS_FOR_DELETE {
+                return Err(GuardError::AuctionDeleteNotAllowed);
+            }
+            // Repay leaves collateral unchanged; Blend compares the same
+            // effective collateral base (submit.rs:192).
+            if ev.c < pcfg.min_collateral {
+                return Err(GuardError::BelowMinCollateral);
+            }
+            requests.push_back(blend::Request {
+                request_type: REQUEST_DELETE_LIQUIDATION_AUCTION,
+                address: account.clone(),
+                amount: 0,
+            });
+        }
 
         RescueDelegateClient::new(&env, &cfg.rescue_delegate).arm(&account, &amount, &fee, &keeper);
-        blend::Client::new(&env, &cfg.pool).submit(
-            &account,
-            &account,
-            &account,
-            &vec![
-                &env,
-                blend::Request { request_type: REQUEST_REPAY, address: cfg.debt_asset.clone(), amount },
-            ],
-        );
+        pool.submit(&account, &account, &account, &requests);
+
+        // Post-condition on live state. An Err return reverts the whole
+        // invocation: the arm, the repay and its token transfer.
+        let hf_after = Snapshot::load(&env, &cfg, &account)?.hf7()?;
+        if hf_after <= hf7 {
+            return Err(GuardError::PostHfNotImproved);
+        }
+        if hf_after < acfg.trigger {
+            return Err(GuardError::PostHfBelowTrigger);
+        }
+
         if fee > 0 {
             TokenClient::new(&env, &cfg.debt_asset).transfer(&account, &keeper, &fee);
         }
-
-        let after = Snapshot::load(&env, &cfg, &account)?;
-        let hf_after = after.eval(&cfg)?.hf7()?;
         Ok(RescueReport { hf_before: hf7, hf_after, repaid: amount, fee_bps: bps, fee })
     }
 }
@@ -412,6 +488,13 @@ impl Snapshot {
             s.n += 1;
         }
         Ok(s)
+    }
+
+    /// Live HF (7 decimals) of every position, `i128::MAX` with no liabilities
+    /// left (a full repay removes the debt entry, user.rs:91-92).
+    fn hf7(&self) -> GResult<i128> {
+        let hf = health::health_factor(self.positions(&self.liab[..self.nl]), &self.reserves[..self.n], self.prices())?;
+        to7(hf, health::pow10(self.decimals)?)
     }
 
     fn prices(&self) -> Prices<'_> {

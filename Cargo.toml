@@ -11,8 +11,19 @@ members = [
 edition = "2021"
 publish = false
 
+[workspace.lints.clippy]
+# Amounts and prices are written with Blend's 7-decimal grouping, e.g. 0_3000000
+# for 0.30 (Blend v2.0.0 does the same throughout its own tests).
+zero_prefixed_literal = "allow"
+
 [workspace.dependencies]
 soroban-sdk = "=30.0.0"
+
+# Tests run Blend's wasm inside soroban-env-host; an optimized host and VM cut
+# the property tests from about 6 minutes to about 2.5. Our crates stay at
+# opt-level 0 for debuggable tests. The wasm release build is unaffected.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 opt-level = "z"
