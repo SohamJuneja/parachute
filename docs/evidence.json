@@ -1,62 +1,62 @@
 {
-  "date": "2026-12-23T19:55:39.070Z",
+  "date": "2026-12-23T21:33:40.058Z",
   "network": "testnet",
-  "runId": "b14c9ab0a65802d7",
+  "runId": "b09d84c2780d723c",
   "contracts": {
-    "pool": "CACDXIP2BCCS427G3SXMBB62B376U3GR56BVQHAOR7UDV2G57W43B4B7",
-    "guard": "CCZCQITGWBLNL5ZALC4465T4WBEDWLZGNB5VXESJ72FVPUHSHW43T5CA",
-    "rescue_delegate": "CCG7BSTLRKPDXZJLC4JYIMLZYZAUYMMRFCOQ6D2FALWHE4Z7GHYTFGWX",
-    "demo_oracle": "CATPOASQ7I6VVQ4WMOCV56LKQ5UF72SWUGRZITNXNAK62KBGLB3NR5O6",
-    "backstop": "CBILNYNY4BCULF4YVKYWNI3S3L4234CXXXXVAJQDXOEKFZUCRZN7GTJS"
+    "pool": "CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA",
+    "guard": "CAXVJ5URKLOKV2YDJZ5XMEJNN7NE47GFZHJGXMJQHLSQ4EQH6TNISHCA",
+    "rescue_delegate": "CCUGRKXOHNKSTWWD6WO6O4PCQFG5EF2M2CBWFGT5H6ZJ6TMYQLV72D32",
+    "demo_oracle": "CAI2NVEWGOGW4DXEH4TTGBUKOKXACC5BCEPG5KB2QMTRSNYKZST6OQZJ",
+    "backstop": "CDVQHSU4A73LUMYVCXUSQBHBTMNU2WFY25ZAHMC6CEINY4KMPHABDWP4"
   },
   "accounts": {
-    "protected": "CBEN33JCBEL4AOC4NQ52P3DYP6DXH2RYFQYISMPZ4ITCNHLBZ6E2VORC",
-    "twin": "CCTYC6ZGLXZS665APMTMBYKOOBZBQR6NCUQS6MQZK6YWRWGUS67WUWJQ"
+    "protected": "CCMV6GU6DGWRIAFXGZV5QMHTG6SRATJM6BF463DKVGNFUCKIPPZWXYNG",
+    "twin": "CBZPCAYDCEVUJUCCEN5CEE5JQH4JWYLDAVP7QQBCNNVDKBGQMHXY36FT"
   },
   "txs": {
     "rescue": {
-      "hash": "2bc408e0c1b6557f2509306287bbac4f22672e81ef1872b090e175a0d4b4a6ea",
-      "url": "https://stellar.expert/explorer/testnet/tx/2bc408e0c1b6557f2509306287bbac4f22672e81ef1872b090e175a0d4b4a6ea"
+      "hash": "4a9a4a6ab651dd6df883663d8368668c087186ded4163addcd71b67eccceec3e",
+      "url": "https://stellar.expert/explorer/testnet/tx/4a9a4a6ab651dd6df883663d8368668c087186ded4163addcd71b67eccceec3e"
     },
     "auction": {
-      "hash": "2d7b9a6521f2cd1180ba7431c80e4e82c15986af071a162e9561babc1c0a0fd0",
-      "url": "https://stellar.expert/explorer/testnet/tx/2d7b9a6521f2cd1180ba7431c80e4e82c15986af071a162e9561babc1c0a0fd0"
+      "hash": "64b71f6df73c3490104626fcbdbfe9f8490966b4534c55c834c15c74e6c7ddc1",
+      "url": "https://stellar.expert/explorer/testnet/tx/64b71f6df73c3490104626fcbdbfe9f8490966b4534c55c834c15c74e6c7ddc1"
     },
     "fill": {
-      "hash": "9d19de82dc9954173efd1af5adc55d41e91b7d2c68acfa78f5cc777a502165b4",
-      "url": "https://stellar.expert/explorer/testnet/tx/9d19de82dc9954173efd1af5adc55d41e91b7d2c68acfa78f5cc777a502165b4"
+      "hash": "8ba9880d2e796c290b8b8b080a7e818fe10e2f92ba7bd3f67d2c7b3a0c540072",
+      "url": "https://stellar.expert/explorer/testnet/tx/8ba9880d2e796c290b8b8b080a7e818fe10e2f92ba7bd3f67d2c7b3a0c540072"
     }
   },
   "k": 176,
-  "fillLedger": 6406412,
+  "fillLedger": 6407588,
   "protectedChange": {
     "usd": "-$2.20",
-    "value": "-2.1957327"
+    "value": "-2.1957729"
   },
   "twinChange": {
     "usd": "-$368.44",
-    "value": "-368.4370382"
+    "value": "-368.4370562"
   },
   "rescueFeePusd": "2.1953055",
   "xlmPriceEnd": "0.3000000",
   "startEquityUsd": {
-    "protected": "1689.9999949",
-    "twin": "1689.9999949"
+    "protected": "1689.9999944",
+    "twin": "1689.9999971"
   },
   "cards": {
     "protected": {
       "hf": "1.4081628",
       "xlmHeld": "10000.0000000",
-      "debtPusd": "1517.9351997",
-      "reservePusd": "205.7394619",
-      "equityUsd": "1687.8042622"
+      "debtPusd": "1517.9352390",
+      "reservePusd": "205.7394605",
+      "equityUsd": "1687.8042215"
     },
     "twin": {
-      "hf": "1.7502958",
+      "hf": "1.7502957",
       "xlmHeld": "5180.8771200",
-      "debtPusd": "632.7001793",
+      "debtPusd": "632.7001951",
       "reservePusd": "400.0000000",
-      "equityUsd": "1321.5629567"
+      "equityUsd": "1321.5629409"
     }
   }
 }
