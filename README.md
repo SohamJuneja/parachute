@@ -1,5 +1,7 @@
 # Parachute
 
+![A live run on testnet, sped up: XLM crashes, a keeper rescues the protected loan, a liquidation auction opens on the unprotected one, and the result banner compares them](docs/demo.gif)
+
 **Blend liquidates you at the bottom. Parachute repays a little, early, from your own reserve. Anyone can pull the cord, but only when the chain says you are falling.**
 
 Live demo: https://sohamjuneja.github.io/parachute/ (no wallet, no setup, about 2.5 minutes)
@@ -73,6 +75,14 @@ Then it arms the delegate, calls Blend, and checks the result. HF must end highe
 
 **A second chance during a live auction.** If an auction has already started, the guard repays and deletes the auction in one `submit`, as long as the loan ends above Blend's floor. Mainnet data says liquidators wait a median of 182 ledgers, about 15 minutes. Parachute can use that window. In our testnet drill the rescue landed at k = 51, took HF from 0.9375 to the target and cancelled the auction ([fd93f72f](https://stellar.expert/explorer/testnet/tx/fd93f72ff0a5139d479e4923502e71a84f201967f5cdb4dc58f71fe9a8ef3aeb)).
 
+## Design choices
+
+**Your account, not a vault.** The position never leaves the borrower's own contract account. The delegate can only approve a repay into it and a capped fee.
+
+**Any keeper, paid.** There is no single bot to trust or keep alive. The fee curve pays strangers to rescue early.
+
+**Real crash, real fill.** The demo moves a real on-chain oracle, and in our full run a real liquidator filled the twin on-chain. Nothing is simulated except the projection of that fill (in the browser and in `npm run demo`), and our full run checks it: at k = 176 the projection matched the real fill to the stroop.
+
 ## Who it is for
 
 - **Blend borrowers** who do not want to watch a health factor at 3 a.m. and do not want to hand a bot their keys.
@@ -104,6 +114,8 @@ On Windows the same commands work in PowerShell, with one catch: Windows PowerSh
 | `npm run drill:auction` | Rescue a loan during a live liquidation auction |
 | `npm run measure:rescue` | Simulate both rescue types and print resources against network limits |
 | `npm run web:dev` | The web app locally |
+| `npm run web:e2e:mobile` | Check both pages at 390 px for anything that overflows (after `npm run web:build`) |
+| `npm run web:gif` | Record `docs/demo.gif` from a live run (needs ffmpeg) |
 | `npm run setup:testnet -- --fresh` | Deploy the whole stack yourself: about 7 minutes on a fresh clone (about 4 of them on-chain) |
 | `npm test`, `cargo test` | Unit, integration and property tests |
 | `npm run verify:wasm` | Rebuild every contract and compare it with what is deployed |
@@ -193,6 +205,7 @@ To check that the deployed code is this code: `npm run verify:wasm`.
 
 - Support OpenZeppelin smart accounts and passkeys as a module, so any Stellar smart wallet can offer protection without our account contract
 - A second rescue action: add collateral instead of repaying
+- Rescue with no reserve: flash-borrow the debt asset, repay, withdraw collateral, swap and settle in one transaction ([Blend v2 flash loans](https://github.com/blend-capital/blend-contracts-v2/blob/c19abee5b9be4f49e0cda9057e87d343e5dcc095/pool/src/contract.rs#L484-L494))
 - A keeper set with more than one operator, and fee data from real competition
 - An audit, then mainnet
 
