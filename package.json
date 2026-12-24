@@ -28,6 +28,7 @@
     "verify:wasm": "node scripts/verify-wasm.ts",
     "measure:rescue": "node scripts/measure-rescue.ts",
     "drill:auction": "node scripts/drill-auction.ts",
+    "drill:blend-pool": "node scripts/drill-blend-pool.ts",
     "upload:wasm": "node scripts/upload-wasm.ts",
     "probe:owner-auth": "node scripts/probe-owner-auth.ts",
     "web:e2e:protect": "npm run e2e:protect -w web"

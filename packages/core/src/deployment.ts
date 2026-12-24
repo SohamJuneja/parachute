@@ -19,6 +19,29 @@ export type Deployment = {
   demo?: { id: string; mode: string; startedAt: string; users: Record<string, UserRecord> };
   txs: Record<string, string>;
   done: Record<string, boolean>;
+  /** A second guard and rescue delegate for Blend's own TestnetV2 pool (npm run drill:blend-pool). */
+  blendTestnetPool?: BlendTestnetPool;
+};
+
+/**
+ * Blend's TestnetV2 pool and the Parachute guard and rescue delegate deployed for
+ * it. The guard and the delegate take one pool at construction, so each pool
+ * gets its own pair, built from the same wasm.
+ */
+export type BlendTestnetPool = {
+  /** where the pool, oracle and asset ids come from */
+  source: string;
+  pool: string;
+  oracle: string;
+  /** collateral and debt assets the drill uses: SAC ids */
+  assets: { XLM: string; USDC: string };
+  usdcIssuer: string;
+  guard: string;
+  rescue_delegate: string;
+  deployedWasm: { guard: string; rescue_delegate: string };
+  txs: Record<string, string>;
+  /** the latest drill:blend-pool run */
+  drill?: { at: string; account: string; rescue: string; hfBefore: string; hfAfter: string; repaid: string; fee: string; feeBps: string };
 };
 
 // ---------- static infra vs per-run state ----------
@@ -31,7 +54,7 @@ export const STATIC_CONTRACTS = ["mock_comet", "demo_oracle", "backstop", "pool_
 /** Infra roles whose public keys are committed: the pool admin, the PUSD issuer and the lender. */
 export const STATIC_ACCOUNTS = ["admin", "issuer", "lender"] as const;
 
-export type StaticDeployment = Pick<Deployment, "network" | "runId" | "createdAt" | "accounts" | "assets" | "wasm" | "deployedWasm" | "contracts">;
+export type StaticDeployment = Pick<Deployment, "network" | "runId" | "createdAt" | "accounts" | "assets" | "wasm" | "deployedWasm" | "contracts" | "blendTestnetPool">;
 export type LocalState = Partial<Pick<Deployment, "accounts" | "contracts" | "deployedWasm" | "users" | "demo" | "txs" | "done" | "updatedAt">>;
 
 const pick = (o: Record<string, string>, keys: readonly string[], keep: boolean): Record<string, string> =>
@@ -48,6 +71,7 @@ export function splitDeployment(d: Deployment): { static: StaticDeployment; loca
       wasm: d.wasm,
       deployedWasm: pick(d.deployedWasm, STATIC_CONTRACTS, true),
       contracts: pick(d.contracts, STATIC_CONTRACTS, true),
+      ...(d.blendTestnetPool ? { blendTestnetPool: d.blendTestnetPool } : {}),
     },
     local: {
       accounts: pick(d.accounts, STATIC_ACCOUNTS, false),

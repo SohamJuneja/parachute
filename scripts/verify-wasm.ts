@@ -108,6 +108,8 @@ if (buildOnly) {
 type Static = {
   network: { rpc: string; passphrase: string };
   contracts: Record<string, string>;
+  /** Second guard and delegate on Blend's own TestnetV2 pool (npm run drill:blend-pool). */
+  blendTestnetPool?: { guard: string; rescue_delegate: string; drill?: { account: string } };
 };
 type Local = {
   contracts?: Record<string, string>;
@@ -122,6 +124,12 @@ const targets: [string, string, string, string][] = [];
 for (const c of OURS) {
   const id = st.contracts[c];
   if (id) targets.push([c, id, built[c]!, "local build"]);
+}
+const bp = st.blendTestnetPool;
+if (bp) {
+  targets.push(["guard (Blend TestnetV2)", bp.guard, built.guard!, "local build"]);
+  targets.push(["rescue_delegate (Blend TestnetV2)", bp.rescue_delegate, built.rescue_delegate!, "local build"]);
+  if (bp.drill) targets.push(["account (Blend TestnetV2 drill)", bp.drill.account, built.account!, "local build"]);
 }
 for (const [name, path] of Object.entries(VENDORED)) {
   const id = st.contracts[name];

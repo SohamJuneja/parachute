@@ -281,6 +281,14 @@ export function Footnote() {
           The oracle is shared, so a run holds its lock (about 200 s, renewed each step) and only the lock holder can set prices. If another visitor is mid-run, this page waits and starts by itself.
         </li>
         <li>Keys are generated in this tab and funded by friendbot. Nothing is stored.</li>
+        {st.blendTestnetPool?.drill && (
+          <li data-testid="blend-pool-line">
+            Also works on Blend's own testnet pool.{" "}
+            <a href={`${EXPLORER}/tx/${st.blendTestnetPool.drill.rescue}`} target="_blank" rel="noreferrer">
+              rescue tx
+            </a>
+          </li>
+        )}
       </ul>
     </section>
   );

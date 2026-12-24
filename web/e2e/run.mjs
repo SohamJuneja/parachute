@@ -50,6 +50,7 @@ const SCREENSHOT = process.env.E2E_SCREENSHOT ? fromCaller(process.env.E2E_SCREE
 const IDLE_SHOT = process.env.E2E_IDLE_SCREENSHOT ? fromCaller(process.env.E2E_IDLE_SCREENSHOT) : join(ROOT, "docs", "screenshot-idle.png");
 const STRESS_SHOT = process.env.E2E_STRESS_SCREENSHOT ? fromCaller(process.env.E2E_STRESS_SCREENSHOT) : join(ROOT, "docs", "screenshot-stress.png");
 const EVIDENCE = JSON.parse(readFileSync(join(ROOT, "docs", "evidence.json"), "utf8"));
+const BLEND_POOL = JSON.parse(readFileSync(join(ROOT, "deployments", "testnet.json"), "utf8")).blendTestnetPool;
 const RESEARCH = liquidationStats(readFileSync(join(ROOT, "research", "blend_mainnet_liquidations.csv"), "utf8"));
 const S7 = 10_000_000n;
 const DEMO_STRESS = stressTest({ collateralXlm: 10_000n * S7, debtPusd: 1_710n * S7, reservePusd: 400n * S7, trigger: 10_500_000n, target: 11_500_000n, cap: 500n * S7 });
@@ -109,6 +110,13 @@ async function checkIdle(page) {
   has("stress slider readout", at, price7(p2));
   has("stress slider readout", at, "2 rescues done");
   out.stress = { first, liq, rows, at };
+  // "What is real here" names the rescue on Blend's own TestnetV2 pool (npm run drill:blend-pool).
+  if (BLEND_POOL?.drill) {
+    const line = await page.$eval('[data-testid="blend-pool-line"]', (el) => ({ text: el.innerText, href: el.querySelector("a")?.getAttribute("href") ?? "" }));
+    has("blend pool line", line.text, "Also works on Blend's own testnet pool.");
+    has("blend pool link", line.href, BLEND_POOL.drill.rescue);
+    out.blendPool = line;
+  }
 
   mkdirSync(dirname(IDLE_SHOT), { recursive: true });
   await page.screenshot({ path: IDLE_SHOT, fullPage: true });
