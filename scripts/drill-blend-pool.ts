@@ -76,8 +76,10 @@ async function main(): Promise<void> {
   // ---------- 1. guard and delegate for TestnetV2 ----------
   const guardWasm = need(st.wasm.guard, "wasm.guard");
   const delegateWasm = need(st.wasm.rescue_delegate, "wasm.rescue_delegate");
-  const gSalt = saltFor(st.runId, "blend-testnet:guard");
-  const dSalt = saltFor(st.runId, "blend-testnet:rescue_delegate");
+  // Salts named after both wasm hashes: a new build gets a new pair.
+  const tag = `${guardWasm.slice(0, 8)}${delegateWasm.slice(0, 8)}`;
+  const gSalt = saltFor(st.runId, `blend-testnet:guard:${tag}`);
+  const dSalt = saltFor(st.runId, `blend-testnet:rescue_delegate:${tag}`);
   const guardId = contractIdFor(admin.publicKey(), gSalt);
   const delegateId = contractIdFor(admin.publicKey(), dSalt);
   const prev = st.blendTestnetPool;
@@ -99,7 +101,8 @@ async function main(): Promise<void> {
   }
   sent("deploy rescue_delegate for TestnetV2", bp.txs.deploy_rescue_delegate);
   if (!(await core.contractExists(chain, guardId))) {
-    const g = await core.deployContract(chain, admin, guardWasm, gSalt, [sv.addr(POOL), sv.addr(ORACLE), sv.addr(USDC), sv.addr(delegateId)], "deploy TestnetV2 guard");
+    // The guard reads the oracle from pool.get_config() itself (contracts/guard/src/lib.rs).
+    const g = await core.deployContract(chain, admin, guardWasm, gSalt, [sv.addr(POOL), sv.addr(USDC), sv.addr(delegateId)], "deploy TestnetV2 guard");
     bp.txs.deploy_guard = need(g.hash, "guard deploy hash");
   }
   sent("deploy guard for TestnetV2", bp.txs.deploy_guard);

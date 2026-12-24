@@ -23,6 +23,10 @@
 //! - An account deployed with no rescue delegate (the testnet "twin") refuses
 //!   every delegated entry with `UnknownDelegate`, so only its owner can act.
 //!
+//! - TTL: `__check_auth` (owner and rescue paths alike) and `set_paused`
+//!   extend this account's instance and code to `TTL_EXTEND_TO` once the TTL
+//!   is below `TTL_THRESHOLD` (soroban-sdk 30.0.0 storage.rs:615-638).
+//!
 //! Delegation pattern from stellar/soroban-examples modular_account/src/lib.rs:47-81.
 
 use soroban_sdk::{
@@ -31,6 +35,20 @@ use soroban_sdk::{
     crypto::Hash,
     vec, Address, BytesN, Env, IntoVal, Vec,
 };
+
+/// The network's maximum entry TTL, `StateArchivalSettings.maxEntryTtl`
+/// (`CONFIG_SETTING_STATE_ARCHIVAL`): 3,110,400 ledgers on testnet, read with
+/// getLedgerEntries at ledger 6,423,093 (protocol 30). The largest `extend_to`
+/// is one below it (soroban-env-host 30.0.1 ledger_info.rs:25-30). Same values
+/// as the guard (contracts/guard/src/lib.rs).
+pub const MAX_ENTRY_TTL: u32 = 3_110_400;
+pub const TTL_EXTEND_TO: u32 = MAX_ENTRY_TTL - 1;
+/// Extend once the TTL is a week (7 x 17,280 ledgers) below the max.
+pub const TTL_THRESHOLD: u32 = TTL_EXTEND_TO - 7 * 17_280;
+
+fn keep_alive(env: &Env) {
+    env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+}
 
 #[contracttype]
 enum Key {
@@ -64,6 +82,7 @@ impl Account {
         if let Some(d) = rescue_delegate {
             env.storage().instance().set(&Key::RescueDelegate, &d);
         }
+        keep_alive(&env);
     }
 
     pub fn owner(env: Env) -> Address {
@@ -84,6 +103,7 @@ impl Account {
     pub fn set_paused(env: Env, paused: bool) -> Result<(), AccountError> {
         env.current_contract_address().require_auth();
         env.storage().instance().set(&Key::Paused, &paused);
+        keep_alive(&env);
         PausedChanged { paused }.publish(&env);
         Ok(())
     }
@@ -102,6 +122,7 @@ impl CustomAccountInterface for Account {
         _signature: (),
         _auth_contexts: Vec<Context>,
     ) -> Result<(), AccountError> {
+        keep_alive(&env);
         let delegates = env.custom_account().get_delegated_signers();
         if !delegates.is_empty() {
             if env.storage().instance().get(&Key::Paused).unwrap_or(false) {

@@ -509,13 +509,14 @@ fn zero_fee_single_entry_succeeds() {
 // ---------- item 4: i128-scale balances ----------
 
 mod mock_pool {
-    use super::common::pool::{Positions, Reserve};
+    use super::common::pool::{PoolConfig, Positions, Reserve};
     use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, Vec};
     #[contracttype]
     enum K {
         Pos,
         List,
         Res(Address),
+        Oracle,
     }
     #[contract]
     pub struct MockPool;
@@ -532,6 +533,14 @@ mod mock_pool {
         }
         pub fn get_positions(e: Env, _address: Address) -> Positions {
             e.storage().instance().get(&K::Pos).unwrap()
+        }
+        /// The guard's constructor reads the oracle from here (Blend's get_config).
+        pub fn set_oracle(e: Env, oracle: Address) {
+            e.storage().instance().set(&K::Oracle, &oracle);
+        }
+        pub fn get_config(e: Env) -> PoolConfig {
+            let oracle: Address = e.storage().instance().get(&K::Oracle).unwrap();
+            PoolConfig { bstop_rate: 0_1000000, max_positions: 4, min_collateral: 1_0000000, oracle, status: 0 }
         }
         pub fn get_reserve_list(e: Env) -> Vec<Address> {
             e.storage().instance().get(&K::List).unwrap()
@@ -593,7 +602,8 @@ fn i128_scale_positions_give_typed_error_not_panic() {
         &vec![&env, reserve(&xlm, 0, 0_7500000, 0), reserve(&usdc, 1, 0_9000000, 0_9500000)],
     );
 
-    let guard_id = env.register(Guard, (pool_id.clone(), oracle.clone(), usdc.clone(), Address::generate(&env)));
+    mock_pool::MockPoolClient::new(&env, &pool_id).set_oracle(&oracle);
+    let guard_id = env.register(Guard, (pool_id.clone(), usdc.clone(), Address::generate(&env)));
     let guard = GuardClient::new(&env, &guard_id);
     let account = Address::generate(&env);
     guard.register(&account, &TRIGGER, &TARGET, &CAP);
@@ -758,7 +768,7 @@ fn stress_model_matches_guard_and_blend() {
     env.mock_all_auths();
     let guard_id = Address::generate(env);
     let delegate = env.register(RescueDelegate, (guard_id.clone(), w.pool.clone(), w.usdc.clone()));
-    env.register_at(&guard_id, Guard, (w.pool.clone(), w.oracle.clone(), w.usdc.clone(), delegate.clone()));
+    env.register_at(&guard_id, Guard, (w.pool.clone(), w.usdc.clone(), delegate.clone()));
     let account = env.register(account::Account, (Address::generate(env), Some(delegate)));
     open_position(&w, &account);
     let guard = GuardClient::new(env, &guard_id);

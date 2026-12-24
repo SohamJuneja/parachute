@@ -17,12 +17,15 @@
 // pool and the liquidator with the issuer's PUSD.
 //
 // The oracle is shared with every other run (the web demo included), so the
-// run takes its lock first (LOCK_TTL_LEDGERS), renews it before each price
-// step and releases it at the end, also on failure (packages/core/src/oracle-lock.ts).
+// run takes its lock (LOCK_TTL_LEDGERS) once the preparation is done, renews
+// it before each price step and releases it at the end, also on failure
+// (packages/core/src/oracle-lock.ts). The oracle caps one hold at 120 ledgers;
+// demo:full's auction wait is longer, so it lets the lock lapse at the cap,
+// takes it again after the 12-ledger cooldown and sets $0.225 again.
 
 import { writeFileSync } from "node:fs";
 import { Keypair } from "@stellar/stellar-sdk";
-import { LOCK_TTL_LEDGERS, OracleLock } from "../packages/core/src/index.ts";
+import { COOLDOWN_LEDGERS, LOCK_TTL_LEDGERS, MAX_HOLD_LEDGERS, OracleLock } from "../packages/core/src/index.ts";
 import { type AuctionData, quoteFill, firstProfitable, usd } from "../keeper/src/auction.ts";
 import { Liquidator, minProfitFromEnv, type Filled, printFill, fmtTokens } from "../keeper/src/liquidation.ts";
 import { equity, equityAfterFill, healthFactor, readMarket, readPositions } from "../keeper/src/market.ts";
@@ -109,18 +112,27 @@ async function main(): Promise<void> {
     onWait: (w) => {
       if (Date.now() - lastWaitLog < 30_000) return;
       lastWaitLog = Date.now();
-      say(`Another visitor is running the crash, about ${w.secondsLeft}s left (lock held by ${w.holder} until ledger ${w.expiresLedger}); polling every 5 s`);
+      if (w.cooldown) say(`this run used the oracle's ${MAX_HOLD_LEDGERS}-ledger hold cap: the oracle is free for others until ledger ${w.expiresLedger}, about ${w.secondsLeft}s; polling every 5 s`);
+      else say(`Another visitor is running the crash, about ${w.secondsLeft}s left (lock held by ${w.holder} until ledger ${w.expiresLedger}); polling every 5 s`);
     },
   });
-  const got = await lock.acquire();
-  link(`took the oracle lock for ${LOCK_TTL_LEDGERS} ledgers${got.waitedMs > 0 ? ` after waiting ${Math.round(got.waitedMs / 1000)} s` : ""}`, got.sent.hash);
+  // Taken in run() once the preparation is done: the oracle caps one hold at
+  // MAX_HOLD_LEDGERS, so the lock covers only the steps that need the price.
+  let locked = false;
+  const takeLock = async (): Promise<void> => {
+    const got = await lock.acquire();
+    locked = true;
+    link(`took the oracle lock for ${LOCK_TTL_LEDGERS} ledgers${got.waitedMs > 0 ? ` after waiting ${Math.round(got.waitedMs / 1000)} s` : ""}`, got.sent.hash);
+  };
   try {
     await run();
   } finally {
-    try {
-      link("released the oracle lock", (await lock.release()).hash);
-    } catch (e) {
-      say(`could not release the oracle lock (it expires by itself at ledger ${lock.expiresLedger}): ${explain(e)}`);
+    if (locked) {
+      try {
+        link("released the oracle lock", (await lock.release()).hash);
+      } catch (e) {
+        say(`could not release the oracle lock (it expires by itself at ledger ${lock.expiresLedger}): ${explain(e)}`);
+      }
     }
   }
 
@@ -144,6 +156,7 @@ async function main(): Promise<void> {
       }
     }
 
+    await takeLock();
     const setXlm = async (price: string, renewFirst = true) => {
       if (renewFirst) await renew();
       const r = await setPrice(st, admin!, XLM, parse7(price));
@@ -240,7 +253,15 @@ async function main(): Promise<void> {
           last = seq;
           const k = seq + 1 - auction.block;
           // Keep the price at $0.225 for the whole wait: renew well before the lock lapses.
-          if (lock.expiresLedger !== null && lock.expiresLedger - seq < 15) await renew();
+          // At the oracle's hold cap (MAX_HOLD_LEDGERS) renewing no longer helps: let
+          // the lock lapse, wait out the cooldown (acquire), then set $0.225 again.
+          if (lock.atCap) {
+            if (lock.expiresLedger !== null && seq >= lock.expiresLedger) {
+              say(`  the oracle lock reached its ${MAX_HOLD_LEDGERS}-ledger hold cap; the oracle is free for others for ${COOLDOWN_LEDGERS} ledgers, then this run takes it again`);
+              await takeLock();
+              await setXlm("0.225", false);
+            }
+          } else if (lock.expiresLedger !== null && lock.expiresLedger - seq < 15) await renew();
           // Quote quietly far from profit; run real passes near it.
           if (k < kFirst - 3) {
             if (Date.now() - lastLog > 60_000) {

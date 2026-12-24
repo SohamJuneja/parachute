@@ -19,7 +19,8 @@
 // lastModifiedLedgerSeq is that ledger.
 
 import { Account, Address, BASE_FEE, Contract, Keypair, Networks, rpc, scValToNative, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
-import { fmt7, makeChain, sv } from "./chain.ts";
+import { fmt7, makeChain, NeedsRestore, sv } from "./chain.ts";
+import { type Dependencies, registrationKey } from "./ttl.ts";
 import { type Deployment, mergeDeployment, type StaticDeployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors } from "./errors.ts";
 import { NotWorthIt } from "./economics.ts";
@@ -95,6 +96,34 @@ export async function runAll(views: PoolView[], kv: KV, secret: string, o: Optio
   return out;
 }
 
+/**
+ * Every ledger entry a keeper watching these pools depends on, for the TTL
+ * maintenance (ttl.ts maintainTtl): for each pool its guard, rescue delegate,
+ * pool, oracle and the two asset SACs, the demo pool's backstop and PBLND SAC,
+ * and each watched account (its instance and its registration with the guard).
+ * Code entries are found from the instances by dependencyEntries.
+ */
+export function ttlDependencies(runs: { view: PoolView; state?: State }[]): Dependencies {
+  const contracts: Dependencies["contracts"] = [];
+  const registrations: Dependencies["registrations"] = [];
+  for (const { view, state } of runs) {
+    const { contracts: k, assets: a } = view.st;
+    const add = (label: string, id: string | undefined) => id && contracts.push({ label: `${view.name} ${label}`, id });
+    add("guard", k.guard);
+    add("rescue_delegate", k.rescue_delegate);
+    add("pool", k.pool);
+    add("oracle", k.demo_oracle);
+    add(`${a.xlm?.code ?? "collateral"} SAC`, a.xlm?.sac);
+    add(`${a.pusd?.code ?? "debt"} SAC`, a.pusd?.sac);
+    if (view.deferToLock) {
+      add("backstop", k.backstop);
+      add(`${a.pblnd?.code ?? "PBLND"} SAC`, a.pblnd?.sac);
+    }
+    for (const account of Object.keys(state?.accounts ?? {})) registrations.push({ guard: k.guard!, account });
+  }
+  return { contracts, registrations };
+}
+
 const EVENT_PAGE = 1_000;
 const MAX_EVENT_PAGES = 4;
 const LEDGER_KEYS_PER_CALL = 200;
@@ -131,14 +160,7 @@ async function rpcCall<T>(url: string, method: string, params: unknown): Promise
   return body.result as T;
 }
 
-const accountKey = (guard: string, account: string): xdr.LedgerKey =>
-  xdr.LedgerKey.contractData(
-    new xdr.LedgerKeyContractData({
-      contract: new Address(guard).toScAddress(),
-      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("Account"), new Address(account).toScVal()]),
-      durability: xdr.ContractDataDurability.persistent,
-    }),
-  );
+const accountKey = registrationKey;
 
 function addressOf(b64: string): string | undefined {
   const v = xdr.ScVal.fromXDR(b64, "base64");
@@ -273,6 +295,8 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
         const named = [...namer.fromEvents(sim.events ?? []), ...namer.fromText(sim.error)];
         throw new Error(named.length ? fmtErrors(named) : sim.error.split("\n")[0]);
       }
+      // A restore response also passes isSimulationSuccess (SDK 17.4.0): check it first.
+      if (rpc.Api.isSimulationRestore(sim)) throw new NeedsRestore(`${method}: needs a restore of archived entries (the daily TTL maintenance restores them)`);
       if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) throw new Error(`${method}: no result`);
       return scValToNative(sim.result.retval) as T;
     };

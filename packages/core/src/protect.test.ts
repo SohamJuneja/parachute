@@ -11,6 +11,7 @@ import {
   deployPlan,
   fmtAmount,
   hfFrom,
+  GUARD_BOUNDS,
   LIMITS,
   type LoanMarket,
   namesFor,
@@ -104,4 +105,10 @@ test("withFeeMargin raises the simulated resource fee by 20%, rounded up", async
   const out = withFeeMargin(sim);
   assert.equal(out.minResourceFee, "79431");
   assert.equal(out.transactionData.build().resourceFee.toString(), "79431");
+});
+
+test("the page's limits sit inside what guard.register enforces on chain", () => {
+  assert.ok(LIMITS.triggerMin > GUARD_BOUNDS.triggerFloor);
+  assert.ok(LIMITS.triggerMax <= GUARD_BOUNDS.triggerMax);
+  assert.ok(LIMITS.targetMax <= GUARD_BOUNDS.targetMax);
 });

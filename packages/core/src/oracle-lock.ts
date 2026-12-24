@@ -5,6 +5,14 @@
 // move the price mid-run. While the lock is active only its holder may call
 // set_price; an expired lock counts as free, so a run that dies frees the
 // oracle within LOCK_TTL_LEDGERS ledgers.
+//
+// Hold cap: one holder keeps the lock at most MAX_HOLD_LEDGERS in total,
+// renewals included; then the oracle is free for others for at least
+// COOLDOWN_LEDGERS, and the holder's lock fails with HoldExhausted until then.
+// acquire() waits through that like through another holder's lock, so a long
+// run (demo:full waits about 180 ledgers for its auction fill) loses the lock
+// for a moment and must set its price again after re-taking it (atCap tells
+// when renewing no longer helps).
 
 import { type Keypair, scValToNative } from "@stellar/stellar-sdk";
 import { type Chain, invoke, isTransient, read, type Sent, sv } from "./chain.ts";
@@ -20,12 +28,17 @@ export const LOCK_POLL_FAILURES = 12;
 /** OracleError codes (contracts/mocks/demo_oracle/src/lib.rs). */
 export const ORACLE_LOCK_HELD = 402;
 export const ORACLE_NOT_HOLDER = 403;
+export const ORACLE_HOLD_EXHAUSTED = 405;
+/** demo_oracle MAX_HOLD_LEDGERS and COOLDOWN_LEDGERS (contracts/mocks/demo_oracle/src/lib.rs). */
+export const MAX_HOLD_LEDGERS = 120;
+export const COOLDOWN_LEDGERS = 12;
 
-export type LockInfo = { holder: string; ttl: number; expiresLedger: number };
-export type LockWait = { holder: string; expiresLedger: number; secondsLeft: number };
+export type LockInfo = { holder: string; ttl: number; expiresLedger: number; since: number };
+/** `cooldown`: the wait is our own hold's cooldown (HoldExhausted), not another holder. */
+export type LockWait = { holder: string; expiresLedger: number; secondsLeft: number; cooldown?: boolean };
 
-type RawLock = { holder: string; ttl: number | bigint; expires_ledger: number | bigint };
-const toInfo = (r: RawLock): LockInfo => ({ holder: r.holder, ttl: Number(r.ttl), expiresLedger: Number(r.expires_ledger) });
+type RawLock = { holder: string; ttl: number | bigint; expires_ledger: number | bigint; since?: number | bigint };
+const toInfo = (r: RawLock): LockInfo => ({ holder: r.holder, ttl: Number(r.ttl), expiresLedger: Number(r.expires_ledger), since: Number(r.since ?? r.expires_ledger) });
 
 /** The active lock, or undefined when the oracle is free (or the lock expired). */
 export async function lockStatus(c: Chain, st: Deployment, source: string): Promise<LockInfo | undefined> {
@@ -45,6 +58,8 @@ export class OracleLock {
   readonly ttl: number;
   /** Expiry of our lock as last written on chain, or null when we do not hold it. */
   expiresLedger: number | null = null;
+  /** First ledger of our current hold (the cap counts from it), or null. */
+  since: number | null = null;
   private readonly pollMs: number;
   private readonly onWait: ((w: LockWait) => void) | undefined;
   private readonly c: Chain;
@@ -66,8 +81,21 @@ export class OracleLock {
   }
 
   private took(sent: Sent): Sent {
-    this.expiresLedger = sent.ret ? toInfo(scValToNative(sent.ret) as RawLock).expiresLedger : sent.ledger + this.ttl;
+    const info = sent.ret ? toInfo(scValToNative(sent.ret) as RawLock) : undefined;
+    this.expiresLedger = info?.expiresLedger ?? sent.ledger + this.ttl;
+    this.since = info?.since ?? null;
     return sent;
+  }
+
+  /** The ledger our hold ends at whatever we renew, or null. */
+  get capLedger(): number | null {
+    return this.since === null ? null : this.since + MAX_HOLD_LEDGERS;
+  }
+
+  /** Our lock already ends at the hold cap: renewing changes nothing, and after it expires acquire() waits COOLDOWN_LEDGERS. */
+  get atCap(): boolean {
+    const cap = this.capLedger;
+    return this.expiresLedger !== null && cap !== null && this.expiresLedger >= cap;
   }
 
   /**
@@ -97,8 +125,20 @@ export class OracleLock {
           const sent = await invoke(this.c, this.kp, this.oracle, "lock", [sv.addr(this.holder), sv.u32(this.ttl)]);
           return { sent: this.took(sent), waitedMs };
         } catch (e) {
+          const codes = contractCodes(e);
+          // Our hold used its MAX_HOLD_LEDGERS: the oracle is free for others for
+          // COOLDOWN_LEDGERS. Wait that out (polling) like another holder's lock.
+          if (codes.includes(ORACLE_HOLD_EXHAUSTED)) {
+            waitingSince ??= Date.now();
+            const readyAt = (this.capLedger ?? 0) + COOLDOWN_LEDGERS;
+            const latest = await this.c.server.getLatestLedger().then((l) => l.sequence, () => undefined);
+            const left = latest === undefined || !this.capLedger ? COOLDOWN_LEDGERS : Math.max(0, readyAt - latest);
+            this.onWait?.({ holder: this.holder, expiresLedger: readyAt, secondsLeft: left * LEDGER_SECONDS, cooldown: true });
+            await new Promise((r) => setTimeout(r, this.pollMs));
+            continue;
+          }
           // Another run took it between our read and our transaction: wait for it.
-          if (!contractCodes(e).includes(ORACLE_LOCK_HELD)) throw e;
+          if (!codes.includes(ORACLE_LOCK_HELD)) throw e;
           continue;
         }
       }
@@ -129,6 +169,7 @@ export class OracleLock {
   async release(): Promise<Sent> {
     const sent = await invoke(this.c, this.kp, this.oracle, "release", [sv.addr(this.holder)]);
     this.expiresLedger = null;
+    // `since` is kept: a lock within COOLDOWN_LEDGERS continues the same hold on chain.
     return sent;
   }
 }

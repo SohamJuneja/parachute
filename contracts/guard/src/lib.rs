@@ -37,6 +37,24 @@
 //!   the pool, not the primary check.
 //!
 //! Every successful rescue publishes a `rescue` event (`RescueEvent`).
+//!
+//! Donation tolerance: a rescue limited by the cap or by the account's reserve
+//! is accepted at any amount in `[max - tolerance, max]`, where
+//! `tolerance = max(max / 1000, 1 stroop)`. Without it, anyone could send the
+//! account one stroop of the debt asset between the keeper's simulation and
+//! inclusion, move `balance - fee` and so `max`, and turn the keeper's pinned
+//! `amount == max` into `RescueTooSmall`. A donation above 0.1% still forces a
+//! rebuild; it costs the attacker that amount, and it goes to the owner.
+//!
+//! The fee bound is taken on `min(amount, owed)`: Blend refunds an over-repay
+//! (pool/src/pool/actions.rs:426-431), so the fee never pays for debt that did
+//! not exist. `RescueReport.repaid` is what Blend actually repaid, the debt
+//! before minus the debt after, in debt asset units.
+//!
+//! TTL: `register` and every `rescue` extend the guard's instance and code,
+//! the account's registration entry, and the account's and the delegate's
+//! code, each to `TTL_EXTEND_TO` once its TTL is below `TTL_THRESHOLD`. The
+//! delegate extends its own instance in `arm`, the account in `__check_auth`.
 
 pub mod fee;
 pub mod health;
@@ -44,7 +62,7 @@ pub mod health;
 use health::{HealthError, Positions, Prices, ReserveState, SCALAR_7};
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token::TokenClient,
-    vec, Address, Env,
+    vec, Address, Env, Executable,
 };
 
 /// Blend v2.0.0 pool interface and types, generated from the vendored wasm spec.
@@ -90,6 +108,27 @@ const REFINE_STEPS: u32 = 16;
 pub const NEEDED_SLACK_BPS: i128 = 100;
 /// `quote` suggests this share of the current max fee (see `RescueQuote`).
 pub const SUGGESTED_FEE_PCT: i128 = 90;
+/// A rescue limited by cap or balance may use `max - max / DONATION_TOLERANCE_DIV`
+/// (at least 1 stroop below max) up to `max`: 0.1%.
+pub const DONATION_TOLERANCE_DIV: i128 = 1000;
+/// Bounds `register` enforces: trigger in (1.0000100, 1.5], target in (trigger, 2.0].
+pub const MAX_TRIGGER: i128 = 1_5000000;
+pub const MAX_TARGET: i128 = 2_0000000;
+
+/// Testnet ledgers close every 5 s: 17,280 a day.
+pub const LEDGERS_PER_DAY: u32 = 17_280;
+/// The network's maximum entry TTL, `StateArchivalSettings.maxEntryTtl` from
+/// `CONFIG_SETTING_STATE_ARCHIVAL`: 3,110,400 ledgers (180 days) on testnet,
+/// read with getLedgerEntries at ledger 6,423,093 (protocol 30).
+pub const MAX_ENTRY_TTL: u32 = 3_110_400;
+/// An entry may live until `sequence + max_entry_ttl - 1` (soroban-env-host
+/// 30.0.1 ledger_info.rs:25-30), so the largest `extend_to` is one below the
+/// max. From protocol 29 a larger `extend_to` is clamped to the max anyway
+/// (soroban-sdk 30.0.0 storage.rs:404-409).
+pub const TTL_EXTEND_TO: u32 = MAX_ENTRY_TTL - 1;
+/// Extend only when the TTL has dropped a week below the max, so a rescue
+/// right after the keeper's daily TTL pass writes no rent.
+pub const TTL_THRESHOLD: u32 = TTL_EXTEND_TO - 7 * LEDGERS_PER_DAY;
 
 #[contracttype]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,6 +217,8 @@ pub enum GuardError {
     StalePrice = 304,
     NothingToRepay = 305,
     TooManyPositions = 306,
+    /// No longer returned: `register` reports its bounds as 323-325. The code
+    /// stays reserved so older error tables keep meaning the same thing.
     BadConfig = 307,
     MissingPrice = 308,
     NonPositiveAmount = 309,
@@ -206,6 +247,12 @@ pub enum GuardError {
     /// below 1.0000100, so Blend's final check would refuse request 9
     /// (submit.rs:186-191, InvalidHf 1205).
     BelowBlendHfFloor = 322,
+    /// register: trigger <= 1.0000100 or > 1.5.
+    TriggerOutOfRange = 323,
+    /// register: target <= trigger or > 2.0.
+    TargetOutOfRange = 324,
+    /// register: cap <= 0.
+    CapNotPositive = 325,
 }
 
 impl From<HealthError> for GuardError {
@@ -234,21 +281,40 @@ pub struct Guard;
 
 #[contractimpl]
 impl Guard {
-    pub fn __constructor(env: Env, pool: Address, oracle: Address, debt_asset: Address, rescue_delegate: Address) {
+    /// The oracle is read from the pool (`get_config().oracle`, Blend v2.0.0
+    /// pool/src/contract.rs `get_config`), never passed in, so the guard prices
+    /// positions with exactly the oracle the pool liquidates on.
+    pub fn __constructor(env: Env, pool: Address, debt_asset: Address, rescue_delegate: Address) {
+        let oracle = blend::Client::new(&env, &pool).get_config().oracle;
         env.storage()
             .instance()
             .set(&Key::Config, &GuardConfig { pool, oracle, debt_asset, rescue_delegate });
+        env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
-    /// Account opts in with its trigger, target and per-rescue cap.
+    /// The pool, oracle, debt asset and rescue delegate this guard works with.
+    pub fn config(env: Env) -> GuardConfig {
+        config(&env)
+    }
+
+    /// Account opts in with its trigger, target and per-rescue cap. The cap
+    /// applies to each rescue, not to an episode: a loan that keeps falling can
+    /// be rescued again, each time up to the cap, until its reserve runs out.
     pub fn register(env: Env, account: Address, trigger: i128, target: i128, cap: i128) -> Result<(), GuardError> {
         account.require_auth();
-        if trigger <= fee::HF_FLOOR || target <= trigger || cap <= 0 {
-            return Err(GuardError::BadConfig);
+        if trigger <= fee::HF_FLOOR || trigger > MAX_TRIGGER {
+            return Err(GuardError::TriggerOutOfRange);
+        }
+        if target <= trigger || target > MAX_TARGET {
+            return Err(GuardError::TargetOutOfRange);
+        }
+        if cap <= 0 {
+            return Err(GuardError::CapNotPositive);
         }
         env.storage()
             .persistent()
-            .set(&Key::Account(account), &AccountConfig { trigger, target, cap });
+            .set(&Key::Account(account.clone()), &AccountConfig { trigger, target, cap });
+        keep_alive(&env, &config(&env), &account);
         Ok(())
     }
 
@@ -316,9 +382,11 @@ impl Guard {
             return Err(GuardError::NegativeFee);
         }
         // The fee bound comes from HF measured above, from live positions and
-        // the oracle, before the pool is on the stack.
+        // the oracle, before the pool is on the stack, on min(amount, owed):
+        // Blend refunds an over-repay, so the fee never pays for debt that did
+        // not exist.
         let bps = fee::fee_bps(hf7, acfg.trigger);
-        let max_fee = fee::fee_for(amount, bps).ok_or(GuardError::MathOverflow)?;
+        let max_fee = fee::fee_for(amount.min(ev.owed), bps).ok_or(GuardError::MathOverflow)?;
         if fee > max_fee {
             return Err(GuardError::FeeAboveBound);
         }
@@ -333,9 +401,15 @@ impl Guard {
             return Err(GuardError::AboveNeeded);
         }
         // The most this rescue may use. The checks above make amount <= max;
-        // a rescue at the max may land short of the trigger.
+        // a rescue at the max may land short of the trigger. When the cap or
+        // the reserve sets the max, an amount within the donation tolerance
+        // below it counts as the max (module doc).
         let max_amount = acfg.cap.min(balance - fee).min(bound);
-        let at_max = amount == max_amount;
+        let at_max = if max_amount < bound {
+            amount >= max_amount - donation_tolerance(max_amount)
+        } else {
+            amount == max_amount
+        };
         // Pre-check with the mirror. A Repay that burns zero dTokens panics in
         // Blend (user.rs:83-86); it shows up here as no HF improvement.
         let predicted = to7(snap.hf_after_repay(&ev, amount)?, ev.os)?;
@@ -379,7 +453,8 @@ impl Guard {
 
         // Post-condition on live state. An Err return reverts the whole
         // invocation: the arm, the repay and its token transfer.
-        let hf_after = Snapshot::load(&env, &cfg, &account)?.hf7()?;
+        let after = Snapshot::load(&env, &cfg, &account)?;
+        let hf_after = after.hf7()?;
         if hf_after <= hf7 {
             return Err(GuardError::PostHfNotImproved);
         }
@@ -387,16 +462,48 @@ impl Guard {
             return Err(GuardError::PostHfBelowTrigger);
         }
 
+        // What Blend actually repaid: debt before minus debt after.
+        let repaid = ev.owed.checked_sub(after.owed(&cfg)?).ok_or(GuardError::MathOverflow)?;
+
         if fee > 0 {
             TokenClient::new(&env, &cfg.debt_asset).transfer(&account, &keeper, &fee);
         }
+        keep_alive(&env, &cfg, &account);
         RescueEvent { account, keeper, amount, fee, hf_before: hf7, hf_after, auction_cancelled }.publish(&env);
-        Ok(RescueReport { hf_before: hf7, hf_after, repaid: amount, fee_bps: bps, fee })
+        Ok(RescueReport { hf_before: hf7, hf_after, repaid, fee_bps: bps, fee })
     }
 }
 
 fn config(env: &Env) -> GuardConfig {
     env.storage().instance().get(&Key::Config).unwrap()
+}
+
+/// `max(max / 1000, 1)`: how far below the max a cap- or reserve-limited
+/// rescue may land and still count as the max.
+fn donation_tolerance(max_amount: i128) -> i128 {
+    (max_amount / DONATION_TOLERANCE_DIV).max(1)
+}
+
+/// Extends every entry a rescue of `account` depends on to `TTL_EXTEND_TO`
+/// once its TTL is below `TTL_THRESHOLD`:
+/// - the guard's instance and code (soroban-sdk 30.0.0 storage.rs:615-638,
+///   `Instance::extend_ttl` extends the current contract's instance and code);
+/// - the account's registration (storage.rs:395-417, `Persistent::extend_ttl`);
+/// - the account's and the delegate's code (deploy.rs:374-385,
+///   `Deployer::extend_ttl_for_code`), when they are Wasm contracts
+///   (address.rs:318-330, `Address::executable`).
+///
+/// The account extends its own instance in `__check_auth`, the delegate in `arm`.
+fn keep_alive(env: &Env, cfg: &GuardConfig, account: &Address) {
+    env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+    env.storage()
+        .persistent()
+        .extend_ttl(&Key::Account(account.clone()), TTL_THRESHOLD, TTL_EXTEND_TO);
+    for c in [account, &cfg.rescue_delegate] {
+        if let Some(Executable::Wasm(_)) = c.executable() {
+            env.deployer().extend_ttl_for_code(c.clone(), TTL_THRESHOLD, TTL_EXTEND_TO);
+        }
+    }
 }
 
 fn account_cfg(env: &Env, account: &Address) -> GResult<AccountConfig> {
@@ -532,6 +639,17 @@ impl Snapshot {
             s.n += 1;
         }
         Ok(s)
+    }
+
+    /// What the account owes in the debt asset, 0 when the debt is gone.
+    fn owed(&self, cfg: &GuardConfig) -> GResult<i128> {
+        let Some(k) = (0..self.n).find(|&k| self.assets[k].as_ref() == Some(&cfg.debt_asset)) else {
+            return Ok(0);
+        };
+        match self.liab[..self.nl].iter().find(|(i, _)| *i == self.reserves[k].index) {
+            Some(&(_, d)) => Ok(health::asset_from_d_tokens(d, &self.reserves[k])?),
+            None => Ok(0),
+        }
     }
 
     /// Live HF (7 decimals) of every position, `i128::MAX` with no liabilities

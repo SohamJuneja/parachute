@@ -16,6 +16,13 @@
 //     counted over both guards. The status badge reads it from Horizon.
 //   - Keeps the demo oracle's prices fresh (re-stamps when older than an hour
 //     and the oracle is unlocked), as the CLI keeper does.
+//   - TTL maintenance 5 minutes after start and then once a day
+//     (packages/core/src/ttl.ts maintainTtl): ExtendFootprintTTL up to the
+//     network's max entry TTL for every entry the keeper depends on (both
+//     guards and delegates, their code, the oracles, SACs, pools, the demo
+//     backstop, and each watched account's instance, code and registration),
+//     RestoreFootprint first for any archived one. One "ttl" line per extend
+//     and restore, and a "ttl done" line with every entry's live_until.
 //   - Logs one JSON object per line on stdout (journald keeps them).
 //   - Exits non-zero on a fatal error so systemd restarts it: bad or unfunded
 //     key at start, FATAL_RUN_FAILURES runs in a row failing, or
@@ -25,7 +32,7 @@
 
 import { BASE_FEE, Keypair, Memo, Operation, Asset, TransactionBuilder } from "@stellar/stellar-sdk";
 import * as core from "../../packages/core/src/index.ts";
-import { type KV, poolViews, runAll } from "../../packages/core/src/keeper-run.ts";
+import { type KV, poolViews, runAll, ttlDependencies } from "../../packages/core/src/keeper-run.ts";
 import { loadState } from "../../scripts/lib/net.ts";
 
 const RPC_URL = process.env.STELLAR_RPC_URL ?? "https://soroban-testnet.stellar.org";
@@ -34,6 +41,8 @@ const FATAL_RUN_FAILURES = Number(process.env.FATAL_RUN_FAILURES ?? 60);
 const FATAL_HEARTBEAT_FAILURES = Number(process.env.FATAL_HEARTBEAT_FAILURES ?? 3);
 const PRICE_CHECK_EVERY_MS = 10 * 60 * 1000;
 const POLL_MS = 1000;
+/** First TTL maintenance this long after start, once discovery has caught up (a few runs of event pages). */
+const TTL_FIRST_AFTER_MS = 5 * 60 * 1000;
 
 type Fields = Record<string, unknown>;
 const emit = (level: "info" | "warn" | "error", msg: string, f: Fields = {}): void => {
@@ -92,10 +101,14 @@ async function main(): Promise<void> {
   let lastLedger = 0;
   let lastBeat = 0;
   let lastPriceCheck = 0;
+  // So the first maintenance runs TTL_FIRST_AFTER_MS after start.
+  let lastTtl = Date.now() - core.TTL_MAINTENANCE_EVERY_MS + TTL_FIRST_AFTER_MS;
+  let lastResults: Awaited<ReturnType<typeof runAll>> = [];
   const seen = new Set<string>();
 
   const run = async (ledger: number): Promise<void> => {
     const results = await runAll(views, kv, kp.secret(), opts);
+    lastResults = results;
     let ok = true;
     const errors: string[] = [];
     watching = 0;
@@ -122,6 +135,26 @@ async function main(): Promise<void> {
       runFailures++;
       emit("warn", "run failed", { ledger, failuresInARow: runFailures, errors });
       if (runFailures >= FATAL_RUN_FAILURES) fatal(`${runFailures} runs in a row failed`, { errors });
+    }
+  };
+
+  /** Extends (and if needed restores) every entry the keeper depends on. A failure is retried an hour later. */
+  const ttl = async (): Promise<void> => {
+    try {
+      const entries = await core.dependencyEntries(chain, ttlDependencies(lastResults.length ? lastResults : views.map((view) => ({ view }))));
+      const r = await core.maintainTtl(chain, kp, entries, (m) => emit("info", m));
+      lastTtl = Date.now();
+      emit("info", "ttl done", {
+        latestLedger: r.latestLedger,
+        extendTo: r.extendTo,
+        maxEntryTtl: r.maxEntryTtl,
+        extended: r.extended.map((x) => ({ hash: x.hash, entries: x.labels.length })),
+        restored: r.restored.map((x) => ({ hash: x.hash, entries: x.labels })),
+        liveUntil: Object.fromEntries(r.after.map((row) => [row.label, row.state === "live" ? row.liveUntil : row.state])),
+      });
+    } catch (e) {
+      lastTtl = Date.now() - core.TTL_MAINTENANCE_EVERY_MS + 60 * 60 * 1000;
+      emit("warn", "ttl failed, retrying in an hour", { error: core.describeError(e) });
     }
   };
 
@@ -156,6 +189,8 @@ async function main(): Promise<void> {
           lastPriceCheck = Date.now();
         }
         await run(seq);
+        // Between runs, so the watched accounts are known and it never races a rescue for the sequence number.
+        if (Date.now() - lastTtl >= core.TTL_MAINTENANCE_EVERY_MS) await ttl();
       }
     } catch (e) {
       runFailures++;

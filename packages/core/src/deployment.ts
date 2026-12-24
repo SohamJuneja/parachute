@@ -21,6 +21,8 @@ export type Deployment = {
   done: Record<string, boolean>;
   /** A second guard and rescue delegate for Blend's own TestnetV2 pool (npm run drill:blend-pool). */
   blendTestnetPool?: BlendTestnetPool;
+  /** Salt tag of the current guard and rescue delegate pair after `setup:testnet --contracts-only` (guard and delegate wasm prefixes). */
+  pairTag?: string;
 };
 
 /**
@@ -54,7 +56,7 @@ export const STATIC_CONTRACTS = ["mock_comet", "demo_oracle", "backstop", "pool_
 /** Infra roles whose public keys are committed: the pool admin, the PUSD issuer and the lender. */
 export const STATIC_ACCOUNTS = ["admin", "issuer", "lender"] as const;
 
-export type StaticDeployment = Pick<Deployment, "network" | "runId" | "createdAt" | "accounts" | "assets" | "wasm" | "deployedWasm" | "contracts" | "blendTestnetPool">;
+export type StaticDeployment = Pick<Deployment, "network" | "runId" | "createdAt" | "accounts" | "assets" | "wasm" | "deployedWasm" | "contracts" | "blendTestnetPool" | "pairTag">;
 export type LocalState = Partial<Pick<Deployment, "accounts" | "contracts" | "deployedWasm" | "users" | "demo" | "txs" | "done" | "updatedAt">>;
 
 const pick = (o: Record<string, string>, keys: readonly string[], keep: boolean): Record<string, string> =>
@@ -72,6 +74,7 @@ export function splitDeployment(d: Deployment): { static: StaticDeployment; loca
       deployedWasm: pick(d.deployedWasm, STATIC_CONTRACTS, true),
       contracts: pick(d.contracts, STATIC_CONTRACTS, true),
       ...(d.blendTestnetPool ? { blendTestnetPool: d.blendTestnetPool } : {}),
+      ...(d.pairTag ? { pairTag: d.pairTag } : {}),
     },
     local: {
       accounts: pick(d.accounts, STATIC_ACCOUNTS, false),

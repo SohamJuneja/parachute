@@ -53,7 +53,13 @@ export async function findProtectAccounts(c: Chain, owner: string, max = 10): Pr
 
 // ---------- settings ----------
 
-/** HF bounds offered on the page (7 decimals). The guard itself only needs trigger > 1.00001 < target, cap > 0. */
+/**
+ * What guard.register enforces on chain (contracts/guard/src/lib.rs, 7 decimals):
+ * trigger in (1.0000100, 1.5] (TriggerOutOfRange 323), target in (trigger, 2.0]
+ * (TargetOutOfRange 324), cap > 0 (CapNotPositive 325).
+ */
+export const GUARD_BOUNDS = { triggerFloor: 10_000_100n, triggerMax: 15_000_000n, targetMax: 20_000_000n } as const;
+/** HF bounds offered on the page (7 decimals), inside GUARD_BOUNDS. */
 export const LIMITS = { triggerMin: 10_200_000n, triggerMax: 12_000_000n, targetMax: 15_000_000n } as const;
 export const DEFAULTS = { trigger: 10_500_000n, target: 11_500_000n, openHf: 12_500_000n } as const;
 

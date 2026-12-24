@@ -107,7 +107,7 @@ fn rescue_too_small_reverts_and_nothing_moves() {
 // ---------- a pool that diverges from the mirror ----------
 
 mod lying_pool {
-    use super::common::pool::{AuctionData, Positions, Request, Reserve};
+    use super::common::pool::{AuctionData, PoolConfig, Positions, Request, Reserve};
     use soroban_sdk::{contract, contracterror, contractimpl, contracttype, token::TokenClient, Address, Env, Vec};
 
     #[contracttype]
@@ -116,6 +116,7 @@ mod lying_pool {
         List,
         Res(Address),
         BurnPct,
+        Oracle,
     }
 
     #[contracterror]
@@ -146,6 +147,14 @@ mod lying_pool {
         }
         pub fn get_positions(e: Env, _address: Address) -> Positions {
             e.storage().instance().get(&K::Pos).unwrap()
+        }
+        /// The guard's constructor reads the oracle from here (Blend's get_config).
+        pub fn set_oracle(e: Env, oracle: Address) {
+            e.storage().instance().set(&K::Oracle, &oracle);
+        }
+        pub fn get_config(e: Env) -> PoolConfig {
+            let oracle: Address = e.storage().instance().get(&K::Oracle).unwrap();
+            PoolConfig { bstop_rate: 0_1000000, max_positions: 4, min_collateral: 1_0000000, oracle, status: 0 }
         }
         pub fn get_reserve_list(e: Env) -> Vec<Address> {
             e.storage().instance().get(&K::List).unwrap()
@@ -236,7 +245,8 @@ fn lying_world(burn_pct: i128) -> (World, Rig) {
     let owner = key_owner(&env, &owner_key);
     let guard = Address::generate(&env);
     let delegate = env.register(RescueDelegate, (guard.clone(), pool_id.clone(), usdc.clone()));
-    env.register_at(&guard, Guard, (pool_id.clone(), oracle.clone(), usdc.clone(), delegate.clone()));
+    lying_pool::LyingPoolClient::new(&env, &pool_id).set_oracle(&oracle);
+    env.register_at(&guard, Guard, (pool_id.clone(), usdc.clone(), delegate.clone()));
     let account = env.register(account::Account, (owner, Some(delegate.clone())));
     StellarAssetClient::new(&env, &usdc).mint(&account, &(500 * S7));
     GuardClient::new(&env, &guard).register(&account, &TRIGGER, &TARGET, &CAP);
@@ -363,7 +373,10 @@ fn below_max_when_trigger_unreachable_is_refused() {
     assert!(q.hf_after < TRIGGER, "the trigger is out of reach");
     let fee_amt = q.suggested_fee;
     let max = max_amount(30 * S7, w.usdc_balance(&r.account), fee_amt, q.needed_amount);
-    for (label, amount) in [("max - 1 stroop", max - 1), ("20 USDC", 20 * S7)] {
+    // Inside the donation tolerance (max / 1000) counts as the max; one stroop
+    // below it does not.
+    let tol = (max / guard::DONATION_TOLERANCE_DIV).max(1);
+    for (label, amount) in [("max - tolerance - 1 stroop", max - tol - 1), ("20 USDC", 20 * S7)] {
         // A fee inside the bound for this amount, so only the amount is at fault.
         let fee_amt = fee_amt.min(guard::fee::fee_for(amount, q.fee_bps).unwrap());
         let before = observe(&w, &r, &keeper);

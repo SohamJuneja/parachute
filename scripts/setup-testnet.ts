@@ -1,4 +1,4 @@
-// npm run setup:testnet [-- --fresh]
+// npm run setup:testnet [-- --fresh | --contracts-only]
 //
 // Deploys the Parachute demo stack to Stellar testnet and opens two identical
 // at-risk positions: "protected" (rescue delegate + guard registration) and
@@ -7,6 +7,16 @@
 // Idempotent: progress is recorded in deployments/testnet.json and checked
 // against the chain, so a second run reuses what exists. --fresh archives the
 // keys, generates new ones, and redeploys everything under a new run id.
+//
+// --contracts-only keeps the keys, the pool, the backstop, the SACs and the
+// pool's liquidity, and brings our contracts to the current build:
+// - demo_oracle is upgraded in place with its admin `upgrade(hash)` (the pool
+//   fixes its oracle address at creation, so it must stay the same contract);
+// - the guard and rescue delegate reference each other and fix their config at
+//   construction, so a new build of either deploys a new pair, under salts
+//   named after both wasm hashes;
+// - the protected and twin accounts carry their account wasm and delegate in
+//   their names, so new ones are opened and registered with the new guard.
 //
 // Blend facts (blend-capital/blend-contracts-v2 @ v2.0.0, vendor/blend/SOURCES.md):
 // - submit(from, spender, to, requests); request types Supply 0,
@@ -55,6 +65,8 @@ import { assertGuardOracle } from "../packages/core/src/guard-config.ts";
 
 const t0 = Date.now();
 const FRESH = process.argv.includes("--fresh");
+const CONTRACTS_ONLY = process.argv.includes("--contracts-only");
+if (FRESH && CONTRACTS_ONLY) throw new Error("--fresh and --contracts-only exclude each other");
 
 const KEY_NAMES = ["admin", "issuer", "lender", "user_owner", "keeper", "liquidator", "twin_owner"] as const;
 type KeyName = (typeof KEY_NAMES)[number];
@@ -193,17 +205,18 @@ async function main(): Promise<void> {
 
   // ---------- contracts ----------
   const idOf = (name: string) => contractIdFor(A, saltFor(st.runId, name));
-  const deploy = async (name: string, wasm: string, args: ReturnType<typeof sv.addr>[]) => {
-    const id = idOf(name);
+  /** `name` is the key in st.contracts; `saltName` names the salt (default: the same). */
+  const deploy = async (name: string, wasm: string, args: ReturnType<typeof sv.addr>[], saltName = name) => {
+    const id = idOf(saltName);
     const exists = await contractExists(id);
-    if (exists && st.deployedWasm[name] && st.deployedWasm[name] !== st.wasm[wasm]) {
-      throw new Error(`${name} is deployed with wasm ${st.deployedWasm[name]} but the build is ${st.wasm[wasm]}: run with --fresh`);
+    if (exists && st.deployedWasm[name] && st.deployedWasm[name] !== st.wasm[wasm] && st.contracts[name] === id) {
+      throw new Error(`${name} is deployed with wasm ${st.deployedWasm[name]} but the build is ${st.wasm[wasm]}: run with --fresh or --contracts-only`);
     }
     if (!exists) {
       const op = Operation.createCustomContract({
         address: new Address(A),
         wasmHash: Buffer.from(st.wasm[wasm]!, "hex"),
-        salt: saltFor(st.runId, name),
+        salt: saltFor(st.runId, saltName),
         constructorArgs: args,
       });
       const r = await invokeOp(admin, op, `deploy ${name}`);
@@ -218,6 +231,13 @@ async function main(): Promise<void> {
   log("deploying contracts");
   const comet = await deploy("mock_comet", "mock_comet", []);
   // The admin may upgrade the oracle in place (the pool fixes its oracle address at creation).
+  if (CONTRACTS_ONLY && st.contracts.demo_oracle && st.deployedWasm.demo_oracle !== st.wasm.demo_oracle && (await contractExists(st.contracts.demo_oracle))) {
+    const r = await invoke(admin, st.contracts.demo_oracle, "upgrade", [sv.bytes(Buffer.from(st.wasm.demo_oracle!, "hex"))]);
+    record(st, `upgrade_demo_oracle_${st.wasm.demo_oracle!.slice(0, 8)}`, r.hash);
+    log(`  demo_oracle upgraded in place: ${st.deployedWasm.demo_oracle?.slice(0, 8)} -> ${st.wasm.demo_oracle!.slice(0, 8)}`);
+    st.deployedWasm.demo_oracle = st.wasm.demo_oracle!;
+    saveState(st);
+  }
   const oracle = await deploy("demo_oracle", "demo_oracle", [sv.addr(A)]);
   // Backstop and factory reference each other: both IDs are derived up front.
   const factoryId = idOf("pool_factory");
@@ -242,9 +262,21 @@ async function main(): Promise<void> {
   const pool = st.contracts.pool;
 
   // Guard and delegate reference each other: the guard ID is derived up front.
-  const guardId = idOf("guard");
-  const delegate = await deploy("rescue_delegate", "rescue_delegate", [sv.addr(guardId), sv.addr(pool), sv.addr(PUSD)]);
-  const guard = await deploy("guard", "guard", [sv.addr(pool), sv.addr(oracle), sv.addr(PUSD), sv.addr(delegate)]);
+  // A new build of either redeploys the pair (--contracts-only) under salts
+  // named after both hashes; a first deploy keeps the plain names.
+  const pairChanged = (["guard", "rescue_delegate"] as const).some((k) => st.deployedWasm[k] && st.deployedWasm[k] !== st.wasm[k]);
+  // A plain run keeps the pair it finds, and refuses a changed build in deploy().
+  const pairTag = CONTRACTS_ONLY && pairChanged ? `${st.wasm.guard!.slice(0, 8)}${st.wasm.rescue_delegate!.slice(0, 8)}` : st.pairTag;
+  if (pairTag && pairTag !== st.pairTag) log(`  new guard and rescue_delegate pair ${pairTag}`);
+  const salt = (k: string) => (pairTag ? `${k}:${pairTag}` : k);
+  const guardId = idOf(salt("guard"));
+  const delegate = await deploy("rescue_delegate", "rescue_delegate", [sv.addr(guardId), sv.addr(pool), sv.addr(PUSD)], salt("rescue_delegate"));
+  // The guard reads its oracle from pool.get_config() (contracts/guard/src/lib.rs).
+  const guard = await deploy("guard", "guard", [sv.addr(pool), sv.addr(PUSD), sv.addr(delegate)], salt("guard"));
+  if (pairTag) {
+    st.pairTag = pairTag;
+    saveState(st);
+  }
   // The guard must price positions with the oracle the pool liquidates on
   // (packages/core/src/guard-config.ts). Checked on every run, new or reused.
   const oc = await assertGuardOracle(chain, guard, pool);
@@ -254,7 +286,7 @@ async function main(): Promise<void> {
   // not infra: their names carry the account wasm hash, so a new account wasm
   // gets new accounts instead of refusing to run without --fresh.
   const owner = (kp: Keypair) => sv.addr(kp.publicKey());
-  const acctName = (role: string) => `${role}_account_${st.wasm.account!.slice(0, 8)}`;
+  const acctName = (role: string) => `${role}_account_${st.wasm.account!.slice(0, 8)}${pairTag ? `_${pairTag}` : ""}`;
   const protectedAcct = await deploy(acctName("protected"), "account", [owner(keys.user_owner), sv.addr(delegate)]);
   const twinAcct = await deploy(acctName("twin"), "account", [owner(keys.twin_owner), sv.void()]);
 

@@ -20,6 +20,9 @@
 //!    only after the repay was authorized.
 //!
 //! Only the configured Guard can arm (`guard.require_auth()` in `arm`).
+//!
+//! TTL: `arm` extends this contract's instance and code (`TTL_EXTEND_TO`
+//! below `TTL_THRESHOLD`), so every rescue keeps the delegate alive.
 
 use soroban_sdk::{
     auth::{Context, ContractContext, CustomAccountInterface},
@@ -99,6 +102,16 @@ pub enum RescueError {
 
 const ARM_TTL: u32 = 100;
 
+/// The network's maximum entry TTL, `StateArchivalSettings.maxEntryTtl`
+/// (`CONFIG_SETTING_STATE_ARCHIVAL`): 3,110,400 ledgers on testnet, read with
+/// getLedgerEntries at ledger 6,423,093 (protocol 30). The largest `extend_to`
+/// is one below it (soroban-env-host 30.0.1 ledger_info.rs:25-30). Same values
+/// as the guard (contracts/guard/src/lib.rs).
+pub const MAX_ENTRY_TTL: u32 = 3_110_400;
+pub const TTL_EXTEND_TO: u32 = MAX_ENTRY_TTL - 1;
+/// Extend once the TTL is a week (7 x 17,280 ledgers) below the max.
+pub const TTL_THRESHOLD: u32 = TTL_EXTEND_TO - 7 * 17_280;
+
 #[contract]
 pub struct RescueDelegate;
 
@@ -106,6 +119,7 @@ pub struct RescueDelegate;
 impl RescueDelegate {
     pub fn __constructor(env: Env, guard: Address, pool: Address, debt_asset: Address) {
         env.storage().instance().set(&Key::Config, &Config { guard, pool, debt_asset });
+        env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
     /// Arm one repay of up to `amount` and one fee transfer of exactly `fee` to
@@ -127,6 +141,8 @@ impl RescueDelegate {
         let key = Key::Arm(account);
         env.storage().temporary().set(&key, &arm);
         env.storage().temporary().extend_ttl(&key, ARM_TTL, ARM_TTL);
+        // The instance (Config) and code: soroban-sdk 30.0.0 storage.rs:615-638.
+        env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
     }
 
     pub fn get_arm(env: Env, account: Address) -> Option<Arm> {

@@ -33,7 +33,7 @@ import {
   TransactionBuilder,
   type xdr,
 } from "@stellar/stellar-sdk";
-import { type Chain, classic, fmt7, read, sendAndPoll, type Sent, sv, TxFailed, txLink, withFeeMargin } from "./chain.ts";
+import { type Chain, classic, fmt7, NeedsRestore, read, restoreFromPreamble, sendAndPoll, type Sent, sv, TxFailed, txLink, withFeeMargin } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors, hostMessages } from "./errors.ts";
 import { NotWorthIt, rescueWorth, type Worth } from "./economics.ts";
@@ -209,6 +209,12 @@ export class Keeper {
     const mode: rpc.Api.SimulationAuthMode = "record_allow_nonroot";
     const sim = await server.simulateTransaction(tx, undefined, mode);
     if (rpc.Api.isSimulationError(sim)) throw this.simFailure(`${mode} simulation`, sim);
+    // A restore response also passes isSimulationSuccess (SDK 17.4.0): check it
+    // first. The keeper pays for the restore (anyone may) and simulates again.
+    if (rpc.Api.isSimulationRestore(sim)) {
+      await restoreFromPreamble(this.chain, this.kp, sim.restorePreamble, "rescue: archived entries");
+      return this.prepare(account, delegate);
+    }
     if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) throw new Error(`${mode} simulation: no result`);
 
     // b) wrap the account's entries with the rescue delegate attached.
@@ -234,7 +240,8 @@ export class Keeper {
     const tx2 = build(Operation.invokeHostFunction({ func, auth }));
     const sim2 = await server.simulateTransaction(tx2, undefined, "enforce");
     if (rpc.Api.isSimulationError(sim2)) throw this.simFailure("enforce simulation", sim2);
-    if (!rpc.Api.isSimulationSuccess(sim2)) throw new Error("enforce simulation: needs restore");
+    if (rpc.Api.isSimulationRestore(sim2)) throw new NeedsRestore("enforce simulation: needs a restore of archived entries");
+    if (!rpc.Api.isSimulationSuccess(sim2)) throw new Error("enforce simulation: unexpected response");
     const ready = rpc.assembleTransaction(tx2, withFeeMargin(sim2)).build();
     ready.sign(this.kp);
     return { quote: q, amount, fee, partial, sim: sim2, ready };

@@ -457,7 +457,7 @@ pub fn rig_with(w: &World, pp: &PositionParams, interest_secs: u64, xlm_price: i
     // Guard and delegate reference each other: reserve the guard address first.
     let guard = Address::generate(env);
     let delegate = env.register(RescueDelegate, (guard.clone(), w.pool.clone(), w.usdc.clone()));
-    env.register_at(&guard, Guard, (w.pool.clone(), w.oracle.clone(), w.usdc.clone(), delegate.clone()));
+    env.register_at(&guard, Guard, (w.pool.clone(), w.usdc.clone(), delegate.clone()));
     let account = env.register(account::Account, (owner, Some(delegate.clone())));
     open_position_with(w, &account, pp);
     GuardClient::new(env, &guard).register(&account, &TRIGGER, &TARGET, &cap);

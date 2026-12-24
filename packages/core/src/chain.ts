@@ -370,7 +370,47 @@ export type InvokeOpts = {
   owners?: Record<string, string>;
   /** signs an owner's address-credentials entry (e.g. a wallet's signAuthEntry) */
   ownerSigners?: Record<string, (e: xdr.SorobanAuthorizationEntry, validUntil: number) => Promise<xdr.SorobanAuthorizationEntry>>;
+  /**
+   * Pays for a RestoreFootprint when the simulation says an entry the call
+   * needs is archived (rpc.Api.isSimulationRestore). invokeOp passes the
+   * source; without it prepareOp throws NeedsRestore.
+   */
+  restorer?: Keypair;
 };
+
+/** The simulation found archived entries and nobody was given to pay for their restore. */
+export class NeedsRestore extends Error {}
+
+/**
+ * Sends the RestoreFootprint a simulation's restorePreamble asks for: its
+ * soroban data (a read-write footprint of the archived entries) and its
+ * minResourceFee on top of the inclusion fee. This is the SDK's documented
+ * restore flow (https://developers.stellar.org/docs/build/guides/archival/restore-data-js).
+ * @stellar/stellar-sdk 17.4.0 returns such a response from simulateTransaction
+ * with isSimulationSuccess also true, so callers check
+ * rpc.Api.isSimulationRestore first (lib/axios/cjs/rpc/api.js:38-45).
+ */
+export async function restoreFromPreamble(
+  c: Chain,
+  kp: Keypair,
+  preamble: { minResourceFee: string; transactionData: { build(): xdr.SorobanTransactionData } },
+  label: string,
+): Promise<Sent> {
+  const account = await c.server.getAccount(kp.publicKey());
+  const data = preamble.transactionData.build();
+  const fee = BigInt(BASE_FEE) + BigInt(preamble.minResourceFee);
+  const tx = new TransactionBuilder(account, { fee: fee.toString(), networkPassphrase: c.passphrase })
+    .setSorobanData(data)
+    .addOperation(Operation.restoreFootprint({}))
+    .setTimeout(300)
+    .build();
+  tx.sign(kp);
+  const n = (data as unknown as { resources: { footprint: { readWrite: unknown[] } } }).resources.footprint.readWrite.length;
+  c.log(`${label}: restoring ${n} archived entr${n === 1 ? "y" : "ies"}`);
+  const sent = await sendAndPoll(c, tx, label);
+  c.log(`${label}: restored, tx ${sent.hash}`);
+  return sent;
+}
 
 function simError(sim: rpc.Api.SimulateTransactionResponse): string | undefined {
   return rpc.Api.isSimulationError(sim) ? sim.error : undefined;
@@ -417,7 +457,13 @@ export async function prepareOp(c: Chain, source: string, op: xdr.Operation, lab
   const sim = await c.server.simulateTransaction(tx);
   const err = simError(sim);
   if (err) throw new SimFailed(`${label}: simulation failed\n${err}`, err, (sim as rpc.Api.SimulateTransactionErrorResponse).events ?? []);
-  if (!rpc.Api.isSimulationSuccess(sim)) throw new Error(`${label}: simulation needs restore`);
+  // A restore response also passes isSimulationSuccess (SDK 17.4.0): check it first.
+  if (rpc.Api.isSimulationRestore(sim)) {
+    if (!opts.restorer) throw new NeedsRestore(`${label}: simulation needs a restore of archived entries`);
+    await restoreFromPreamble(c, opts.restorer, sim.restorePreamble, label);
+    return prepareOp(c, source, op, label, { ...opts, restorer: undefined });
+  }
+  if (!rpc.Api.isSimulationSuccess(sim)) throw new Error(`${label}: unexpected simulation response`);
 
   let finalTx = tx;
   let finalSim = sim;
@@ -454,7 +500,8 @@ export async function prepareOp(c: Chain, source: string, op: xdr.Operation, lab
     const sim2 = await c.server.simulateTransaction(finalTx, undefined, "enforce");
     const err2 = simError(sim2);
     if (err2) throw new SimFailed(`${label}: enforce-mode simulation failed\n${err2}`, err2, (sim2 as rpc.Api.SimulateTransactionErrorResponse).events ?? []);
-    if (!rpc.Api.isSimulationSuccess(sim2)) throw new Error(`${label}: enforce-mode simulation needs restore`);
+    if (rpc.Api.isSimulationRestore(sim2)) throw new NeedsRestore(`${label}: enforce-mode simulation needs a restore of archived entries`);
+    if (!rpc.Api.isSimulationSuccess(sim2)) throw new Error(`${label}: unexpected enforce-mode simulation response`);
     finalSim = sim2;
   }
   return rpc.assembleTransaction(finalTx, withFeeMargin(finalSim)).build();
@@ -482,7 +529,7 @@ export function withFeeMargin<T extends rpc.Api.SimulateTransactionSuccessRespon
 
 /** prepareOp, signed by the source, submitted and polled. */
 export async function invokeOp(c: Chain, source: Keypair, op: xdr.Operation, label: string, opts: InvokeOpts = {}): Promise<Sent> {
-  const ready = await prepareOp(c, source.publicKey(), op, label, opts);
+  const ready = await prepareOp(c, source.publicKey(), op, label, { restorer: source, ...opts });
   ready.sign(source);
   return sendAndPoll(c, ready, label);
 }
@@ -579,6 +626,8 @@ export async function read<T = unknown>(c: Chain, source: string, contract: stri
   const sim = await c.server.simulateTransaction(tx);
   const err = simError(sim);
   if (err) throw new SimFailed(`read ${method}: ${err}`, err, (sim as rpc.Api.SimulateTransactionErrorResponse).events ?? []);
+  // A restore response also passes isSimulationSuccess (SDK 17.4.0): check it first.
+  if (rpc.Api.isSimulationRestore(sim)) throw new NeedsRestore(`read ${method}: needs a restore of archived entries`);
   if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) throw new Error(`read ${method}: no result`);
   return scValToNative(sim.result.retval) as T;
 }
@@ -596,6 +645,8 @@ export async function view<T = unknown>(c: Chain, contract: string, method: stri
   const sim = await c.server.simulateTransaction(tx);
   const err = simError(sim);
   if (err) throw new SimFailed(`view ${method}: ${err}`, err, (sim as rpc.Api.SimulateTransactionErrorResponse).events ?? []);
+  // A restore response also passes isSimulationSuccess (SDK 17.4.0): check it first.
+  if (rpc.Api.isSimulationRestore(sim)) throw new NeedsRestore(`view ${method}: needs a restore of archived entries`);
   if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) throw new Error(`view ${method}: no result`);
   return scValToNative(sim.result.retval) as T;
 }

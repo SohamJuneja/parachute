@@ -293,7 +293,7 @@ export class DemoRun {
     named.forEach(([, who], j) => this.tx(`Friendbot funded ${who}.`, funded[j]!));
 
     // The price setter holds the oracle lock for the whole run (set_price checks the caller).
-    this.lock = new OracleLock(c, st, keys.setter, { ttl: LOCK_TTL_LEDGERS, onWait: (w) => this.onLockWait(w.secondsLeft, w.holder) });
+    this.lock = new OracleLock(c, st, keys.setter, { ttl: LOCK_TTL_LEDGERS, onWait: (w) => this.onLockWait(w.secondsLeft, w.holder, w.cooldown === true) });
     const got = await this.lock.acquire();
     this.lockTaken(got.waitedMs, got.sent, "Took the shared oracle's lock for 40 ledgers (about 200 s), so no other visitor moves the price during this run.");
 
@@ -427,8 +427,11 @@ export class DemoRun {
 
   // ---------- oracle lock ----------
 
-  private onLockWait(secondsLeft: number, holder: string): void {
-    const text = `Another visitor is running the crash, about ${secondsLeft}s left`;
+  private onLockWait(secondsLeft: number, holder: string, cooldown: boolean): void {
+    // cooldown: this run held the oracle for its 120-ledger maximum (demo_oracle MAX_HOLD_LEDGERS).
+    const text = cooldown
+      ? `This run held the shared oracle for its 120-ledger maximum, so it is free for other visitors for about ${secondsLeft}s`
+      : `Another visitor is running the crash, about ${secondsLeft}s left`;
     if (!this.state.waiting) this.push("info", `${text}. This run starts by itself when the oracle frees (checking every 5 s).`);
     this.set({ waiting: { secondsLeft, holder } });
   }

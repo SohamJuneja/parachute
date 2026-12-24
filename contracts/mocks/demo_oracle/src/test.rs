@@ -131,7 +131,7 @@ fn acquire_needs_the_holders_auth_and_a_valid_ttl() {
     // Exactly one auth was used, for a.lock(a, 40).
     assert_eq!(t.env.auths().len(), 1);
     assert_eq!(t.env.auths()[0].0, a);
-    assert_eq!(l, Lock { holder: a.clone(), ttl: 40, expires_ledger: 1_040 });
+    assert_eq!(l, Lock { holder: a.clone(), ttl: 40, expires_ledger: 1_040, since: 1_000 });
     assert_eq!(t.c().lock_status(), Some(l));
 
     // The holder may take it again (refreshes the expiry), up to the maximum ttl.
@@ -243,4 +243,85 @@ fn upgrade_is_admin_only() {
     assert_eq!(t.c().try_upgrade(&hash), Ok(Ok(())));
     assert_eq!(t.env.auths()[0].0, t.admin);
     assert!(t.c().try_decimals().is_err(), "the oracle now runs the new wasm");
+}
+
+// ---------- hold cap: MAX_HOLD_LEDGERS (120) including renewals, then COOLDOWN_LEDGERS (12) ----------
+
+#[test]
+fn a_hold_is_capped_at_120_ledgers_including_renewals() {
+    let t = T::new();
+    let (a, b) = (Address::generate(&t.env), Address::generate(&t.env));
+    let l = t.lock(&a, 40).unwrap();
+    assert_eq!((l.since, l.expires_ledger), (1_000, 1_040));
+    for (at, want) in [(1_030, 1_070), (1_060, 1_100), (1_090, 1_120), (1_110, 1_120)] {
+        t.advance(at - t.env.ledger().sequence());
+        let l = t.renew(&a).unwrap();
+        assert_eq!(l.expires_ledger, want, "renew at {at}");
+        assert_eq!(l.since, 1_000);
+    }
+    // A lock() by the holder while active continues the hold, also capped.
+    assert_eq!(t.lock(&a, 60).unwrap().expires_ledger, 1_120);
+    t.advance(1_119 - t.env.ledger().sequence());
+    assert_eq!(t.c().lock_status().map(|l| l.holder), Some(a.clone()));
+    // At since + 120 it is free: no renewal can keep it.
+    t.advance(1);
+    assert_eq!(t.c().lock_status(), None);
+    assert_eq!(t.renew(&a), Err(OracleError::NotHolder));
+    assert_eq!(t.lock(&a, 40), Err(OracleError::HoldExhausted));
+    // Someone else can take it at once.
+    let lb = t.lock(&b, 40).unwrap();
+    assert_eq!((lb.holder, lb.since), (b, 1_120));
+}
+
+#[test]
+fn after_the_cap_the_oracle_is_free_for_others_for_12_ledgers() {
+    let t = T::new();
+    let a = Address::generate(&t.env);
+    t.lock(&a, 60).unwrap();
+    t.advance(50);
+    t.renew(&a).unwrap(); // 1_050 + 60 = 1_110
+    t.advance(50);
+    assert_eq!(t.renew(&a).unwrap().expires_ledger, 1_120);
+    t.advance(20); // 1_120: the hold ended
+    for _ in 0..COOLDOWN_LEDGERS {
+        assert_eq!(t.lock(&a, 40), Err(OracleError::HoldExhausted), "at {}", t.env.ledger().sequence());
+        assert_eq!(t.c().lock_status(), None, "free for others");
+        t.advance(1);
+    }
+    // 1_132 = end + 12: a new hold.
+    let l = t.lock(&a, 40).unwrap();
+    assert_eq!((l.since, l.expires_ledger), (1_132, 1_172));
+}
+
+#[test]
+fn release_and_relock_within_the_cooldown_is_the_same_hold() {
+    let t = T::new();
+    let a = Address::generate(&t.env);
+    t.lock(&a, 40).unwrap();
+    t.advance(30);
+    t.release(&a).unwrap();
+    assert_eq!(t.c().lock_status(), None);
+    // 5 ledgers later, still within 12 of the release: the hold continues from 1_000.
+    t.advance(5);
+    let l = t.lock(&a, 60).unwrap();
+    assert_eq!((l.since, l.expires_ledger), (1_000, 1_095));
+    t.advance(55);
+    assert_eq!(t.renew(&a).unwrap().expires_ledger, 1_120);
+    t.advance(30);
+    assert_eq!(t.lock(&a, 40), Err(OracleError::HoldExhausted));
+}
+
+#[test]
+fn a_relock_after_the_cooldown_starts_a_new_hold() {
+    let t = T::new();
+    let a = Address::generate(&t.env);
+    t.lock(&a, 40).unwrap();
+    t.advance(10);
+    t.release(&a).unwrap(); // ended at 1_010
+    t.advance(COOLDOWN_LEDGERS); // 1_022 = 1_010 + 12
+    let l = t.lock(&a, 40).unwrap();
+    assert_eq!((l.since, l.expires_ledger), (1_022, 1_062));
+    // An expiry (not a release) works the same: ended at 1_062, back at 1_074.
+    t.advance(52);
+    assert_eq!(t.lock(&a, 40).unwrap().since, 1_074);
 }

@@ -17,6 +17,17 @@
 //!
 //! A lock is active while the current ledger sequence is below `expires_ledger`.
 //!
+//! Hold cap: one holder may keep the lock for at most `MAX_HOLD_LEDGERS` (120)
+//! in total, renewals included, counted from `since`, the ledger its hold
+//! began. A `lock` by the same holder while its lock is active, or within
+//! `COOLDOWN_LEDGERS` (12) after it ended or was released, continues the same
+//! hold. Every expiry is capped at `since + MAX_HOLD_LEDGERS`; at that ledger
+//! the lock frees, and the same holder gets `HoldExhausted` until
+//! `COOLDOWN_LEDGERS` more ledgers have passed, so the oracle is free for
+//! others for at least 12 ledgers. (A different key is a different holder: the
+//! cap stops a single run from keeping the shared oracle, not a determined
+//! attacker with many keys, which the open `set_price` makes moot anyway.)
+//!
 //! The pool reads exactly two functions (Blend v2.0.0):
 //! - `decimals()`, in pool/src/pool/pool.rs:106-107 (load_price_decimals)
 //! - `lastprice(Asset::Stellar(asset))`, in pool/src/pool/pool.rs:123-125 (load_price),
@@ -36,6 +47,10 @@ use soroban_sdk::{contract, contracterror, contractevent, contractimpl, contract
 
 pub const DECIMALS: u32 = 7;
 pub const MAX_LOCK_TTL: u32 = 60;
+/// Most ledgers one holder may keep the lock, renewals included.
+pub const MAX_HOLD_LEDGERS: u32 = 120;
+/// Ledgers after a hold ends before the same holder may start a new one.
+pub const COOLDOWN_LEDGERS: u32 = 12;
 
 /// About 30 days at 5-second ledgers.
 const TTL_THRESHOLD: u32 = 17_280 * 29;
@@ -62,14 +77,19 @@ pub struct Lock {
     pub ttl: u32,
     /// The first ledger at which the lock no longer applies.
     pub expires_ledger: u32,
+    /// The ledger this holder's hold began; expiry never passes `since + MAX_HOLD_LEDGERS`.
+    pub since: u32,
 }
 
 #[contracttype]
 #[derive(Clone)]
 enum Key {
     Admin,
-    Lock,
     Price(Address),
+    /// The current or last lock, kept after expiry or release for the cooldown.
+    /// (Before the hold cap the lock lived under `Lock`, without `since`; an
+    /// in-place upgrade leaves that record behind, unread.)
+    Hold,
 }
 
 #[contracterror]
@@ -83,6 +103,8 @@ pub enum OracleError {
     NotHolder = 403,
     /// ttl_ledgers is 0 or above MAX_LOCK_TTL.
     BadTtl = 404,
+    /// The holder used its MAX_HOLD_LEDGERS; it may lock again COOLDOWN_LEDGERS after the hold ended.
+    HoldExhausted = 405,
 }
 
 /// Emitted on every `set_price`, so the price history is visible on explorers.
@@ -112,8 +134,12 @@ pub struct Released {
 #[contract]
 pub struct DemoOracle;
 
+fn last_lock(env: &Env) -> Option<Lock> {
+    env.storage().instance().get(&Key::Hold)
+}
+
 fn active_lock(env: &Env) -> Option<Lock> {
-    let lock: Lock = env.storage().instance().get(&Key::Lock)?;
+    let lock = last_lock(env)?;
     (env.ledger().sequence() < lock.expires_ledger).then_some(lock)
 }
 
@@ -121,12 +147,17 @@ fn bump(env: &Env) {
     env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
-fn store_lock(env: &Env, holder: Address, ttl: u32) -> Lock {
-    let lock = Lock { holder: holder.clone(), ttl, expires_ledger: env.ledger().sequence() + ttl };
-    env.storage().instance().set(&Key::Lock, &lock);
+fn store_lock(env: &Env, holder: Address, ttl: u32, since: u32) -> Result<Lock, OracleError> {
+    let seq = env.ledger().sequence();
+    let cap = since.saturating_add(MAX_HOLD_LEDGERS);
+    if seq >= cap {
+        return Err(OracleError::HoldExhausted);
+    }
+    let lock = Lock { holder: holder.clone(), ttl, expires_ledger: seq.saturating_add(ttl).min(cap), since };
+    env.storage().instance().set(&Key::Hold, &lock);
     bump(env);
     Locked { holder, expires_ledger: lock.expires_ledger }.publish(env);
-    lock
+    Ok(lock)
 }
 
 #[contractimpl]
@@ -155,7 +186,8 @@ impl DemoOracle {
         Ok(())
     }
 
-    /// Takes the lock for `ttl_ledgers` (1..=60) if it is free, expired, or already `holder`'s.
+    /// Takes the lock for `ttl_ledgers` (1..=60) if it is free, expired, or
+    /// already `holder`'s, within the hold cap (module doc).
     pub fn lock(env: Env, holder: Address, ttl_ledgers: u32) -> Result<Lock, OracleError> {
         holder.require_auth();
         if ttl_ledgers == 0 || ttl_ledgers > MAX_LOCK_TTL {
@@ -166,14 +198,21 @@ impl DemoOracle {
                 return Err(OracleError::LockHeld);
             }
         }
-        Ok(store_lock(&env, holder, ttl_ledgers))
+        let seq = env.ledger().sequence();
+        let since = match last_lock(&env) {
+            // Active, or ended less than COOLDOWN_LEDGERS ago: the same hold.
+            Some(l) if l.holder == holder && seq < l.expires_ledger.saturating_add(COOLDOWN_LEDGERS) => l.since,
+            _ => seq,
+        };
+        store_lock(&env, holder, ttl_ledgers, since)
     }
 
-    /// Extends `holder`'s active lock by its ttl, counted from the current ledger.
+    /// Extends `holder`'s active lock by its ttl, counted from the current
+    /// ledger, never past `since + MAX_HOLD_LEDGERS`.
     pub fn renew(env: Env, holder: Address) -> Result<Lock, OracleError> {
         holder.require_auth();
         match active_lock(&env) {
-            Some(lock) if lock.holder == holder => Ok(store_lock(&env, holder, lock.ttl)),
+            Some(lock) if lock.holder == holder => store_lock(&env, holder, lock.ttl, lock.since),
             _ => Err(OracleError::NotHolder),
         }
     }
@@ -184,15 +223,14 @@ impl DemoOracle {
         holder.require_auth();
         match active_lock(&env) {
             Some(lock) if lock.holder != holder => Err(OracleError::NotHolder),
-            Some(_) => {
-                env.storage().instance().remove(&Key::Lock);
+            Some(mut lock) => {
+                // Kept, ended now, so a re-lock within the cooldown continues this hold.
+                lock.expires_ledger = env.ledger().sequence();
+                env.storage().instance().set(&Key::Hold, &lock);
                 Released { holder }.publish(&env);
                 Ok(())
             }
-            None => {
-                env.storage().instance().remove(&Key::Lock);
-                Ok(())
-            }
+            None => Ok(()),
         }
     }
 
