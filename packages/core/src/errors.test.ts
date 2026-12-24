@@ -47,6 +47,16 @@ test("retry repeats transient failures up to 3 tries, never contract errors", as
   );
   assert.equal(n, 3, "gives up after 3 tries");
 
+  // Testnet RPC under load answers simulateTransaction with this JSON-RPC error (seen in a clean-clone demo run).
+  n = 0;
+  const busy = await retry(quiet, "simulateTransaction", async () => {
+    n++;
+    if (n < 2) throw { code: -32004, message: "preflight queue full; retry later" };
+    return "ok";
+  });
+  assert.equal(busy, "ok");
+  assert.equal(n, 2, "a server that asks for a retry gets one");
+
   for (const permanent of [
     new SimFailed("x: simulation failed", "HostError: Error(Contract, #1211)", []),
     new TxFailed("x: tx FAILED", "ab", []),

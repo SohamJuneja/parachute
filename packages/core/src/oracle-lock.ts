@@ -7,7 +7,7 @@
 // oracle within LOCK_TTL_LEDGERS ledgers.
 
 import { type Keypair, scValToNative } from "@stellar/stellar-sdk";
-import { type Chain, invoke, read, type Sent, sv } from "./chain.ts";
+import { type Chain, invoke, isTransient, read, type Sent, sv } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { contractCodes } from "./errors.ts";
 
@@ -15,6 +15,8 @@ export const LOCK_TTL_LEDGERS = 40;
 /** Testnet ledgers close every 5 s (measured with npm run ledger-time). */
 export const LEDGER_SECONDS = 5;
 export const LOCK_POLL_MS = 5_000;
+/** Consecutive lock_status polls that may fail transiently (after the chain's own retries) while waiting. */
+export const LOCK_POLL_FAILURES = 12;
 /** OracleError codes (contracts/mocks/demo_oracle/src/lib.rs). */
 export const ORACLE_LOCK_HELD = 402;
 export const ORACLE_NOT_HOLDER = 403;
@@ -75,8 +77,20 @@ export class OracleLock {
    */
   async acquire(): Promise<{ sent: Sent; waitedMs: number }> {
     let waitingSince: number | null = null;
+    let failedPolls = 0;
     for (;;) {
-      const cur = await lockStatus(this.c, this.st, this.holder);
+      let cur: LockInfo | undefined;
+      try {
+        cur = await lockStatus(this.c, this.st, this.holder);
+        failedPolls = 0;
+      } catch (e) {
+        // A busy RPC (still failing after the chain's own retries) is no reason to
+        // give up a wait that changes nothing on chain: poll again, up to a cap.
+        if (!isTransient(e) || ++failedPolls > LOCK_POLL_FAILURES) throw e;
+        this.c.warn(`lock_status poll ${failedPolls} of ${LOCK_POLL_FAILURES} failed (${e instanceof Error ? e.message : String(e)}); polling again`);
+        await new Promise((r) => setTimeout(r, this.pollMs));
+        continue;
+      }
       if (!cur || cur.holder === this.holder) {
         const waitedMs = waitingSince === null ? 0 : Date.now() - waitingSince;
         try {
@@ -89,8 +103,9 @@ export class OracleLock {
         }
       }
       waitingSince ??= Date.now();
-      const latest = (await this.c.server.getLatestLedger()).sequence;
-      this.onWait?.({ holder: cur.holder, expiresLedger: cur.expiresLedger, secondsLeft: Math.max(0, cur.expiresLedger - latest) * LEDGER_SECONDS });
+      const latest = await this.c.server.getLatestLedger().then((l) => l.sequence, (e) => (isTransient(e) ? undefined : Promise.reject(e)));
+      const left = latest === undefined ? cur.ttl : Math.max(0, cur.expiresLedger - latest);
+      this.onWait?.({ holder: cur.holder, expiresLedger: cur.expiresLedger, secondsLeft: left * LEDGER_SECONDS });
       await new Promise((r) => setTimeout(r, this.pollMs));
     }
   }

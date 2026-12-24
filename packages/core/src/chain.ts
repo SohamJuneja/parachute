@@ -95,6 +95,8 @@ export class RpcFailure extends Error {
 const TRANSIENT_HTTP = new Set([408, 429, 503, 504]);
 /** Timeouts and dropped connections, from the SDK's fetch client and the platform fetch. */
 const TRANSIENT_TEXT = /timeout of \d+ms exceeded|timed? ?out|fetch failed|Failed to fetch|NetworkError|network error|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up/i;
+/** JSON-RPC errors where the server itself asks for a retry, e.g. testnet RPC's "-32004: preflight queue full; retry later" under load. */
+const TRANSIENT_JSONRPC = /queue full|retry later|try again later|rate limit|too many requests/i;
 
 function toRpcFailure(method: string, e: unknown): RpcFailure | unknown {
   if (e instanceof RpcFailure) return e;
@@ -103,7 +105,7 @@ function toRpcFailure(method: string, e: unknown): RpcFailure | unknown {
     const data = o.data === undefined ? "" : ` (${safeJson(o.data)})`;
     return new RpcFailure(method, `JSON-RPC error ${String(o.code ?? "?")}: ${String(o.message)}${data}`, {
       code: typeof o.code === "number" ? o.code : undefined,
-      transient: false,
+      transient: TRANSIENT_JSONRPC.test(String(o.message)),
       cause: e,
     });
   }
