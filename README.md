@@ -90,6 +90,8 @@ npm ci
 npm run demo
 ```
 
+On Windows the same commands work in PowerShell, with one catch: Windows PowerShell's default execution policy is Restricted on Windows client computers ([Microsoft](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)), so `npm` (which PowerShell resolves to npm's `npm.ps1` shim) stops with "running scripts is disabled on this system". Type `npm.cmd` in place of `npm` (`npm.cmd ci`, `npm.cmd run demo`, `npm.cmd test`), or allow local scripts once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. Command Prompt, Git Bash and WSL are not affected. Rust and the Stellar CLI are only needed to rebuild the contracts (`cargo test`, `npm run verify:wasm`), not for the demo or `npm test`.
+
 `npm run demo` opens the two loans, crashes the price, lets a keeper rescue the protected one, opens a real auction on the other and prints both outcomes with a stellar.expert link for every transaction. A fresh clone has no `.keys/`, so the run makes five throwaway testnet keys (a price setter, two loan owners, a keeper and a liquidator) and friendbot funds them, as the web demo does. It takes about 3 minutes, plus up to about 200 seconds more if another run holds the oracle lock (see below). The unprotected fill is projected from the live auction with a mirror of Blend's auction math, because a real fill takes about 15 minutes of ledgers. `npm run demo:full` waits for a real liquidator to fill it (about 17 minutes) and writes [docs/evidence.json](docs/evidence.json).
 
 | Command | What it does |
