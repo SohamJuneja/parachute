@@ -11,19 +11,24 @@
 // In full mode the realised numbers (tx hashes, k at the fill, both equity
 // changes) are written to docs/evidence.json, which the web banner reads.
 //
+// Keys: on a fresh clone there is no .keys/, so the run makes throwaway keys and
+// friendbot funds them, as the web demo does. The maintainer's .keys/ (from
+// setup:testnet) are used when all seven are present, which also tops up the
+// pool and the liquidator with the issuer's PUSD.
+//
 // The oracle is shared with every other run (the web demo included), so the
 // run takes its lock first (LOCK_TTL_LEDGERS), renews it before each price
 // step and releases it at the end, also on failure (packages/core/src/oracle-lock.ts).
 
 import { writeFileSync } from "node:fs";
-import type { Keypair } from "@stellar/stellar-sdk";
+import { Keypair } from "@stellar/stellar-sdk";
 import { LOCK_TTL_LEDGERS, OracleLock } from "../packages/core/src/index.ts";
 import { type AuctionData, quoteFill, firstProfitable, usd } from "../keeper/src/auction.ts";
 import { Liquidator, minProfitFromEnv, type Filled, printFill, fmtTokens } from "../keeper/src/liquidation.ts";
 import { equity, equityAfterFill, healthFactor, readMarket, readPositions } from "../keeper/src/market.ts";
 import { Keeper, type RescueResult, type Watched } from "../keeper/src/rescuer.ts";
 import { ensureFreshPrices, parse7, setPrice } from "./lib/demo.ts";
-import { ensureLiquidatorFunded, ensurePoolLiquidity } from "./lib/funding.ts";
+import { ensureLiquidatorFunded, ensurePoolLiquidity, requirePoolCash, SELF_FUND_PUSD, selfFundLiquidator } from "./lib/funding.ts";
 import {
   chain,
   deployContract,
@@ -61,11 +66,22 @@ function need<T>(v: T | undefined, what: string): T {
   return v;
 }
 
+const ROLES = ["admin", "issuer", "lender", "user_owner", "twin_owner", "keeper", "liquidator"] as const;
+
 async function main(): Promise<void> {
   const st = need(loadState(), "deployments/testnet.json");
-  const key = (n: string): Keypair => need(loadKey(n), `.keys/${n}.json`);
-  const [admin, issuer, lender, userOwner, twinOwner, keeperKp, liqKp] = ["admin", "issuer", "lender", "user_owner", "twin_owner", "keeper", "liquidator"].map(key) as Keypair[];
-  const A = admin!.publicKey();
+  // The maintainer's .keys/ (from setup:testnet) when all of them are there;
+  // otherwise, as on a fresh clone, throwaway keys funded by friendbot, like the
+  // web demo: set_price is open to the lock holder, the spent PUSD is burned by
+  // sending it to its issuer, and no key can top the pool up, so the run checks
+  // its PUSD cash first.
+  const saved = ROLES.map((n) => loadKey(n));
+  const keyed = saved.every((k) => k !== undefined);
+  const [admin, issuer, lender, userOwner, twinOwner, keeperKp, liqKp] = keyed
+    ? (saved as Keypair[])
+    : [Keypair.random(), undefined, undefined, Keypair.random(), Keypair.random(), Keypair.random(), Keypair.random()];
+  // Simulations only need an existing account as their source: the admin's public key from testnet.json.
+  const A = need(st.accounts.admin, "accounts.admin in deployments/testnet.json");
   const XLM = st.assets.xlm!.sac;
   const PUSD = st.assets.pusd!.sac;
   const pool = need(st.contracts.pool, "pool");
@@ -75,6 +91,18 @@ async function main(): Promise<void> {
   const accountWasm = need(st.wasm.account, "account wasm");
 
   console.log(`Parachute demo (${FULL ? "full: the liquidator really fills" : "fast: the twin fill is projected"})`);
+  if (!keyed) {
+    say("no .keys/ here: using five throwaway testnet keys (price setter, two loan owners, keeper, liquidator)");
+    const named: [Keypair, string][] = [
+      [admin!, "price setter"],
+      [userOwner!, "protected owner"],
+      [twinOwner!, "twin owner"],
+      [keeperKp!, "keeper"],
+      [liqKp!, "liquidator"],
+    ];
+    const funded = await Promise.all(named.map(([k]) => server.fundAddress(k.publicKey())));
+    named.forEach(([k, label], i) => link(`friendbot funded the ${label} ${k.publicKey()}`, funded[i]!.txHash));
+  }
 
   let lastWaitLog = 0;
   const lock = new OracleLock(chain, st, admin!, {
@@ -102,10 +130,19 @@ async function main(): Promise<void> {
   }
 
   async function run(): Promise<void> {
-    say("preparing: price freshness, pool liquidity, liquidator funding");
+    say(`preparing: price freshness, pool liquidity${FULL ? ", liquidator funding" : ""}`);
     await ensureFreshPrices(st, admin!);
-    await ensurePoolLiquidity(st, issuer!, lender!);
-    await ensureLiquidatorFunded(st, issuer!, liqKp!);
+    if (issuer && lender) {
+      await ensurePoolLiquidity(st, issuer, lender);
+      await ensureLiquidatorFunded(st, issuer, liqKp!);
+    } else {
+      const borrows = 2n * BORROW + (FULL ? SELF_FUND_PUSD : 0n);
+      say(`  the pool holds ${fmt7(await requirePoolCash(st, borrows))} PUSD; this run borrows ${fmt7(borrows)}`);
+      if (FULL) {
+        say("  no issuer key to mint PUSD for the liquidator's fill: a throwaway funder borrows it from the pool");
+        for (const [label, h] of await selfFundLiquidator(st, liqKp!, async (g) => (await server.fundAddress(g)).txHash)) link(label, h);
+      }
+    }
 
     const setXlm = async (price: string, renewFirst = true) => {
       if (renewFirst) await renew();
@@ -135,7 +172,9 @@ async function main(): Promise<void> {
       link(`${role}: supply 10,000 XLM`, (await invoke(owner, pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, COLLATERAL)])], sign)).hash);
       link(`${role}: borrow 1,710 PUSD`, (await invoke(owner, pool, "submit", [...self3, sv.vec([request(REQ.BORROW, PUSD, BORROW)])], sign)).hash);
       const spend = BORROW - KEEP;
-      link(`${role}: spend 1,310 PUSD, keep 400`, (await invoke(owner, PUSD, "transfer", [sv.addr(acct), sv.addr(owner.publicKey()), sv.i128(spend)], sign)).hash);
+      // Sent to the PUSD issuer, which burns it, so the owner needs no trustline (as in the web demo).
+      const burn = sv.addr(need(st.assets.pusd!.issuer, "PUSD issuer"));
+      link(`${role}: spend 1,310 PUSD (sent to the issuer, which burns it), keep 400`, (await invoke(owner, PUSD, "transfer", [sv.addr(acct), burn, sv.i128(spend)], sign)).hash);
       let guardCfg: Record<string, string> | null = null;
       if (withDelegate) {
         const r = await invoke(owner, guard, "register", [sv.addr(acct), sv.i128(TRIGGER), sv.i128(TARGET), sv.i128(CAP)], sign);
