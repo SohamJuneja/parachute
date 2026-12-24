@@ -21,8 +21,6 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkGuardOracle } from "../packages/core/src/guard-config.ts";
-import { makeChain } from "../packages/core/src/chain.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SUMS = join(ROOT, "wasm", "SHA256SUMS");
@@ -175,7 +173,10 @@ table(drows);
 
 // ---------- 4. guard oracle vs pool oracle ----------
 // The guard prices positions with the oracle it was constructed with; it must
-// be the one the pool liquidates on.
+// be the one the pool liquidates on. Imported here, not at the top: the
+// --build-only path (CI's wasm-hashes job) runs without npm dependencies.
+const { checkGuardOracle } = await import("../packages/core/src/guard-config.ts");
+const { makeChain } = await import("../packages/core/src/chain.ts");
 const chain = makeChain({ rpcUrl: st.network.rpc, passphrase: st.network.passphrase, explorer: "", log: () => {}, print: () => {}, warn: () => {} });
 const guards: [string, string | undefined, string | undefined][] = [["guard", st.contracts.guard, st.contracts.pool]];
 if (bp) guards.push(["guard (Blend TestnetV2)", bp.guard, bp.pool]);
