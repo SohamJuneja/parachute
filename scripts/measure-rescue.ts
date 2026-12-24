@@ -58,7 +58,9 @@ function loadDeployment(): Deployment {
 const st = loadDeployment();
 const rpcUrl = arg("--rpc-url") ?? st.network.rpc;
 const passphrase = arg("--network-passphrase") ?? st.network.passphrase;
-const chain = core.makeChain({ rpcUrl, passphrase, explorer: "", log, print: (m) => console.log(m), warn: (m) => log(`retrying: ${m}`) });
+// Explorer links only for the deployment's own network (stellar.expert testnet).
+const explorer = passphrase === st.network.passphrase && rpcUrl === st.network.rpc ? "https://stellar.expert/explorer/testnet" : "";
+const chain = core.makeChain({ rpcUrl, passphrase, explorer, log, print: (m) => console.log(m), warn: (m) => log(`retrying: ${m}`) });
 
 const COLLATERAL = 10_000n * S7;
 const BORROW = 1_710n * S7;
@@ -223,13 +225,16 @@ async function main(): Promise<void> {
   const lock = new core.OracleLock(chain, st, admin, {
     onWait: (w) => log(`oracle lock held by ${w.holder} until ledger ${w.expiresLedger}, about ${w.secondsLeft}s; waiting`),
   });
-  await lock.acquire();
+  const tx = (label: string, s: { hash?: string }) => {
+    if (s.hash) log(`  ${label}: ${explorer ? core.txLink(chain, s.hash) : s.hash}`);
+  };
+  tx("oracle lock", (await lock.acquire()).sent);
   log("took the oracle lock");
   let account: string | undefined;
   let auctionOpen = false;
   const setXlm = async (price: string) => {
     await lock.renew();
-    await core.setPrice(chain, st, admin, XLM, core.parse7(price));
+    tx(`XLM -> $${price}`, await core.setPrice(chain, st, admin, XLM, core.parse7(price)));
     log(`XLM -> $${price}`);
   };
   // Option 2 owner auth: the owner G address authorizes the account's __check_auth (contracts/account).
@@ -241,13 +246,14 @@ async function main(): Promise<void> {
     const id = `measure:${Date.now().toString(36)}`;
     const dep = await core.deployContract(chain, owner, accountWasm, saltFor(st.runId, id), [sv.addr(owner.publicKey()), sv.addr(delegate)], "deploy measured account");
     account = dep.id;
+    tx("deploy account", dep);
     log(`account ${account}`);
     await chain.server.fundAddress(account);
     const self3 = [sv.addr(account), sv.addr(account), sv.addr(account)];
-    await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, COLLATERAL)])], sign());
-    await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.BORROW, PUSD, BORROW)])], sign());
-    await core.invoke(chain, owner, PUSD, "transfer", [sv.addr(account), sv.addr(owner.publicKey()), sv.i128(BORROW - KEEP)], sign());
-    await core.invoke(chain, owner, guard, "register", [sv.addr(account), sv.i128(TRIGGER), sv.i128(TARGET), sv.i128(CAP)], sign());
+    tx("supply 10,000 XLM", await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, COLLATERAL)])], sign()));
+    tx("borrow 1,710 PUSD", await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.BORROW, PUSD, BORROW)])], sign()));
+    tx("spend 1,310 PUSD", await core.invoke(chain, owner, PUSD, "transfer", [sv.addr(account), sv.addr(owner.publicKey()), sv.i128(BORROW - KEEP)], sign()));
+    tx("guard.register", await core.invoke(chain, owner, guard, "register", [sv.addr(account), sv.i128(TRIGGER), sv.i128(TARGET), sv.i128(CAP)], sign()));
     log("supplied 10,000 XLM, borrowed 1,710 PUSD, kept 400, registered (trigger 1.05, target 1.15, cap 500)");
 
     const keeper = new core.Keeper(chain, st, keeperKp);
@@ -273,14 +279,14 @@ async function main(): Promise<void> {
     try {
       await setXlm("0.30");
       if (account && auctionOpen) {
-        await core.invoke(chain, owner, pool, "submit", [sv.addr(account), sv.addr(account), sv.addr(account), sv.vec([request(REQ.DELETE_LIQUIDATION, PUSD, 0n)])], sign());
+        tx("owner cancels the auction", await core.invoke(chain, owner, pool, "submit", [sv.addr(account), sv.addr(account), sv.addr(account), sv.vec([request(REQ.DELETE_LIQUIDATION, PUSD, 0n)])], sign()));
         log("owner cancelled the auction (request 9)");
       }
     } catch (e) {
       log(`cleanup failed: ${explain(e)}`);
     }
     try {
-      await lock.release();
+      tx("release oracle lock", await lock.release());
       log("released the oracle lock");
     } catch (e) {
       log(`could not release the oracle lock (it expires by itself at ledger ${lock.expiresLedger}): ${explain(e)}`);

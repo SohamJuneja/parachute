@@ -35,3 +35,9 @@ npm run web:e2e:protect  # build first; runs /protect end to end with a test key
 - `npm run upload:wasm -- account` builds and uploads a contract's wasm and records its hash in `deployments/testnet.json`.
 
 GitHub Pages: `.github/workflows/pages.yml` builds `web/` on every push to `main` with `BASE_PATH=/<repo>/`. Pages on a free plan needs a public repository, and Settings > Pages > Source must be "GitHub Actions".
+
+## npm audit
+
+Root `package.json` overrides `axios` to ^1.23.0 (GHSA-6746-99mh-37fc, GHSA-26pv-57r2-4g6r) and `es-toolkit` to ^1.54.0 (GHSA-mc5p-3gj7-h877); both suites (`web:e2e`, `web:e2e:protect`) pass with them. That clears the Stellar Wallets Kit's own high finding and 7 others (15 high before, 8 after).
+
+The 8 left are one advisory: `zod` 3.22.4 under `@reown/appkit-wallet` (GHSA-mrhx-c7xc-m3w5, fixed only in zod 4.6.6), reported up through the `@reown/appkit-*` packages. No 3.x release has the fix and forcing zod 4 is a major version change, so it is not overridden. It does not touch the signing path: `wallet.ts` loads the kit with `defaultModules()`, which does not include the WalletConnect (Reown) module, and none of `@reown`, `@walletconnect`, `zod`, `axios` or `es-toolkit` is in the built `web/dist` bundle; transactions are signed by the wallet extension through the kit's `signTransaction`.
