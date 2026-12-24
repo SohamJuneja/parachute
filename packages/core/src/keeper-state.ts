@@ -162,15 +162,6 @@ export function healthWindow(all: string[], rotation: number, max: number): { pi
 }
 
 /**
- * The fee rule: rescue only when the PUSD fee is worth at least
- * `multipleBps / 10000` times the XLM network fee, both valued at the oracle's
- * prices (7 decimals; fee in PUSD units, network fee in stroops).
- */
-export function feeWorthIt(feePusd: bigint, pusdPrice: bigint, networkFeeStroops: bigint, xlmPrice: bigint, multipleBps: bigint): boolean {
-  return feePusd * pusdPrice * 10_000n >= networkFeeStroops * xlmPrice * multipleBps;
-}
-
-/**
  * Addresses that appear in pool events but are never protected accounts: the
  * infra contracts and accounts of deployments/testnet.json, the asset
  * contracts and the keeper. Only the static infra list counts: a CLI

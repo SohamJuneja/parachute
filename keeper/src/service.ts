@@ -1,0 +1,168 @@
+// npm run keeper:service: the public keeper as a long-running service
+// (deploy/azure/ runs it under systemd).
+//
+//   - The same run as npm run keeper -- --watch (packages/core/src/keeper-run.ts):
+//     discover every account registered with the guard from pool and guard
+//     events, health-check them, rescue any under its trigger when the fee is
+//     worth it (packages/core/src/economics.ts). One run per new ledger.
+//   - State lives in memory only. After a restart discovery rebuilds it from
+//     chain data: the event scan starts again at the guard's deploy ledger
+//     (or the oldest ledger the RPC still keeps, getHealth oldestLedger) and
+//     each candidate is confirmed against the guard's storage.
+//   - Heartbeat every 2 minutes: a 1-stroop XLM payment to itself with the
+//     text memo "parachute: watching N" (packages/core/src/heartbeat.ts). The
+//     status badge reads it from Horizon.
+//   - Keeps the demo oracle's prices fresh (re-stamps when older than an hour
+//     and the oracle is unlocked), as the CLI keeper does.
+//   - Logs one JSON object per line on stdout (journald keeps them).
+//   - Exits non-zero on a fatal error so systemd restarts it: bad or unfunded
+//     key at start, FATAL_RUN_FAILURES runs in a row failing, or
+//     FATAL_HEARTBEAT_FAILURES heartbeats in a row failing.
+//
+// Key: KEEPER_SECRET (systemd reads it from a root-only EnvironmentFile).
+
+import { BASE_FEE, Keypair, Memo, Operation, Asset, TransactionBuilder } from "@stellar/stellar-sdk";
+import * as core from "../../packages/core/src/index.ts";
+import { type KV, runOnce } from "../../packages/core/src/keeper-run.ts";
+import type { State } from "../../packages/core/src/keeper-state.ts";
+import { loadState } from "../../scripts/lib/net.ts";
+
+const RPC_URL = process.env.STELLAR_RPC_URL ?? "https://soroban-testnet.stellar.org";
+const EXPLORER = "https://stellar.expert/explorer/testnet";
+const FATAL_RUN_FAILURES = Number(process.env.FATAL_RUN_FAILURES ?? 60);
+const FATAL_HEARTBEAT_FAILURES = Number(process.env.FATAL_HEARTBEAT_FAILURES ?? 3);
+const PRICE_CHECK_EVERY_MS = 10 * 60 * 1000;
+const POLL_MS = 1000;
+
+type Fields = Record<string, unknown>;
+const emit = (level: "info" | "warn" | "error", msg: string, f: Fields = {}): void => {
+  const line = JSON.stringify({ t: new Date().toISOString(), level, msg, ...f }, (_k, v) => (typeof v === "bigint" ? v.toString() : v));
+  (level === "info" ? process.stdout : process.stderr).write(line + "\n");
+};
+const fatal = (msg: string, f: Fields = {}): never => {
+  emit("error", `fatal: ${msg}`, f);
+  process.exit(1);
+};
+
+/** State in memory only: a restart rebuilds it from chain data. */
+const memoryKv = (): KV => {
+  const m = new Map<string, string>();
+  return {
+    async get(key) {
+      const v = m.get(key);
+      return v === undefined ? null : JSON.parse(v);
+    },
+    async put(key, value) {
+      m.set(key, value);
+    },
+  };
+};
+
+async function main(): Promise<void> {
+  const secret = process.env.KEEPER_SECRET;
+  if (!secret) fatal("KEEPER_SECRET is not set");
+  let kp: Keypair;
+  try {
+    kp = Keypair.fromSecret(secret!);
+  } catch {
+    return fatal("KEEPER_SECRET is not a valid secret key");
+  }
+  const me = kp.publicKey();
+  const st = loadState();
+  if (!st?.contracts.guard) fatal("no deployments/testnet.json with a guard");
+  const deployment = st!;
+  const chain = core.makeChain({
+    rpcUrl: RPC_URL,
+    passphrase: deployment.network.passphrase,
+    explorer: EXPLORER,
+    log: (m) => emit("info", m),
+    print: (m) => emit("info", m),
+    warn: (m) => emit("warn", `retrying: ${m}`),
+  });
+  if (!(await core.accountExists(chain, me))) fatal(`keeper ${me} is not funded`, { friendbot: `https://friendbot.stellar.org/?addr=${me}` });
+  emit("info", "start", { keeper: me, guard: deployment.contracts.guard, pool: deployment.contracts.pool, rpc: RPC_URL, runId: deployment.runId });
+
+  const kv = memoryKv();
+  const opts = { subrequestBudget: Number(process.env.SUBREQUEST_BUDGET ?? "10000"), writeMinIntervalS: 0, log: (m: string) => emit("info", m) };
+  let watching = 0;
+  let runFailures = 0;
+  let beatFailures = 0;
+  let lastLedger = 0;
+  let lastBeat = 0;
+  let lastPriceCheck = 0;
+  const seen = new Set<string>();
+
+  const run = async (ledger: number): Promise<void> => {
+    const s: State = await runOnce(deployment, kv, kp.secret(), opts);
+    const x = s.status;
+    watching = x.watched;
+    for (const r of Object.values(s.rescues)) {
+      if (seen.has(r.hash)) continue;
+      seen.add(r.hash);
+      // Rescues by this keeper found in guard events after a restart are history, not new.
+      if (r.source === "submit") {
+        emit("info", "rescue", { account: r.account, hash: r.hash, tx: core.txLink(chain, r.hash), repaid: r.amount, fee: r.fee, hfBefore: r.hfBefore, hfAfter: r.hfAfter });
+      }
+    }
+    if (x.lastRunOk) {
+      runFailures = 0;
+    } else {
+      runFailures++;
+      emit("warn", "run failed", { ledger, failuresInARow: runFailures, error: x.lastError?.message });
+      if (runFailures >= FATAL_RUN_FAILURES) fatal(`${runFailures} runs in a row failed`, { error: x.lastError?.message });
+    }
+    emit("info", "run", { ledger, ok: x.lastRunOk, watched: x.watched, checked: x.checked, candidates: x.candidates, belowTrigger: x.belowTrigger, rescues: x.rescuesDone, feesEarned: x.feesEarned, ms: x.durationMs });
+  };
+
+  const heartbeat = async (): Promise<void> => {
+    const memo = core.heartbeatMemo(watching);
+    try {
+      const account = await chain.server.getAccount(me);
+      const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: deployment.network.passphrase })
+        .addOperation(Operation.payment({ destination: me, asset: Asset.native(), amount: "0.0000001" }))
+        .addMemo(Memo.text(memo))
+        .setTimeout(120)
+        .build();
+      tx.sign(kp);
+      const r = await core.sendAndPoll(chain, tx, "heartbeat");
+      beatFailures = 0;
+      emit("info", "heartbeat", { memo, hash: r.hash, fee: r.feeCharged });
+    } catch (e) {
+      beatFailures++;
+      emit("warn", "heartbeat failed", { failuresInARow: beatFailures, error: core.describeError(e) });
+      if (beatFailures >= FATAL_HEARTBEAT_FAILURES) fatal(`${beatFailures} heartbeats in a row failed`);
+    }
+  };
+
+  for (;;) {
+    try {
+      const seq = (await chain.server.getLatestLedger()).sequence;
+      if (seq > lastLedger) {
+        lastLedger = seq;
+        if (Date.now() - lastPriceCheck > PRICE_CHECK_EVERY_MS) {
+          const sent = await core.ensureFreshPrices(chain, deployment, kp, me);
+          if (sent.length) emit("info", "prices re-stamped", { hashes: sent.map((t) => t.hash) });
+          lastPriceCheck = Date.now();
+        }
+        await run(seq);
+      }
+    } catch (e) {
+      runFailures++;
+      emit("warn", "loop error", { failuresInARow: runFailures, error: core.describeError(e) });
+      if (runFailures >= FATAL_RUN_FAILURES) fatal(`${runFailures} runs in a row failed`);
+    }
+    // Between runs, so the heartbeat never races a rescue for the account's sequence number.
+    if (Date.now() - lastBeat >= core.HEARTBEAT_EVERY_S * 1000) {
+      lastBeat = Date.now();
+      await heartbeat();
+    }
+    await new Promise((r) => setTimeout(r, POLL_MS));
+  }
+}
+
+process.on("unhandledRejection", (e) => fatal("unhandled rejection", { error: core.describeError(e) }));
+process.on("SIGTERM", () => {
+  emit("info", "stop: SIGTERM");
+  process.exit(0);
+});
+main().catch((e) => fatal("uncaught", { error: core.describeError(e) }));

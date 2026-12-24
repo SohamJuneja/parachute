@@ -34,3 +34,9 @@
 .keeper-badge.bad .dot {
   background: var(--red);
 }
+
+.keeper-badge .keeper-rescues {
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+  color: var(--muted);
+}

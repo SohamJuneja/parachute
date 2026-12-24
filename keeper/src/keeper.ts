@@ -8,7 +8,7 @@
 // Worker's (keeper-worker/): it discovers every account registered with the
 // guard from pool and guard events, health-checks them, and rescues any under
 // its trigger, skipping a rescue whose fee is worth less than 1.5x its network
-// fee (MIN_FEE_MULTIPLE_BPS, default 15000).
+// fee (the one rule, packages/core/src/economics.ts rescueWorth).
 //
 // Key: KEEPER_SECRET, else .keys/keeper.json (npm run setup:testnet writes it).
 // Memory: .keeper/state.json (gitignored), the CLI's stand-in for the Worker's KV.
@@ -52,7 +52,6 @@ async function main(): Promise<void> {
     // No Workers limits here: every account is checked every run.
     subrequestBudget: Number(process.env.SUBREQUEST_BUDGET ?? "10000"),
     writeMinIntervalS: 0,
-    minFeeMultipleBps: BigInt(process.env.MIN_FEE_MULTIPLE_BPS ?? "15000"),
     log,
   };
   const run = async () => {

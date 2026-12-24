@@ -37,7 +37,6 @@ const t0 = Date.now();
 const s = await runOnce(st, kv, secret, {
   subrequestBudget: Number(process.env.SUBREQUEST_BUDGET ?? "45"),
   writeMinIntervalS: 0,
-  minFeeMultipleBps: BigInt(process.env.MIN_FEE_MULTIPLE_BPS ?? "15000"),
   log: (m) => console.log(`[run] ${m}`),
 });
 const cpu = process.cpuUsage(cpu0);

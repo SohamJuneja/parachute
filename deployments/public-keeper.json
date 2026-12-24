@@ -1,3 +1,4 @@
 {
-  "statusUrl": null
+  "keeper": "GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD",
+  "host": "Azure VM (deploy/azure/), npm run keeper:service"
 }

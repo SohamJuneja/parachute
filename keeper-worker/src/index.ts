@@ -20,7 +20,6 @@ export type Env = {
   KEEPER_SECRET?: string;
   SUBREQUEST_BUDGET?: string;
   STATE_WRITE_MIN_INTERVAL_S?: string;
-  MIN_FEE_MULTIPLE_BPS?: string;
 };
 
 type Ctx = { waitUntil(p: Promise<unknown>): void };
@@ -46,7 +45,6 @@ export async function run(env: Env): Promise<void> {
   await runOnce(deployment, env.KEEPER_KV, env.KEEPER_SECRET, {
     subrequestBudget: Number(env.SUBREQUEST_BUDGET ?? "45"),
     writeMinIntervalS: Number(env.STATE_WRITE_MIN_INTERVAL_S ?? "0"),
-    minFeeMultipleBps: BigInt(env.MIN_FEE_MULTIPLE_BPS ?? "15000"),
     log: (m) => console.log(m),
   });
 }

@@ -16,9 +16,7 @@
     "SUBREQUEST_BUDGET": "45",
     // 0 writes the state every run (1,440 writes a day). Workers KV Free
     // allows 1,000 writes a day: set 110 there (about 790 a day).
-    "STATE_WRITE_MIN_INTERVAL_S": "0",
-    // Skip a rescue whose fee is worth less than 1.5x its network fee.
-    "MIN_FEE_MULTIPLE_BPS": "15000"
+    "STATE_WRITE_MIN_INTERVAL_S": "0"
   },
   "observability": { "enabled": true }
 }

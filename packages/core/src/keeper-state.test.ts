@@ -6,7 +6,6 @@ import {
   adopt,
   applyRegistrations,
   CANDIDATE_KEEP_LEDGERS,
-  feeWorthIt,
   freshState,
   pushRecent,
   RECENT,
@@ -79,14 +78,6 @@ test("the health window covers every account across runs when they do not fit", 
     r = w.next;
   }
   assert.deepEqual(new Set(seen), new Set(all));
-});
-
-test("fee rule: fee worth at least 1.5x the network fee at oracle prices", () => {
-  const S7 = 10_000_000n;
-  // network fee 1 XLM at $0.30 = $0.30; 1.5x = $0.45.
-  assert.equal(feeWorthIt(4_500_000n, S7, S7, 3_000_000n, 15_000n), true); // $0.45
-  assert.equal(feeWorthIt(4_499_999n, S7, S7, 3_000_000n, 15_000n), false);
-  assert.equal(feeWorthIt(23_152_273n, S7, 1_000_000n, 3_000_000n, 15_000n), true); // spike fee vs 0.1 XLM
 });
 
 test("recent lists keep the last few", () => {

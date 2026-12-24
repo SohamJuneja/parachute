@@ -15,6 +15,7 @@ import {
   stressTest,
 } from "@parachute/core";
 import { EventLog, Gauge } from "../components.tsx";
+import { KeeperBadge } from "../KeeperBadge.tsx";
 import { StressPanel } from "../StressPanel.tsx";
 import { EXPLORER, type ProtectSession, type ProtectState, short, stageOf, st } from "./session.ts";
 
@@ -56,6 +57,7 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
           <p className="tagline">
             Open a Blend loan from your own smart account, keep a PUSD reserve in it, and let any keeper repay a little, early, when the chain says you are falling. Testnet only.
           </p>
+          <KeeperBadge />
         </div>
         <div className="controls">
           <a className="back" href={DEMO_URL}>

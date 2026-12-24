@@ -1,22 +1,52 @@
-// "Public keeper: online, last check 12s ago, watching 34 loans", read from the
-// public keeper Worker's GET /status (keeper-worker/src/index.ts). Red when the
-// last check is older than 3 minutes or the Worker is unreachable.
+// "Public keeper: online, last heartbeat 34s ago, watching 3 loans", plus the
+// rescues it has landed. Shown on the demo page and on /protect.
 //
-// The URL is deployments/public-keeper.json's statusUrl, or VITE_KEEPER_STATUS_URL
-// at build time (e.g. http://127.0.0.1:8787/status against wrangler dev).
-// Without either the badge is not shown.
+//   - Heartbeat: the keeper (npm run keeper:service, deploy/azure/) pays itself
+//     1 stroop every 2 minutes with the memo "parachute: watching N"
+//     (packages/core/src/heartbeat.ts). The badge reads the keeper's latest
+//     transaction from Horizon testnet,
+//     /accounts/{keeper}/transactions?order=desc&limit=1
+//     (https://developers.stellar.org/docs/data/apis/horizon/api-reference/get-transactions-by-account-id).
+//     If that one is a rescue or a price re-stamp, it looks back over the last
+//     20 for the newest heartbeat. Red when the newest heartbeat is over 6
+//     minutes old, or Horizon cannot be read.
+//   - Rescues and fees: the guard's "rescue" events whose keeper topic is this
+//     keeper (rescuesByKeeper), from the guard's deploy ledger or the oldest
+//     ledger the RPC keeps (about 7 days on testnet), whichever is later.
+//
+// The keeper's public key is deployments/public-keeper.json's `keeper`.
 
-import { useEffect, useState } from "react";
+import { Contract, Networks } from "@stellar/stellar-sdk";
+import { useEffect, useMemo, useState } from "react";
+import { fmt7, HEARTBEAT_STALE_S, makeChain, mergeDeployment, parseHeartbeat, rescuesByKeeper, type StaticDeployment } from "@parachute/core";
+import deploymentJson from "../../deployments/testnet.json";
 import keeperConfig from "../../deployments/public-keeper.json";
 import "./keeper-badge.css";
 
-const STALE_S = 180;
+const HORIZON = "https://horizon-testnet.stellar.org";
+const EXPLORER = "https://stellar.expert/explorer/testnet";
 const POLL_MS = 30_000;
+const RESCUE_POLL_MS = 120_000;
+const keeper: string | null = (keeperConfig as { keeper?: string }).keeper ?? null;
+const st = mergeDeployment(deploymentJson as StaticDeployment);
 
-const statusUrl: string | null = (import.meta.env.VITE_KEEPER_STATUS_URL as string | undefined) || (keeperConfig.statusUrl as string | null);
+type HorizonTx = { hash: string; created_at: string; memo_type: string; memo?: string };
+type Beat = { at: number; watching: number } | { error: string } | null;
+type Rescues = { count: number; fees: bigint; partial: boolean; nextLedger: number } | null;
 
-type KeeperStatus = { lastRun: string | null; ageS: number | null; watched: number; rescuesDone: number; lastRunOk: boolean };
-type Seen = { status: KeeperStatus; fetchedAt: number } | { error: string; fetchedAt: number } | null;
+async function horizonTxs(limit: number): Promise<HorizonTx[]> {
+  const r = await fetch(`${HORIZON}/accounts/${keeper}/transactions?order=desc&limit=${limit}`, { cache: "no-store" });
+  if (!r.ok) throw new Error(`Horizon HTTP ${r.status}`);
+  return ((await r.json()) as { _embedded: { records: HorizonTx[] } })._embedded.records;
+}
+
+function newestBeat(txs: HorizonTx[]): { at: number; watching: number } | undefined {
+  for (const t of txs) {
+    const n = t.memo_type === "text" ? parseHeartbeat(t.memo) : undefined;
+    if (n !== undefined) return { at: Date.parse(t.created_at), watching: n };
+  }
+  return undefined;
+}
 
 function ago(s: number): string {
   if (s < 120) return `${Math.max(0, Math.round(s))}s ago`;
@@ -25,55 +55,83 @@ function ago(s: number): string {
 }
 
 export function KeeperBadge() {
-  const [seen, setSeen] = useState<Seen>(null);
+  const [beat, setBeat] = useState<Beat>(null);
+  const [rescues, setRescues] = useState<Rescues>(null);
   const [now, setNow] = useState(() => Date.now());
+  const chain = useMemo(
+    () => makeChain({ rpcUrl: st.network.rpc, passphrase: Networks.TESTNET, explorer: EXPLORER, log: () => {}, print: () => {}, warn: () => {} }),
+    [],
+  );
 
   useEffect(() => {
-    if (!statusUrl) return;
+    if (!keeper) return;
     let live = true;
-    const load = async () => {
+    const loadBeat = async () => {
       try {
-        const r = await fetch(statusUrl, { cache: "no-store" });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const status = (await r.json()) as KeeperStatus;
-        if (live) setSeen({ status, fetchedAt: Date.now() });
+        let b = newestBeat(await horizonTxs(1));
+        if (!b) b = newestBeat(await horizonTxs(20));
+        if (live) setBeat(b ?? { error: "no heartbeat in the last 20 transactions" });
       } catch (e) {
-        if (live) setSeen({ error: e instanceof Error ? e.message : String(e), fetchedAt: Date.now() });
+        if (live) setBeat({ error: e instanceof Error ? e.message : String(e) });
       }
     };
-    void load();
-    const poll = setInterval(() => void load(), POLL_MS);
+    let acc: { count: number; fees: bigint; partial: boolean; nextLedger: number } | null = null;
+    const loadRescues = async () => {
+      try {
+        if (!acc) {
+          const inst = await chain.server.getLedgerEntries(new Contract(st.contracts.guard!).getFootprint());
+          const deployed = inst.entries[0]?.lastModifiedLedgerSeq ?? 0;
+          const oldest = (await chain.server.getHealth()).oldestLedger;
+          acc = { count: 0, fees: 0n, partial: deployed < oldest, nextLedger: Math.max(deployed, oldest) };
+        }
+        const r = await rescuesByKeeper(chain, st, keeper, acc.nextLedger);
+        acc = { ...acc, count: acc.count + r.lines.length, fees: acc.fees + r.lines.reduce((s, l) => s + l.fee, 0n), nextLedger: r.nextLedger };
+        if (live) setRescues({ ...acc });
+      } catch {
+        // The heartbeat line still shows; rescues are filled in on a later poll.
+      }
+    };
+    void loadBeat();
+    void loadRescues();
+    const p1 = setInterval(() => void loadBeat(), POLL_MS);
+    const p2 = setInterval(() => void loadRescues(), RESCUE_POLL_MS);
     const tick = setInterval(() => setNow(Date.now()), 1_000);
     return () => {
       live = false;
-      clearInterval(poll);
+      clearInterval(p1);
+      clearInterval(p2);
       clearInterval(tick);
     };
-  }, []);
+  }, [chain]);
 
-  if (!statusUrl) return null;
+  if (!keeper) return null;
   let tone = "wait";
   let text = "Public keeper: checking...";
-  if (seen && "error" in seen) {
+  if (beat && "error" in beat) {
     tone = "bad";
-    text = "Public keeper: unreachable";
-  } else if (seen) {
-    const st = seen.status;
-    if (st.ageS === null || st.ageS === undefined) {
-      tone = "bad";
-      text = "Public keeper: no check yet";
-    } else {
-      // The Worker's own clock gives the age at fetch time; count on from there.
-      const age = st.ageS + (now - seen.fetchedAt) / 1000;
-      const stale = age > STALE_S;
-      tone = stale ? "bad" : "ok";
-      text = `Public keeper: ${stale ? "stale" : "online"}, last check ${ago(age)}, watching ${st.watched} loan${st.watched === 1 ? "" : "s"}`;
-    }
+    text = `Public keeper: offline (${beat.error})`;
+  } else if (beat) {
+    const age = (now - beat.at) / 1000;
+    const stale = age > HEARTBEAT_STALE_S;
+    tone = stale ? "bad" : "ok";
+    text = `Public keeper: ${stale ? "offline" : "online"}, last heartbeat ${ago(age)}, watching ${beat.watching} loan${beat.watching === 1 ? "" : "s"}`;
   }
+  const done = rescues
+    ? `${rescues.count} rescue${rescues.count === 1 ? "" : "s"}, ${fmt7(rescues.fees)} PUSD in fees${rescues.partial ? " (last 7 days)" : ""}`
+    : null;
   return (
-    <a className={`keeper-badge ${tone}`} href={statusUrl} target="_blank" rel="noreferrer" data-testid="keeper-badge" data-tone={tone} title="This keeper's live status (JSON). Anyone can run a keeper.">
+    <a
+      className={`keeper-badge ${tone}`}
+      href={`${EXPLORER}/account/${keeper}`}
+      target="_blank"
+      rel="noreferrer"
+      data-testid="keeper-badge"
+      data-tone={tone}
+      title="The public keeper's account on stellar.expert. Anyone can run a keeper."
+    >
       <span className="dot" aria-hidden="true" />
-      {text}
+      <span>{text}</span>
+      {done && <span className="keeper-rescues" data-testid="keeper-rescues">{done}</span>}
     </a>
   );
 }

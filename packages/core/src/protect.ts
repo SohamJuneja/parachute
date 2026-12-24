@@ -472,12 +472,28 @@ type RescueEventData = { amount: bigint; fee: bigint; hf_before: bigint; hf_afte
  * Returns the lines, newest first, and the ledger to resume from.
  */
 export async function rescueHistory(c: Chain, st: Deployment, account: string, startLedger: number): Promise<{ lines: RescueLine[]; nextLedger: number }> {
+  return rescueEvents(c, st, { account }, startLedger);
+}
+
+/**
+ * Rescues landed by `keeper` (any account), from the same events with the
+ * topic filter ["rescue", "*", keeper]. The status badge counts them.
+ */
+export async function rescuesByKeeper(c: Chain, st: Deployment, keeper: string, startLedger: number): Promise<{ lines: RescueLine[]; nextLedger: number }> {
+  return rescueEvents(c, st, { keeper }, startLedger);
+}
+
+async function rescueEvents(c: Chain, st: Deployment, by: { account?: string; keeper?: string }, startLedger: number): Promise<{ lines: RescueLine[]; nextLedger: number }> {
   const health = await c.server.getHealth();
   const from = Math.max(startLedger, health.oldestLedger);
   const end = health.latestLedger;
   if (from > end) return { lines: [], nextLedger: from };
   const filters: rpc.Api.EventFilter[] = [
-    { type: "contract", contractIds: [st.contracts.guard!], topics: [[xdr.ScVal.scvSymbol("rescue").toXDR("base64"), sv.addr(account).toXDR("base64"), "*"]] },
+    {
+      type: "contract",
+      contractIds: [st.contracts.guard!],
+      topics: [[xdr.ScVal.scvSymbol("rescue").toXDR("base64"), by.account ? sv.addr(by.account).toXDR("base64") : "*", by.keeper ? sv.addr(by.keeper).toXDR("base64") : "*"]],
+    },
   ];
   const seen = new Map<string, RescueLine>();
   let req: rpc.Server.GetEventsRequest = { startLedger: from, endLedger: end + 1, filters, limit: 200 };

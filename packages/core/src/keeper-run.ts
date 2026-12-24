@@ -19,16 +19,15 @@
 // lastModifiedLedgerSeq is that ledger.
 
 import { Account, Address, BASE_FEE, Contract, Keypair, Networks, rpc, scValToNative, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
-import { fmt7, makeChain, S7, sv } from "./chain.ts";
+import { fmt7, makeChain, sv } from "./chain.ts";
 import { type Deployment, mergeDeployment, type StaticDeployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors } from "./errors.ts";
-import type { PriceData } from "./prices.ts";
+import { NotWorthIt } from "./economics.ts";
 import { Keeper, type Prepared } from "./rescuer.ts";
 import {
   addCandidates,
   adopt,
   applyRegistrations,
-  feeWorthIt,
   pushRecent,
   recordRescue,
   STATE_KEY,
@@ -51,15 +50,13 @@ export type Options = {
   subrequestBudget: number;
   /** Minimum seconds between state writes when nothing new happened (Workers KV Free: 1,000 writes a day). */
   writeMinIntervalS: number;
-  /** Rescue only if fee >= this many bps of the network fee (15000 = 1.5x). */
-  minFeeMultipleBps: bigint;
   log: (m: string) => void;
 };
 
 const EVENT_PAGE = 1_000;
 const MAX_EVENT_PAGES = 4;
 const LEDGER_KEYS_PER_CALL = 200;
-/** Subrequests held back for one rescue: quote, getAccount, 2 simulations, 2 prices, send, about 6 polls, status reads. */
+/** Subrequests held back for one rescue: paused read, quote, getAccount, 2 simulations, 2 prices, send, about 6 polls, status reads. */
 const RESCUE_RESERVE = 16;
 /** Concurrent health simulations (Workers: 6 simultaneous outgoing connections). */
 const CONCURRENCY = 6;
@@ -259,13 +256,22 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
     o.log(`checked ${checked} of ${watched.length} watched accounts (${Object.keys(s.candidates).length} candidates); ${below} under the trigger`);
 
     // ---------- rescues ----------
-    let prices: { xlm: bigint; pusd: bigint } | undefined;
+    const skip = (a: string, reason: string) => {
+      o.log(`${a.slice(0, 6)}...${a.slice(-4)}: skipped: ${reason}`);
+      s.status.recentSkips = pushRecent(s.status.recentSkips, { at: new Date().toISOString(), account: a, reason });
+      changed = true;
+    };
     for (const a of due) {
       if (budget.left() < RESCUE_RESERVE) {
         o.log(`subrequest budget left ${budget.left()}: ${a} waits for the next run`);
         break;
       }
       const name = `${a.slice(0, 6)}...${a.slice(-4)}`;
+      budget.take();
+      if (await keeper.paused(a)) {
+        skip(a, "the owner paused rescues (AccountError::Paused, 103)");
+        continue;
+      }
       let p: Prepared;
       try {
         budget.take(5);
@@ -273,25 +279,16 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
       } catch (e) {
         throw new Error(`prepare ${name}: ${describeError(e, namer)}`);
       }
-      if (!prices) {
-        const ps = await Promise.all(
-          [st.assets.xlm!.sac, st.assets.pusd!.sac].map((asset) =>
-            simRead<PriceData | undefined>(st.contracts.demo_oracle!, "lastprice", [sv.vec([xdr.ScVal.scvSymbol("Stellar"), sv.addr(asset)])]),
-          ),
-        );
-        if (!ps[0] || !ps[1]) throw new Error("oracle has no XLM or PUSD price");
-        prices = { xlm: ps[0].price, pusd: ps[1].price };
-      }
-      const networkFee = BigInt(p.ready.fee);
-      if (!feeWorthIt(p.fee, prices.pusd, networkFee, prices.xlm, o.minFeeMultipleBps)) {
-        const reason =
-          `fee ${fmt7(p.fee)} PUSD ($${fmt7((p.fee * prices.pusd) / S7)}) is under ${Number(o.minFeeMultipleBps) / 10_000}x ` +
-          `the network fee ${fmt7(networkFee)} XLM ($${fmt7((networkFee * prices.xlm) / S7)})`;
-        o.log(`${name}: skipped: ${reason}`);
-        s.status.recentSkips = pushRecent(s.status.recentSkips, { at: new Date().toISOString(), account: a, reason });
-        changed = true;
+      // The one fee rule (economics.ts rescueWorth), as in Keeper.rescue.
+      budget.take(2);
+      const est = Keeper.estimatedNetworkFee(p);
+      const w = await keeper.worth(p.fee, est);
+      const econ = `fee ${fmt7(p.fee)} PUSD ($${fmt7(w.feeUsd)}) vs 1.5 x network fee ${fmt7(est)} XLM ($${fmt7(w.costUsd)} each)`;
+      if (!w.worth) {
+        skip(a, new NotWorthIt(w, econ).message.replace(/^skipped: /, ""));
         continue;
       }
+      o.log(`${name}: worth it: ${econ}`);
       budget.take(8);
       const r = await keeper.submit(name, p);
       o.log(`${name}: rescued, HF ${fmt7(r.report.hf_before)} -> ${fmt7(r.report.hf_after)}, fee ${fmt7(r.report.fee)} PUSD, tx ${r.hash}`);
