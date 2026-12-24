@@ -152,38 +152,40 @@ function StressOutput({ s, input, currentPrice }: { s: StressResult; input: Stre
         </p>
       </div>
 
-      <table className="stress-table" data-testid="stress-table">
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>XLM price</th>
-            <th>HF before, after</th>
-            <th>Repaid (PUSD)</th>
-            <th>Fee to keeper</th>
-            <th>Reserve left</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(({ r, i }) => (
-            <tr key={i} className={r.worthIt ? "" : "dust"}>
-              <td>{i + 1}</td>
-              <td>{price7(r.price)}</td>
-              <td>
-                {hf7(r.hfBefore)}, {hf7(r.hfAfter)}
-              </td>
-              <td>
-                {amt(r.amount)}
-                {r.limitedBy !== "need" && <span className="limit"> {r.limitedBy === "cap" ? "cap" : "reserve"}</span>}
-              </td>
-              <td title={`the curve's bound is ${amt(r.maxFee)} PUSD`}>
-                {amt(r.fee)} ({String(r.bps)} bps)
-                {!r.worthIt && <span className="limit"> no keeper will send this</span>}
-              </td>
-              <td>{amt(r.reserveAfter)}</td>
+      <div className="stress-table-wrap">
+        <table className="stress-table" data-testid="stress-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>XLM price</th>
+              <th>HF before, after</th>
+              <th>Repaid (PUSD)</th>
+              <th>Fee to keeper</th>
+              <th>Reserve left</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map(({ r, i }) => (
+              <tr key={i} className={r.worthIt ? "" : "dust"}>
+                <td>{i + 1}</td>
+                <td>{price7(r.price)}</td>
+                <td>
+                  {hf7(r.hfBefore)}, {hf7(r.hfAfter)}
+                </td>
+                <td>
+                  {amt(r.amount)}
+                  {r.limitedBy !== "need" && <span className="limit"> {r.limitedBy === "cap" ? "cap" : "reserve"}</span>}
+                </td>
+                <td title={`the curve's bound is ${amt(r.maxFee)} PUSD`}>
+                  {amt(r.fee)} ({String(r.bps)} bps)
+                  {!r.worthIt && <span className="limit"> no keeper will send this</span>}
+                </td>
+                <td>{amt(r.reserveAfter)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {long && (
         <button className="stress-more" onClick={() => setAll(!all)} data-testid="stress-all">
           {all ? "Show fewer" : `Show all ${s.rescues.length} rescues`}

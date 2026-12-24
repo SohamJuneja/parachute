@@ -15,7 +15,8 @@
 // Environment: E2E_URL to test a deployed site (for example the live GitHub
 // Pages URL) instead of serving web/dist; E2E_PORT (default 4173) for the
 // local preview server, so several instances can run side by side; E2E_SCREENSHOT to save the screenshot
-// elsewhere; E2E_REPORT to write the full report as JSON; CHROME_PATH.
+// elsewhere; E2E_REPORT to write the full report as JSON; CHROME_PATH;
+// E2E_WIDTH=390 to run at phone width, failing on sideways overflow.
 //
 // Before the first run it checks the idle page: both cards show the recorded run
 // from docs/evidence.json, "Why this matters" shows the numbers computed from
@@ -31,6 +32,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { preview } from "vite";
+import { overflowReport } from "./overflow.mjs";
 import { liquidationStats } from "../../packages/core/src/liquidation-stats.ts";
 import { stressTest } from "../../packages/core/src/stress.ts";
 
@@ -42,6 +44,8 @@ const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Applic
 // closed tab mid-run) adds up to 40 ledgers (200 s) before it expires.
 const RUN_TIMEOUT_MS = 15 * 60 * 1000;
 const PORT = Number(process.env.E2E_PORT ?? 4173);
+// E2E_WIDTH runs at that viewport width (390 for a phone) and fails on sideways overflow, checked idle, every 5 s of a run and at its end.
+const WIDTH = process.env.E2E_WIDTH ? Number(process.env.E2E_WIDTH) : null;
 if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) throw new Error(`E2E_PORT must be a port number, got "${process.env.E2E_PORT}"`);
 // Relative paths are taken from where npm was run (INIT_CWD), not from web/,
 // which is the working directory of `npm run e2e -w web`.
@@ -70,9 +74,15 @@ async function checkIdle(page) {
   for (const [label, t] of [["protected card", prot], ["unprotected card", twin]]) has(label, t, `Recorded run, ${EVIDENCE.date.slice(0, 10)}`);
   has("protected card", prot, EVIDENCE.protectedChange.usd);
   has("unprotected card", twin, EVIDENCE.twinChange.usd);
-  const links = await page.$$eval('[data-testid^="recorded-"] a', (as) => as.map((a) => a.href));
+  const links = await page.$$eval('[data-testid^="recorded-"]:not([data-testid="recorded-log"]) a', (as) => as.map((a) => a.href));
   for (const tx of ["rescue", "auction", "fill"]) if (!links.includes(EVIDENCE.txs[tx].url)) throw new Error(`idle: no ${tx} tx link ${EVIDENCE.txs[tx].url} in ${links.join(", ")}`);
   out.cards = { protected: prot, unprotected: twin, links };
+  // The event log shows the same recorded run, tagged the same way, with its three transactions.
+  const log = await text('[data-testid="log"]');
+  has("event log", log, `Recorded run, ${EVIDENCE.date.slice(0, 10)}`);
+  const logLinks = await page.$$eval('[data-testid="recorded-log"] a', (as) => as.map((a) => a.href));
+  for (const tx of ["rescue", "auction", "fill"]) if (!logLinks.includes(EVIDENCE.txs[tx].url)) throw new Error(`idle: event log has no ${tx} tx link ${EVIDENCE.txs[tx].url}`);
+  out.log = log;
 
   const why = await text('[data-testid="why"]');
   has("why strip", why, String(RESEARCH.all.fills));
@@ -145,7 +155,7 @@ async function launch() {
         headless: true,
         userDataDir: profile,
         protocolTimeout: RUN_TIMEOUT_MS + 60_000,
-        defaultViewport: { width: 1366, height: 900 },
+        defaultViewport: WIDTH ? { width: WIDTH, height: 844, isMobile: true, hasTouch: true } : { width: 1366, height: 900 },
       });
     } catch (e) {
       if (attempt >= 3) throw e;
@@ -155,7 +165,18 @@ async function launch() {
   }
 }
 const browser = await launch();
-const report = { url, runs: [] };
+const report = { url, width: WIDTH ?? 1366, runs: [], overflow: [] };
+
+/** With E2E_WIDTH: records what sticks out past the screen edge at this point. */
+async function checkWidth(page, where) {
+  if (!WIDTH) return;
+  const r = await overflowReport(page);
+  if (r.scrollWidth <= WIDTH && !r.offenders.length) return;
+  const key = r.offenders.join("|");
+  if (report.overflow.some((o) => o.key === key)) return;
+  report.overflow.push({ where, key, scrollWidth: r.scrollWidth, offenders: r.offenders });
+  console.log(`OVERFLOW at ${WIDTH} px, ${where}: page ${r.scrollWidth} px wide\n  ${r.offenders.join("\n  ")}`);
+}
 let failed = false;
 
 try {
@@ -178,6 +199,7 @@ try {
         console.log(`IDLE CHECK FAILED: ${report.idle.error}`);
       }
     }
+    await checkWidth(page, `run ${i} idle`);
     await page.click('[data-testid="run"]');
     const t0 = Date.now();
     if (i === 1) {
@@ -194,6 +216,7 @@ try {
       try {
         const w = await page.$eval('[data-testid="waiting"]', (el) => el.textContent).catch(() => null);
         if (w && !sawWaiting) sawWaiting = w;
+        if (tick % 5 === 0) await checkWidth(page, `run ${i} at ${Math.round((Date.now() - t0) / 1000)} s`);
         if (++tick % 15 === 0) {
           const last = await page.$$eval('[data-testid="log"] li .text', (els) => els.at(-1)?.textContent ?? "").catch((e) => `? ${e.message}`);
           console.log(`  [run ${i}, ${Math.round((Date.now() - t0) / 1000)} s] ${w ? w.split(".")[0] : last.slice(0, 110)}`);
@@ -211,6 +234,7 @@ try {
       clearInterval(watcher);
     }
     const seconds = (Date.now() - t0) / 1000;
+    await checkWidth(page, `run ${i} end`);
     const status = timedOut ? "timeout" : await page.evaluate(() => document.body.dataset.status);
     const log = await page.$$eval('[data-testid="log"] li', (lis) =>
       lis.map((li) => ({
@@ -245,6 +269,10 @@ try {
   rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
 }
 
+if (report.overflow.length) {
+  failed = true;
+  console.log(`overflow at ${WIDTH} px: ${report.overflow.map((o) => o.where).join(", ")}`);
+}
 const outJson = process.env.E2E_REPORT;
 if (outJson) writeFileSync(fromCaller(outJson), JSON.stringify(report, null, 2));
 for (const r of report.runs) {

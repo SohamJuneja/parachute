@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { AccountCard, EventLog, Footnote, KeeperPanel, PriceStrip, ResultBanner } from "./components.tsx";
 import { DemoRun, fmt, STEPS } from "./demo/engine.ts";
-import { HowItWorks, RECORDED, RecordedTag, WhyStrip } from "./landing.tsx";
+import { HowItWorks, RECORDED, RECORDED_LOG, RecordedTag, WhyStrip } from "./landing.tsx";
 import { StressPanel } from "./StressPanel.tsx";
 
 const S7 = 10_000_000n;
@@ -146,7 +146,7 @@ export function App() {
       />
 
       <div className="bottom">
-        <EventLog log={s.log} startedAt={s.startedAt} txUrl={txUrl} />
+        <EventLog log={s.log} startedAt={s.startedAt} txUrl={txUrl} recorded={recorded ? { tag: <RecordedTag />, entries: RECORDED_LOG } : undefined} />
         <Footnote />
       </div>
     </div>

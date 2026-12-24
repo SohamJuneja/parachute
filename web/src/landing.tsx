@@ -31,7 +31,24 @@ export const RECORDED = {
   rescueFee: evidence.rescueFeePusd,
   accounts: { protected: evidence.accounts.protected, unprotected: evidence.accounts.twin },
   txs: { rescue: evidence.txs.rescue.url, auction: evidence.txs.auction.url, fill: evidence.txs.fill.url },
+  hashes: { rescue: evidence.txs.rescue.hash, auction: evidence.txs.auction.hash, fill: evidence.txs.fill.hash },
 };
+
+/** The recorded run's transactions, for the event log before any live run. */
+export const RECORDED_LOG: { text: string; hash?: string; url?: string }[] = [
+  {
+    text: `A keeper rescued the protected loan at the trigger, repaying from its reserve for a ${evidence.rescueFeePusd.replace(/0+$/, "")} PUSD fee.`,
+    hash: RECORDED.hashes.rescue,
+    url: RECORDED.txs.rescue,
+  },
+  { text: "The unprotected loan fell under HF 1.00 and a liquidation auction opened on it.", hash: RECORDED.hashes.auction, url: RECORDED.txs.auction },
+  {
+    text: `A liquidator filled the auction at k = ${evidence.k}, leaving the loan ${Number(evidence.cards.twin.xlmHeld).toLocaleString("en-US", { maximumFractionDigits: 0 })} of its 10,000 XLM.`,
+    hash: RECORDED.hashes.fill,
+    url: RECORDED.txs.fill,
+  },
+  { text: `Back at $${Number(evidence.xlmPriceEnd).toFixed(2)}: protected ${evidence.protectedChange.usd}, unprotected ${evidence.twinChange.usd}.` },
+];
 
 export function RecordedTag() {
   return (
@@ -93,7 +110,37 @@ export function HowItWorks() {
   return (
     <section className="how" data-testid="how">
       <h2>How it works</h2>
-      <svg className="how-diagram" viewBox="0 0 720 112" role="img" aria-label="keeper calls the guard, the guard arms the rescue delegate, the account repays Blend from its reserve">
+      <svg className="how-diagram tall" viewBox="0 0 300 300" role="img" aria-label="keeper calls the guard, the guard arms the rescue delegate, the account repays Blend from its reserve">
+        <defs>
+          <marker id="arrow-tall" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" className="head" />
+          </marker>
+        </defs>
+        {[
+          { y: 4, label: "Keeper", sub: "anyone" },
+          { y: 78, label: "Guard", sub: "checks HF on chain" },
+          { y: 152, label: "Your account", sub: "rescue delegate approves" },
+          { y: 226, label: "Blend pool", sub: "debt repaid" },
+        ].map((b) => (
+          <g key={b.label}>
+            <rect x={60} y={b.y} width={180} height={52} rx={8} className="box" />
+            <text x={150} y={b.y + 23} textAnchor="middle" className="label">
+              {b.label}
+            </text>
+            <text x={150} y={b.y + 41} textAnchor="middle" className="sub">
+              {b.sub}
+            </text>
+          </g>
+        ))}
+        <line x1={150} y1={56} x2={150} y2={76} className="edge" markerEnd="url(#arrow-tall)" />
+        <line x1={150} y1={130} x2={150} y2={150} className="edge" markerEnd="url(#arrow-tall)" />
+        <line x1={150} y1={204} x2={150} y2={224} className="edge" markerEnd="url(#arrow-tall)" />
+        <path d="M 240 178 C 290 178, 290 30, 242 30" className="edge fee" markerEnd="url(#arrow-tall)" />
+        <text x={150} y={296} textAnchor="middle" className="sub">
+          dashed: the fee goes from your reserve to the keeper
+        </text>
+      </svg>
+      <svg className="how-diagram wide" viewBox="0 0 720 112" role="img" aria-label="keeper calls the guard, the guard arms the rescue delegate, the account repays Blend from its reserve">
         <defs>
           <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
             <path d="M0,0 L10,5 L0,10 z" className="head" />

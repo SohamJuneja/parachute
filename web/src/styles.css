@@ -454,6 +454,13 @@ button.primary:disabled {
   font: 11.5px var(--mono);
   white-space: nowrap;
 }
+.log .recorded-tag {
+  margin: 0 0 6px;
+}
+.log .log-foot {
+  font-size: 12px;
+  margin: 8px 0 0;
+}
 .log li.warn .text {
   color: var(--amber);
 }
@@ -614,6 +621,10 @@ button.primary:disabled {
   color: var(--muted);
   line-height: 1.45;
 }
+.how-diagram.tall {
+  display: none;
+  max-width: 320px;
+}
 @media (max-width: 900px) {
   .why-grid,
   .how-grid {
@@ -622,5 +633,82 @@ button.primary:disabled {
   .why-grid .window {
     border-left: none;
     padding-left: 0;
+  }
+}
+
+/* ---------- phones (checked at 390 px by web/e2e/mobile.mjs) ---------- */
+@media (max-width: 640px) {
+  .page {
+    padding: 14px 12px 22px;
+  }
+  .top {
+    flex-direction: column;
+    gap: 14px;
+  }
+  .controls {
+    align-items: stretch;
+    width: 100%;
+  }
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .keeper-badge {
+    flex-wrap: wrap;
+    border-radius: 10px;
+  }
+  .strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .strip li {
+    flex-direction: column;
+    gap: 0;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .strip li:nth-child(2n) {
+    border-right: none;
+  }
+  .strip li:nth-last-child(-n + 2) {
+    border-bottom: none;
+  }
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .keeper {
+    grid-column: auto;
+  }
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .result {
+    padding: 14px;
+    gap: 18px;
+  }
+  .result .figure {
+    font-size: 30px;
+  }
+  .why-grid,
+  .how-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .how-diagram.wide {
+    display: none;
+  }
+  .how-diagram.tall {
+    display: block;
+  }
+  .log li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 10px;
+  }
+  .log li .t:empty {
+    display: none;
+  }
+  .log li .t:not(:empty) {
+    grid-column: 1 / -1;
+  }
+  .log ol[data-testid="recorded-log"] {
+    max-height: none;
   }
 }

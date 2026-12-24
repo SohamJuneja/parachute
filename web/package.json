@@ -9,7 +9,9 @@
     "preview": "vite preview --port 4173 --strictPort",
     "typecheck": "tsc -p tsconfig.json",
     "e2e": "node e2e/run.mjs",
-    "e2e:protect": "node e2e/protect.mjs"
+    "e2e:protect": "node e2e/protect.mjs",
+    "e2e:mobile": "node e2e/mobile.mjs",
+    "gif": "node e2e/gif.mjs"
   },
   "devDependencies": {
     "@types/react": "19.3.4",

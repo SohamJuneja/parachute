@@ -275,3 +275,24 @@
 .rb .mono {
   white-space: pre-wrap;
 }
+
+/* Phones (checked at 390 px by web/e2e/mobile.mjs and E2E_WIDTH=390 e2e:protect):
+   grid items shrink to the screen, so a wide table scrolls inside its own box. */
+.protect-main {
+  grid-template-columns: minmax(0, 1fr);
+}
+.protect-main > * {
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .panel {
+    padding: 14px 12px;
+  }
+  .modal-back {
+    padding: 10px;
+  }
+  .modal {
+    max-height: 92dvh;
+    padding: 14px;
+  }
+}

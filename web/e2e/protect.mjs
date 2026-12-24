@@ -16,6 +16,7 @@
 // Prints every log line with its tx link, saves docs/screenshot-protect.png
 // (E2E_SCREENSHOT) and the full report (E2E_REPORT). Exits non-zero on any
 // failed step or console error. E2E_PORT, CHROME_PATH as in run.mjs.
+// E2E_WIDTH=390 runs it at phone width and also fails on sideways overflow.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,6 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { preview } from "vite";
+import { overflowReport } from "./overflow.mjs";
 
 const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = resolve(WEB, "..");
@@ -31,6 +33,8 @@ const PORT = Number(process.env.E2E_PORT ?? 4174);
 const fromCaller = (p) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
 const SCREENSHOT = process.env.E2E_SCREENSHOT ? fromCaller(process.env.E2E_SCREENSHOT) : join(ROOT, "docs", "screenshot-protect.png");
 const STRESS_SHOT = process.env.E2E_STRESS_SCREENSHOT ? fromCaller(process.env.E2E_STRESS_SCREENSHOT) : join(ROOT, "docs", "screenshot-protect-stress.png");
+// E2E_WIDTH runs the whole flow at that viewport width (390 for a phone) and fails on sideways overflow after any step.
+const WIDTH = process.env.E2E_WIDTH ? Number(process.env.E2E_WIDTH) : null;
 const STEP_TIMEOUT = 3 * 60_000;
 // The drill may wait for another visitor's oracle lock (up to about 200 s) and then runs about 8 transactions.
 const DRILL_TIMEOUT = 10 * 60_000;
@@ -45,11 +49,11 @@ const browser = await puppeteer.launch({
   headless: true,
   userDataDir: profile,
   protocolTimeout: DRILL_TIMEOUT + 60_000,
-  defaultViewport: { width: 1366, height: 900 },
+  defaultViewport: WIDTH ? { width: WIDTH, height: 844, isMobile: true, hasTouch: true } : { width: 1366, height: 900 },
 });
 const t0 = Date.now();
 const secs = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
-const report = { url: base, steps: [], log: [], consoleErrors: [], walletKit: null, history: [] };
+const report = { url: base, width: WIDTH ?? 1366, steps: [], log: [], consoleErrors: [], walletKit: null, history: [], overflow: [] };
 let failed = false;
 
 const page = await browser.newPage();
@@ -103,6 +107,7 @@ async function signed(name, testid, expect = []) {
     n,
   );
   report.steps.push({ step: name, seconds: (Date.now() - s0) / 1000, tx: last.tx, readback });
+  await checkWidth(name);
   console.log(`[${secs()}] ${name}: ${last.tx}`);
   return last;
 }
@@ -117,8 +122,19 @@ async function drill(name, expectLine) {
   const hit = lines.find((l) => expectLine.test(l.text));
   if (!hit) throw new Error(`${name}: expected a log line matching ${expectLine}, got:\n${lines.map((l) => l.text).join("\n")}`);
   report.steps.push({ step: name, seconds: (Date.now() - s0) / 1000, tx: hit.tx, lines });
+  await checkWidth(name);
   console.log(`[${secs()}] ${name}: ${hit.text}${hit.tx ? ` ${hit.tx}` : ""}`);
   return hit;
+}
+
+/** With E2E_WIDTH: records what sticks out past the screen edge at this point of the flow. */
+async function checkWidth(where) {
+  if (!WIDTH) return;
+  const r = await overflowReport(page);
+  if (r.scrollWidth > WIDTH || r.offenders.length) {
+    report.overflow.push({ where, scrollWidth: r.scrollWidth, offenders: r.offenders });
+    console.log(`[${secs()}] OVERFLOW at ${WIDTH} px after ${where}: page ${r.scrollWidth} px wide\n  ${r.offenders.join("\n  ")}`);
+  }
 }
 
 const text = (testid) => page.$eval(`[data-testid="${testid}"]`, (el) => el.textContent ?? "");
@@ -146,6 +162,7 @@ try {
   // ---------- open a protected loan with the test key ----------
   await page.click('[data-testid="use-test-key"]');
   await until("test key", () => document.body.dataset.stage === "deploy");
+  await checkWidth("test key");
   const signer = await text("signer");
   console.log(`[${secs()}] signer: ${signer}`);
 
@@ -167,6 +184,7 @@ try {
     },
     20_000,
   );
+  await checkWidth("settings form and stress panel");
   report.stress = await page.$eval('[data-testid="stress"]', (el) => el.innerText);
   const stressPanel = await page.$('[data-testid="stress"]');
   await stressPanel.screenshot({ path: STRESS_SHOT });
@@ -229,7 +247,8 @@ try {
   rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
 }
 
-if (report.consoleErrors.length) failed = true;
+if (report.consoleErrors.length || report.overflow.length) failed = true;
+if (report.overflow.length) console.log(`overflow at ${WIDTH} px after: ${report.overflow.map((o) => o.where).join(", ")}`);
 if (process.env.E2E_REPORT) writeFileSync(fromCaller(process.env.E2E_REPORT), JSON.stringify(report, null, 2));
 console.log(`\n=== /protect e2e: ${failed ? "FAILED" : "passed"} in ${report.seconds.toFixed(0)} s`);
 for (const l of report.log) console.log(`  [${l.kind}] ${l.text}${l.tx ? `  ${l.tx}` : ""}`);

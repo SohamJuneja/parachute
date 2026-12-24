@@ -205,3 +205,20 @@
 .card.stress p {
   max-width: none;
 }
+.stress-table-wrap {
+  overflow-x: auto;
+}
+.stress-field input {
+  width: 100%;
+}
+@media (max-width: 640px) {
+  .stress-fields,
+  .stress-out,
+  .stress.compact .stress-fields,
+  .stress.compact .stress-out {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stress header {
+    flex-wrap: wrap;
+  }
+}

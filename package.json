@@ -35,6 +35,8 @@
     "upload:wasm": "node scripts/upload-wasm.ts",
     "probe:owner-auth": "node scripts/probe-owner-auth.ts",
     "web:e2e:protect": "npm run e2e:protect -w web",
+    "web:e2e:mobile": "npm run e2e:mobile -w web",
+    "web:gif": "npm run gif -w web",
     "keeper:worker:dev": "npm run dev -w keeper-worker"
   },
   "dependencies": {
