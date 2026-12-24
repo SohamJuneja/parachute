@@ -76,7 +76,8 @@ export function saveState(s: Deployment): void {
   s.updatedAt = new Date().toISOString();
   const { static: stat, local } = core.splitDeployment(s);
   const staticText = JSON.stringify(stat, null, 2) + "\n";
-  if (!existsSync(STATE_FILE) || readFileSync(STATE_FILE, "utf8") !== staticText) writeFileSync(STATE_FILE, staticText);
+  // A Windows checkout with core.autocrlf has CRLF line endings: compare without them, so an unchanged file is not rewritten (and git status stays clean).
+  if (!existsSync(STATE_FILE) || readFileSync(STATE_FILE, "utf8").replace(/\r\n/g, "\n") !== staticText) writeFileSync(STATE_FILE, staticText);
   writeFileSync(LOCAL_STATE_FILE, JSON.stringify(local, null, 2) + "\n");
 }
 
