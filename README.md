@@ -119,6 +119,7 @@ On Windows the same commands work in PowerShell, with one catch: Windows PowerSh
 | `npm run setup:testnet -- --fresh` | Deploy the whole stack yourself: about 7 minutes on a fresh clone (about 4 of them on-chain) |
 | `npm test`, `cargo test` | Unit, integration and property tests |
 | `npm run verify:wasm` | Rebuild every contract and compare it with what is deployed |
+| `npm run mainnet:rescue -- --dry-run` | Mainnet prep: one rescue on Blend's "Fixed v2.1" pool, simulated only ([scripts/mainnet/](scripts/mainnet/README.md)) |
 | `npm run ttl` | Extend every entry the keeper depends on to the network's max TTL (`-- --read` only prints `live_until`) |
 
 The demo moves a shared oracle, so a run holds an on-chain lock on it for about 200 seconds. If someone else is mid-run, yours waits and then starts by itself. One holder keeps the lock at most 120 ledgers (about 10 minutes) in total; `npm run demo:full` waits longer than that for its fill, so it lets the oracle go for 12 ledgers and then takes it back.

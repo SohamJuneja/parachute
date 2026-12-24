@@ -25,6 +25,10 @@ jobs:
         run: cargo test --workspace --locked
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: guard tests against the mainnet wasm (vendor/blend-v2.1), without the slow properties
+        run: cargo test -p guard --features blend-mainnet --locked --test blend_spike --test rescue_auth --test post_condition --test auction_rescue --test security
+      - name: cargo clippy (blend-mainnet)
+        run: cargo clippy -p guard --features blend-mainnet --all-targets --locked -- -D warnings
 
   wasm-hashes:
     runs-on: ubuntu-latest

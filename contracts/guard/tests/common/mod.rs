@@ -25,17 +25,38 @@ use soroban_sdk::{
 };
 use std::cell::Cell;
 
+// The mainnet copies (vendor/blend-v2.1/SOURCES.md) with --features blend-mainnet.
+#[cfg(not(feature = "blend-mainnet"))]
 #[allow(clippy::too_many_arguments)]
 pub mod pool {
     soroban_sdk::contractimport!(file = "../../vendor/blend/v2.0.0/pool_v2.0.0.wasm");
 }
+#[cfg(feature = "blend-mainnet")]
+#[allow(clippy::too_many_arguments)]
+pub mod pool {
+    soroban_sdk::contractimport!(file = "../../vendor/blend-v2.1/pool_CBAKAZUE.wasm");
+}
+// The mainnet copies (vendor/blend-v2.1/SOURCES.md) with --features blend-mainnet.
+#[cfg(not(feature = "blend-mainnet"))]
 #[allow(clippy::too_many_arguments)]
 pub mod backstop {
     soroban_sdk::contractimport!(file = "../../vendor/blend/v2.0.0/backstop_v2.0.0.wasm");
 }
+#[cfg(feature = "blend-mainnet")]
+#[allow(clippy::too_many_arguments)]
+pub mod backstop {
+    soroban_sdk::contractimport!(file = "../../vendor/blend-v2.1/backstop_CCS4AZ5O.wasm");
+}
+// The mainnet copies (vendor/blend-v2.1/SOURCES.md) with --features blend-mainnet.
+#[cfg(not(feature = "blend-mainnet"))]
 #[allow(clippy::too_many_arguments)]
 pub mod pool_factory {
     soroban_sdk::contractimport!(file = "../../vendor/blend/v2.0.0/pool-factory_v2.0.0.wasm");
+}
+#[cfg(feature = "blend-mainnet")]
+#[allow(clippy::too_many_arguments)]
+pub mod pool_factory {
+    soroban_sdk::contractimport!(file = "../../vendor/blend-v2.1/pool-factory_CACUXRNB.wasm");
 }
 
 // Mocks: the crates deployed to testnet (contracts/mocks/*). No test takes the

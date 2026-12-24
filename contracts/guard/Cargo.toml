@@ -8,6 +8,11 @@ publish.workspace = true
 crate-type = ["lib", "cdylib"]
 doctest = false
 
+[features]
+# Run the integration tests against the wasm fetched from Blend's mainnet
+# "Fixed v2.1" pool and its backstop and factory (vendor/blend-v2.1/SOURCES.md).
+blend-mainnet = []
+
 [dependencies]
 soroban-sdk = { workspace = true }
 

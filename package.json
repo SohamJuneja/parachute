@@ -33,6 +33,8 @@
     "drill:blend-pool": "node scripts/drill-blend-pool.ts",
     "drill:keeper": "node scripts/drill-keeper.ts",
     "ttl": "node scripts/ttl.ts",
+    "mainnet:key": "node scripts/mainnet/key.ts",
+    "mainnet:rescue": "node scripts/mainnet/rescue.ts",
     "upload:wasm": "node scripts/upload-wasm.ts",
     "probe:owner-auth": "node scripts/probe-owner-auth.ts",
     "web:e2e:protect": "npm run e2e:protect -w web",
