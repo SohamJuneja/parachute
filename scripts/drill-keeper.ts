@@ -65,13 +65,14 @@ async function main(): Promise<void> {
     await core.setPrice(chain, st, admin, PUSD, core.PUSD_PRICE);
     const dep = await core.deployContract(chain, owner, st.wasm.account!, saltFor(st.runId, `keeper-drill:${Date.now().toString(36)}`), [sv.addr(owner.publicKey()), sv.addr(st.contracts.rescue_delegate!)], "deploy drill account");
     const acct = dep.id;
-    log(`drill account ${acct}`);
+    log(`drill account ${acct}${dep.hash ? `: ${txLink(dep.hash)}` : ""}`);
     await chain.server.fundAddress(acct);
     const sign = () => ({ owners: { [acct]: owner.publicKey() } });
     const self3 = [sv.addr(acct), sv.addr(acct), sv.addr(acct)];
-    await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, 10_000n * S7)])], sign());
-    await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.BORROW, PUSD, 1_710n * S7)])], sign());
-    await core.invoke(chain, owner, st.contracts.guard!, "register", [sv.addr(acct), sv.i128(10_500_000n), sv.i128(11_500_000n), sv.i128(500n * S7)], sign());
+    const sent = (label: string, r: { hash: string }) => log(`  ${label}: ${txLink(r.hash)}`);
+    sent("supply 10,000 XLM", await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, 10_000n * S7)])], sign()));
+    sent("borrow 1,710 PUSD", await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.BORROW, PUSD, 1_710n * S7)])], sign()));
+    sent("guard.register", await core.invoke(chain, owner, st.contracts.guard!, "register", [sv.addr(acct), sv.i128(10_500_000n), sv.i128(11_500_000n), sv.i128(500n * S7)], sign()));
     log("opened: 10,000 XLM supplied, 1,710 PUSD borrowed and kept as the reserve, registered (trigger 1.05, target 1.15, cap 500)");
 
     const from = (await chain.server.getLatestLedger()).sequence;
