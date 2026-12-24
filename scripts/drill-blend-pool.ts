@@ -106,6 +106,8 @@ async function main(): Promise<void> {
   st.blendTestnetPool = bp;
   saveState(st);
   log(`guard ${guardId}, rescue_delegate ${delegateId} (wasm ${guardWasm.slice(0, 8)}, ${delegateWasm.slice(0, 8)})`);
+  const oc = await core.assertGuardOracle(chain, guardId, POOL);
+  log(`TestnetV2 guard oracle ${oc.guardOracle} = pool oracle (get_config)`);
 
   // The keeper and the error namer see this pool as "the" deployment.
   const bst: Deployment = {

@@ -49,7 +49,9 @@ import {
   txLink,
   wasmExists,
   explain,
+  chain,
 } from "./lib/net.ts";
+import { assertGuardOracle } from "../packages/core/src/guard-config.ts";
 
 const t0 = Date.now();
 const FRESH = process.argv.includes("--fresh");
@@ -243,6 +245,10 @@ async function main(): Promise<void> {
   const guardId = idOf("guard");
   const delegate = await deploy("rescue_delegate", "rescue_delegate", [sv.addr(guardId), sv.addr(pool), sv.addr(PUSD)]);
   const guard = await deploy("guard", "guard", [sv.addr(pool), sv.addr(oracle), sv.addr(PUSD), sv.addr(delegate)]);
+  // The guard must price positions with the oracle the pool liquidates on
+  // (packages/core/src/guard-config.ts). Checked on every run, new or reused.
+  const oc = await assertGuardOracle(chain, guard, pool);
+  log(`guard oracle ${oc.guardOracle} = pool oracle (get_config)`);
 
   // The account's owner is an Address (contracts/account). User accounts are
   // not infra: their names carry the account wasm hash, so a new account wasm

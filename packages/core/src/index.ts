@@ -6,6 +6,7 @@ export * from "./chain.ts";
 export * from "./deployment.ts";
 export * from "./economics.ts";
 export * from "./errors.ts";
+export * from "./guard-config.ts";
 export * from "./heartbeat.ts";
 export * from "./liquidation.ts";
 export * from "./market.ts";

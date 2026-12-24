@@ -6,6 +6,9 @@
 // 3. Unless --build-only: fetches the wasm behind each deployed contract with
 //    `stellar contract fetch` and compares its sha256 with the local build
 //    (our contracts) or with vendor/blend (the Blend v2.0.0 release wasms).
+// 4. Unless --build-only: checks that each guard's configured oracle (read from
+//    its instance storage) is its pool's oracle from pool.get_config()
+//    (packages/core/src/guard-config.ts).
 //
 // Flags:
 //   --build-only  steps 1 and 2 only (what CI runs: no network)
@@ -18,6 +21,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkGuardOracle } from "../packages/core/src/guard-config.ts";
+import { makeChain } from "../packages/core/src/chain.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SUMS = join(ROOT, "wasm", "SHA256SUMS");
@@ -109,7 +114,7 @@ type Static = {
   network: { rpc: string; passphrase: string };
   contracts: Record<string, string>;
   /** Second guard and delegate on Blend's own TestnetV2 pool (npm run drill:blend-pool). */
-  blendTestnetPool?: { guard: string; rescue_delegate: string; drill?: { account: string } };
+  blendTestnetPool?: { pool: string; guard: string; rescue_delegate: string; drill?: { account: string } };
 };
 type Local = {
   contracts?: Record<string, string>;
@@ -167,6 +172,27 @@ try {
 }
 console.log(`\ndeployed (${st.network.rpc}) vs expected`);
 table(drows);
+
+// ---------- 4. guard oracle vs pool oracle ----------
+// The guard prices positions with the oracle it was constructed with; it must
+// be the one the pool liquidates on.
+const chain = makeChain({ rpcUrl: st.network.rpc, passphrase: st.network.passphrase, explorer: "", log: () => {}, print: () => {}, warn: () => {} });
+const guards: [string, string | undefined, string | undefined][] = [["guard", st.contracts.guard, st.contracts.pool]];
+if (bp) guards.push(["guard (Blend TestnetV2)", bp.guard, bp.pool]);
+const orows: string[][] = [["guard", "id", "pool", "guard oracle", "pool oracle", "result"]];
+for (const [label, id, pool] of guards) {
+  if (!id) continue;
+  try {
+    const r = await checkGuardOracle(chain, id, pool);
+    if (!r.ok) failed = true;
+    orows.push([label, short(id), short(r.pool), short(r.guardOracle), short(r.poolOracle), r.ok ? "match" : "MISMATCH"]);
+  } catch (e) {
+    failed = true;
+    orows.push([label, short(id), pool ? short(pool) : "", "(read failed)", "", e instanceof Error ? e.message : String(e)]);
+  }
+}
+console.log("\nguard oracle vs pool oracle (pool.get_config)");
+table(orows);
 finish();
 
 function finish(): never {
