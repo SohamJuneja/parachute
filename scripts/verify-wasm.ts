@@ -115,7 +115,8 @@ type Static = {
   blendTestnetPool?: { pool: string; guard: string; rescue_delegate: string; drill?: { account: string } };
 };
 type Local = {
-  contracts?: Record<string, string>;
+  /** The current protected and twin accounts (setup:testnet writes them). */
+  users?: Record<string, { account?: string }>;
   demo?: { users?: Record<string, { account?: string }> };
 };
 const st = JSON.parse(readFileSync(join(ROOT, "deployments/testnet.json"), "utf8")) as Static;
@@ -140,7 +141,8 @@ for (const [name, path] of Object.entries(VENDORED)) {
 }
 // Account instances are per run and live in the gitignored local state.
 const accounts = new Map<string, string>();
-for (const [k, id] of Object.entries(local.contracts ?? {})) if (/_account(_[0-9a-f]{8})?$/.test(k)) accounts.set(k, id); // setup names them <role>_account_<wasm hash prefix>
+// The current ones only: older builds' accounts stay in local.contracts under their old names.
+for (const [k, u] of Object.entries(local.users ?? {})) if (u.account) accounts.set(`setup ${k}`, u.account);
 for (const [k, u] of Object.entries(local.demo?.users ?? {})) if (u.account) accounts.set(`demo ${k}`, u.account);
 for (const [k, id] of accounts) targets.push([`account (${k})`, id, built.account!, "local build"]);
 if (accounts.size === 0) console.log("\nno per-run account ids in deployments/.demo-state.json: account instances not fetched");

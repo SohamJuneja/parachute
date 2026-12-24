@@ -31,18 +31,18 @@
     "pool_factory": "31328050548831f63d2b72e37bcfd0bb7371b7907135755dbe09ed434d755ca9",
     "pool": "a41fc53d6753b6c04eb15b021c55052366a4c8e0e21bc72700f461264ec1350e",
     "mock_comet": "52112aa28989a3aa6071965673eb43126ecd1ecd2a31ee1bdd1fdb780a64430b",
-    "demo_oracle": "007cbf223a6b4e12634007622c494b9b6f3d0238f47b3982d885107daff01d1e",
-    "account": "8b408f9d4d49e03de836a6f8ff5e97a95fc8cdac84f6afc92f11a785b85c43bf",
-    "rescue_delegate": "486b556b6f7907b1e7e4c4ab89f8fc198f65fa836d9066e45ddb7329b46ded0f",
-    "guard": "825bc68af308fc7ac1b9ffd17c512276eed59dbe006fd325ff60f5b42899a2a6"
+    "demo_oracle": "b75f133b4c7aef596662548ba16a858b9cda9b329a074ab256c457b14cbfbe9c",
+    "account": "339a55478fa8947171cc0432672532f48bec62eafbf537ff792990bfa6c38299",
+    "rescue_delegate": "066e34ce67a71b96bc4451970f9835801f3c2ab676bf6026a4525889d36d038d",
+    "guard": "3036a3485566776b0be5be43d7382e5901f44a01ff52abcb67c36daca0f364cd"
   },
   "deployedWasm": {
     "mock_comet": "52112aa28989a3aa6071965673eb43126ecd1ecd2a31ee1bdd1fdb780a64430b",
-    "demo_oracle": "007cbf223a6b4e12634007622c494b9b6f3d0238f47b3982d885107daff01d1e",
+    "demo_oracle": "b75f133b4c7aef596662548ba16a858b9cda9b329a074ab256c457b14cbfbe9c",
     "backstop": "c1f4502a757e25c611f5a159bc1ab0eef64085adac6c68123dca66e87faffbc2",
     "pool_factory": "31328050548831f63d2b72e37bcfd0bb7371b7907135755dbe09ed434d755ca9",
-    "rescue_delegate": "486b556b6f7907b1e7e4c4ab89f8fc198f65fa836d9066e45ddb7329b46ded0f",
-    "guard": "825bc68af308fc7ac1b9ffd17c512276eed59dbe006fd325ff60f5b42899a2a6"
+    "rescue_delegate": "066e34ce67a71b96bc4451970f9835801f3c2ab676bf6026a4525889d36d038d",
+    "guard": "3036a3485566776b0be5be43d7382e5901f44a01ff52abcb67c36daca0f364cd"
   },
   "contracts": {
     "mock_comet": "CDBS7K5WBIQG7CL35NMBJQFB6LB6NASMLGJKVAH5KXD6VTNKCG23E73N",
@@ -50,8 +50,8 @@
     "backstop": "CDVQHSU4A73LUMYVCXUSQBHBTMNU2WFY25ZAHMC6CEINY4KMPHABDWP4",
     "pool_factory": "CD63KS7T6JWYM7BFA4NK3AH3WO6UIM76LY546LXGOIGADRILXQWK4HOW",
     "pool": "CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA",
-    "rescue_delegate": "CCUGRKXOHNKSTWWD6WO6O4PCQFG5EF2M2CBWFGT5H6ZJ6TMYQLV72D32",
-    "guard": "CAXVJ5URKLOKV2YDJZ5XMEJNN7NE47GFZHJGXMJQHLSQ4EQH6TNISHCA"
+    "rescue_delegate": "CC5575PKPDBHD36V3VI5EAOYEHCIG67WEMOVR3W3L6QNZZZRN5SHR2JV",
+    "guard": "CA6PJV54ER3EERAHDHTHTM73XEGNVQ5XVOWY3DRTRC34BNA53Y5A3KDK"
   },
   "blendTestnetPool": {
     "source": "https://github.com/blend-capital/blend-utils/blob/b05242df30b6b6caf9d317646f754541824a5a8b/testnet.contracts.json",
@@ -62,25 +62,26 @@
       "USDC": "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU"
     },
     "usdcIssuer": "GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56",
-    "guard": "CCA2T5HKAIUVBVW2ZX5VZGDPEHTO2VM3IZYQXRPMVTKHPZAMNIROKKNW",
-    "rescue_delegate": "CBLPEYENQY4P2ATJLNH2TXVJ3MHUDTRBQJT2V6N5HWZDMZJM2FISGWOA",
+    "guard": "CAAV7SJK3S2DND72OKTKON2LFFEZZAEAJ25U6EG2HILHYSP2UEB3OE4P",
+    "rescue_delegate": "CBW6BRLVHYAAUFYTGLW3TOS6BY3XBOHMT55Z7SACBNLQWG62B64IPDPW",
     "deployedWasm": {
-      "guard": "825bc68af308fc7ac1b9ffd17c512276eed59dbe006fd325ff60f5b42899a2a6",
-      "rescue_delegate": "486b556b6f7907b1e7e4c4ab89f8fc198f65fa836d9066e45ddb7329b46ded0f"
+      "guard": "3036a3485566776b0be5be43d7382e5901f44a01ff52abcb67c36daca0f364cd",
+      "rescue_delegate": "066e34ce67a71b96bc4451970f9835801f3c2ab676bf6026a4525889d36d038d"
     },
     "txs": {
-      "deploy_rescue_delegate": "45cd4a053ebe212cb171aa7e27a1181c1649e596ba143603ee81ba0246162160",
-      "deploy_guard": "96adb27006a19c9832e8adfd5f481e647dd824ab8c2b7c57c4d1ab6a3e520e26"
+      "deploy_rescue_delegate": "d318a4433cbe3a8dcb93d57b3817f5b6739741cfdae9ec406d0458da90d78935",
+      "deploy_guard": "e3b4edbdcc656e93d95da48ebd102f2f9407f18732b9f78daa69aef8b77b37d3"
     },
     "drill": {
-      "at": "2026-12-24T12:28:52.996Z",
-      "account": "CBUUMT25DKOJHZZTWBPFYCACNXIGNCMU7YKIEMBGORA3GQ7M5ZTE2FWW",
-      "rescue": "8c0466aeccd8fbf4c8b41166730258a4755717dba992c01ce44efe4a14ae3441",
+      "at": "2026-12-24T19:33:33.195Z",
+      "account": "CCF6LQJE53N5HLH5RKC2HDX5ZGEGC55AWRCNKU2QLG7SFXLN6DE4OM5W",
+      "rescue": "54d68981626bf63ff1b69896e1c5c53b444b4b3bed5c970134b8ce323f8c09cb",
       "hfBefore": "1.0399010",
-      "hfAfter": "1.1500005",
-      "repaid": "66.1212854",
-      "fee": "0.3570549",
+      "hfAfter": "1.1500002",
+      "repaid": "66.1211076",
+      "fee": "0.3570539",
       "feeBps": "60"
     }
-  }
+  },
+  "pairTag": "3036a348066e34ce"
 }

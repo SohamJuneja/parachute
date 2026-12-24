@@ -38,7 +38,7 @@ Nobody gets your keys. Nobody has to be trusted to stay online. If one keeper is
 
 The demo opens two identical Blend loans: 10,000 XLM of collateral, 1,710 PUSD borrowed, 400 PUSD kept as a reserve. One has a Parachute. Then XLM falls from $0.30 to $0.245, then $0.225, then recovers to $0.30.
 
-From our recorded full run on the current deployment (2026-12-23):
+From our recorded full run on the current deployment (2026-12-24):
 
 | | Protected | Unprotected |
 |---|---|---|
@@ -46,7 +46,7 @@ From our recorded full run on the current deployment (2026-12-23):
 | XLM still held after the recovery | 10,000 | 5,181 |
 | Equity change after XLM recovers to $0.30 | **-$2.20** | **-$368.44** |
 
-The protected loan paid a 2.20 PUSD fee. The unprotected one lost almost half its collateral at the bottom of the move. Transactions: rescue [4a9a4a6a](https://stellar.expert/explorer/testnet/tx/4a9a4a6ab651dd6df883663d8368668c087186ded4163addcd71b67eccceec3e), auction [64b71f6d](https://stellar.expert/explorer/testnet/tx/64b71f6df73c3490104626fcbdbfe9f8490966b4534c55c834c15c74e6c7ddc1), fill [8ba9880d](https://stellar.expert/explorer/testnet/tx/8ba9880d2e796c290b8b8b080a7e818fe10e2f92ba7bd3f67d2c7b3a0c540072).
+The protected loan paid a 2.20 PUSD fee. The unprotected one lost almost half its collateral at the bottom of the move. Transactions: rescue [aa8ca12b](https://stellar.expert/explorer/testnet/tx/aa8ca12ba91f5ffafbe26745bd1869356def571c9dba7d4c19ae0395dd02349b), auction [4ffbce6d](https://stellar.expert/explorer/testnet/tx/4ffbce6d0d824516bb32df1e145e4d0f2996184f73432fc69d45df121108a2e1), fill [64625a3e](https://stellar.expert/explorer/testnet/tx/64625a3e1d07d3357126fd8c43d97ed57c25c50ec2e35546d541931bd011d10b).
 
 The stress test on the page answers "what will this do for me" with exact math, not estimates. For the demo loan, Parachute's first rescue fires at XLM $0.2520, the reserve covers three rescues, and Blend can only liquidate the loan below $0.1840. Without Parachute that line is $0.2400. The protected loan survives a 38.7% fall from $0.30 instead of 20%.
 
@@ -67,13 +67,13 @@ Each approval is usable once and only in the ledger the guard armed it; in pract
 
 - your HF is below your trigger
 - the amount is positive, within your cap, within your reserve, and no more than 1% above what is needed to reach your target
-- the fee is no more than the curve allows at your current HF
+- the fee is no more than the curve allows at your current HF, charged on the smaller of the amount and your debt
 
-Then it arms the delegate, calls Blend, and checks the result. HF must end higher than it started, and must reach the trigger unless the rescue used everything it was allowed to use. Otherwise the whole thing reverts. Every rescue emits a `rescue` event with the amount, fee, HF before and after, and whether it cancelled an auction.
+Then it arms the delegate, calls Blend, and checks the result. HF must end higher than it started, and must reach the trigger unless the rescue used everything it was allowed to use (to within 0.1%, see [Security notes](#security-notes)). Otherwise the whole thing reverts. Every rescue emits a `rescue` event with the amount, fee, HF before and after, and whether it cancelled an auction.
 
 **The fee is a reverse Dutch auction.** It rises linearly from 25 bps of the amount at your trigger to 200 bps at Blend's HF floor. The first rational keeper rescues you as early as it pays to, and you pay a fraction of what a liquidation would take. Keepers name their own fee under the bound, so a keeper that bids lower survives a small price uptick between quote and inclusion. Competition pushes the price down for the borrower. Our keeper bids 90% of the bound and skips any rescue whose fee would not cover 1.5 times its network fee.
 
-**A second chance during a live auction.** If an auction has already started, the guard repays and deletes the auction in one `submit`, as long as the loan ends above Blend's floor. Mainnet data says liquidators wait a median of 182 ledgers, about 15 minutes. Parachute can use that window. In our testnet drill the rescue landed at k = 51, took HF from 0.9375 to the target and cancelled the auction ([fd93f72f](https://stellar.expert/explorer/testnet/tx/fd93f72ff0a5139d479e4923502e71a84f201967f5cdb4dc58f71fe9a8ef3aeb)).
+**A second chance during a live auction.** If an auction has already started, the guard repays and deletes the auction in one `submit`, as long as the loan ends above Blend's floor. Mainnet data says liquidators wait a median of 182 ledgers, about 15 minutes. Parachute can use that window. In our testnet drill the rescue landed at k = 51, took HF from 0.9375 to the target and cancelled the auction ([e9037900](https://stellar.expert/explorer/testnet/tx/e9037900a6ebe9ce8355883e81c2e897fb14ecc17e242064201d5848ee78e372)).
 
 ## Design choices
 
@@ -119,8 +119,9 @@ On Windows the same commands work in PowerShell, with one catch: Windows PowerSh
 | `npm run setup:testnet -- --fresh` | Deploy the whole stack yourself: about 7 minutes on a fresh clone (about 4 of them on-chain) |
 | `npm test`, `cargo test` | Unit, integration and property tests |
 | `npm run verify:wasm` | Rebuild every contract and compare it with what is deployed |
+| `npm run ttl` | Extend every entry the keeper depends on to the network's max TTL (`-- --read` only prints `live_until`) |
 
-The demo moves a shared oracle, so a run holds an on-chain lock on it for about 200 seconds. If someone else is mid-run, yours waits and then starts by itself.
+The demo moves a shared oracle, so a run holds an on-chain lock on it for about 200 seconds. If someone else is mid-run, yours waits and then starts by itself. One holder keeps the lock at most 120 ledgers (about 10 minutes) in total; `npm run demo:full` waits longer than that for its fill, so it lets the oracle go for 12 ledgers and then takes it back.
 
 ## Run your own keeper
 
@@ -147,6 +148,7 @@ Stellar RPC keeps about 7 days of events (testnet's `getHealth` reports a `ledge
 
 - it keeps its state in memory only. After a restart it rebuilds it from chain data, scanning events again from each guard's deploy ledger;
 - every 2 minutes it pays itself 1 stroop of XLM with the text memo `parachute: watching N`, N counted over both guards (a text memo holds at most 28 bytes). The badge on the demo page and on `/protect` reads the keeper's latest transaction from Horizon and turns red when the newest heartbeat is over 6 minutes old. Its rescue count and fees come from both guards' `rescue` events whose keeper topic is this keeper;
+- 5 minutes after it starts and then once a day it extends every ledger entry it depends on (both guards and delegates, their code, the oracles, the SACs, the pools, the demo backstop, and each watched account's instance, code and registration) to the network's max TTL with `ExtendFootprintTTL`, restoring any archived one with `RestoreFootprint` first (`packages/core/src/ttl.ts`), and logs each entry's `live_until`;
 - it logs one JSON object per line, and exits non-zero on a fatal error (bad key, 60 failed runs in a row, 3 failed heartbeats in a row) so systemd restarts it.
 
 It runs on an Azure for Students `Standard_B1s` VM with no inbound ports: [deploy/azure/](deploy/azure/README.md) has the scripts, from `create.sh` to `teardown.sh`. The key reaches the VM only through `az vm run-command` as a protected parameter, into a root-only file. In the drill on 2026-12-24 (`npm run drill:keeper`) it rescued a fresh protected loan 11 seconds after XLM dropped to $0.245, HF 1.0208 to 1.1500, fee 2.1953 PUSD ([49889b2d](https://stellar.expert/explorer/testnet/tx/49889b2dd294e9875bf5fad26bd669dd8d4bbf924c6f5e054e6dd97bc0a74a5c)). [keeper-worker/](keeper-worker/README.md) is an optional Cloudflare Workers alternative with a one-minute cron; it is not deployed and watches only the demo pool's guard.
@@ -159,7 +161,7 @@ Real:
 - the mainnet liquidation data comes from Stellar's public Hubble dataset
 
 Not real, on purpose:
-- **The pool is our own deployment** of Blend's contracts on testnet, so the demo can crash a price. Parachute also rescued a loan on Blend's own TestnetV2 pool with the same contract code, from HF 1.0399 to 1.1500 ([8c0466ae](https://stellar.expert/explorer/testnet/tx/8c0466aeccd8fbf4c8b41166730258a4755717dba992c01ce44efe4a14ae3441)).
+- **The pool is our own deployment** of Blend's contracts on testnet, so the demo can crash a price. Parachute also rescued a loan on Blend's own TestnetV2 pool with the same contract code, from HF 1.0399 to 1.1500 ([54d68981](https://stellar.expert/explorer/testnet/tx/54d68981626bf63ff1b69896e1c5c53b444b4b3bed5c970134b8ce323f8c09cb)).
 - **The oracle is a demo oracle** that anyone can move while they hold its lock. That is how the page crashes XLM.
 - **PUSD stands in for USDC.** The backstop's LP token is a small mock.
 - **Not audited.** One review by an AI agent, no human audit. Do not use this on mainnet as it is.
@@ -168,21 +170,27 @@ Not real, on purpose:
 
 - **A keeper cannot steal.** The only things your account will authorize through the delegate are a repay of your own debt into your own position and one capped fee. A refund from an over-repay goes back to your account.
 - **A keeper cannot act early.** The guard reads your HF on-chain before arming anything.
-- **Manipulating the oracle to farm fees does not pay.** The guard is deployed with the pool's own oracle, and verify:wasm checks they match, deliberately: if Blend would treat that price as real, a rescue is the right response. A rescue only repays your own debt, and the fee is capped at 2% of the amount, far below the cost of moving a price.
+- **The oracle is the pool's, read on-chain.** The guard's constructor reads `pool.get_config().oracle` and stores it, so there is no oracle argument to get wrong, and `npm run verify:wasm` checks both guards against their pools again.
+- **Manipulating the oracle to farm fees does not pay.** The guard prices with the oracle Blend liquidates on, deliberately: if Blend would treat that price as real, a rescue is the right response. A rescue only repays your own debt, and the fee is capped at 2% of the smaller of the amount and your debt (`RescueReport.repaid` is what Blend actually repaid: debt before minus debt after), far below the cost of moving a real price.
+- **Testnet caveat: the demo oracle can be farmed.** Anyone holding the demo oracle's lock may set any price, so on testnet someone can push XLM down and then collect rescue fees on demo loans as a keeper. Each fee is still at most 2% of a repay of the loan's own debt. One holder keeps the lock at most 120 ledgers in total, renewals included, and then the oracle is free for others for at least 12. None of this applies to a pool with a real oracle.
+- **Settings are bounded on-chain.** `register` refuses a trigger at or below 1.0000100 (Blend's floor) or above 1.5, a target at or below the trigger or above 2.0, and a cap at or below zero, with `TriggerOutOfRange` (323), `TargetOutOfRange` (324) and `CapNotPositive` (325). The page's own limits (trigger 1.02 to 1.20, target up to 1.50) sit inside them.
+- **The cap is per rescue, not per episode.** A long fall can trigger one rescue after another, each up to the cap, until the reserve runs out. The stress test on the page shows how many rescues the reserve covers.
+- **A donation cannot block a rescue.** When a rescue is limited by your reserve or your cap, the guard accepts any amount from max - max(max / 1000, 1 stroop) up to max, so a stranger who sends your account a stroop (or 0.05%) of the debt asset between a keeper's quote and its inclusion does not make the rescue fail. A larger donation (1% in our test) still makes the keeper rebuild the rescue, costs the donor that money, and leaves it in your account.
+- **Nothing expires under you.** On Stellar every contract instance, code and persistent entry has a TTL and is archived when it runs out ([state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival)). On every register and rescue the guard extends its own instance and code, your registration, and your account's and the delegate's code; the delegate extends its instance when armed; your account extends its own on every owner call and authorization. Each extends to the network's maximum (testnet's `maxEntryTtl` is 3,110,400 ledgers, about 180 days) once an entry is a week below it, so most rescues pay no rent. The public keeper also extends everything it depends on once a day, and restores anything archived first (`npm run ttl` runs the same pass once).
 - **Pause** stops every rescue until you resume.
 - Error codes are listed in [packages/core/src/errors.ts](packages/core/src/errors.ts) and decoded by name everywhere.
 
-Measured on testnet (simulation): a normal rescue uses about 16 million CPU instructions (4.0% of the limit) and 26 footprint entries. A rescue during an auction uses about 18.6 million (4.7%).
+Measured on testnet (simulation): a normal rescue uses about 16 million CPU instructions (4.0% of the limit) and 26 footprint entries. A rescue during an auction uses about 18.7 million (4.7%).
 
 ## Testnet deployment
 
-Run `b09d84c2780d723c`, deployed 2026-12-23. Source: [deployments/testnet.json](deployments/testnet.json).
+Run `b09d84c2780d723c`, deployed 2026-12-23. On 2026-12-24 the security fixes redeployed the guard, the rescue delegate and the demo accounts, and upgraded the demo oracle in place with its admin `upgrade` ([2a517fc1](https://stellar.expert/explorer/testnet/tx/2a517fc13b3638e95dc3848114a4c3c6e6b5f9637db00d0deb0a6102fba6bece)), keeping the pool, backstop and assets. Source: [deployments/testnet.json](deployments/testnet.json).
 
 | Contract | What | Address |
 |---|---|---|
-| guard | Parachute guard | [`CAXVJ5URKLOKV2YDJZ5XMEJNN7NE47GFZHJGXMJQHLSQ4EQH6TNISHCA`](https://stellar.expert/explorer/testnet/contract/CAXVJ5URKLOKV2YDJZ5XMEJNN7NE47GFZHJGXMJQHLSQ4EQH6TNISHCA) |
-| rescue_delegate | Parachute rescue delegate | [`CCUGRKXOHNKSTWWD6WO6O4PCQFG5EF2M2CBWFGT5H6ZJ6TMYQLV72D32`](https://stellar.expert/explorer/testnet/contract/CCUGRKXOHNKSTWWD6WO6O4PCQFG5EF2M2CBWFGT5H6ZJ6TMYQLV72D32) |
-| account | Parachute account, one per user | wasm `8b408f9d4d49e03de836a6f8ff5e97a95fc8cdac84f6afc92f11a785b85c43bf` |
+| guard | Parachute guard | [`CA6PJV54ER3EERAHDHTHTM73XEGNVQ5XVOWY3DRTRC34BNA53Y5A3KDK`](https://stellar.expert/explorer/testnet/contract/CA6PJV54ER3EERAHDHTHTM73XEGNVQ5XVOWY3DRTRC34BNA53Y5A3KDK) |
+| rescue_delegate | Parachute rescue delegate | [`CC5575PKPDBHD36V3VI5EAOYEHCIG67WEMOVR3W3L6QNZZZRN5SHR2JV`](https://stellar.expert/explorer/testnet/contract/CC5575PKPDBHD36V3VI5EAOYEHCIG67WEMOVR3W3L6QNZZZRN5SHR2JV) |
+| account | Parachute account, one per user | wasm `339a55478fa8947171cc0432672532f48bec62eafbf537ff792990bfa6c38299` |
 | pool | Blend v2.0.0 pool | [`CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA`](https://stellar.expert/explorer/testnet/contract/CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA) |
 | pool_factory | Blend v2.0.0 pool factory | [`CD63KS7T6JWYM7BFA4NK3AH3WO6UIM76LY546LXGOIGADRILXQWK4HOW`](https://stellar.expert/explorer/testnet/contract/CD63KS7T6JWYM7BFA4NK3AH3WO6UIM76LY546LXGOIGADRILXQWK4HOW) |
 | backstop | Blend v2.0.0 backstop | [`CDVQHSU4A73LUMYVCXUSQBHBTMNU2WFY25ZAHMC6CEINY4KMPHABDWP4`](https://stellar.expert/explorer/testnet/contract/CDVQHSU4A73LUMYVCXUSQBHBTMNU2WFY25ZAHMC6CEINY4KMPHABDWP4) |
@@ -195,8 +203,8 @@ On Blend's own TestnetV2 pool ([blend-utils testnet.contracts.json](https://gith
 
 | Contract | What | Address |
 |---|---|---|
-| guard | Parachute guard for TestnetV2 | [`CCA2T5HKAIUVBVW2ZX5VZGDPEHTO2VM3IZYQXRPMVTKHPZAMNIROKKNW`](https://stellar.expert/explorer/testnet/contract/CCA2T5HKAIUVBVW2ZX5VZGDPEHTO2VM3IZYQXRPMVTKHPZAMNIROKKNW) |
-| rescue_delegate | Parachute rescue delegate for TestnetV2 | [`CBLPEYENQY4P2ATJLNH2TXVJ3MHUDTRBQJT2V6N5HWZDMZJM2FISGWOA`](https://stellar.expert/explorer/testnet/contract/CBLPEYENQY4P2ATJLNH2TXVJ3MHUDTRBQJT2V6N5HWZDMZJM2FISGWOA) |
+| guard | Parachute guard for TestnetV2 | [`CAAV7SJK3S2DND72OKTKON2LFFEZZAEAJ25U6EG2HILHYSP2UEB3OE4P`](https://stellar.expert/explorer/testnet/contract/CAAV7SJK3S2DND72OKTKON2LFFEZZAEAJ25U6EG2HILHYSP2UEB3OE4P) |
+| rescue_delegate | Parachute rescue delegate for TestnetV2 | [`CBW6BRLVHYAAUFYTGLW3TOS6BY3XBOHMT55Z7SACBNLQWG62B64IPDPW`](https://stellar.expert/explorer/testnet/contract/CBW6BRLVHYAAUFYTGLW3TOS6BY3XBOHMT55Z7SACBNLQWG62B64IPDPW) |
 | pool | Blend TestnetV2 pool | [`CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF`](https://stellar.expert/explorer/testnet/contract/CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF) |
 
 To check that the deployed code is this code: `npm run verify:wasm`.
