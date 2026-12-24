@@ -5,7 +5,7 @@ Start here: `npm ci` then `npm run demo`. Node 22.12 or newer. No keys or env va
 ## Layout
 
 - `contracts/` Rust (soroban-sdk 30.0.0, target wasm32v1-none, Stellar CLI 30.0.1). account, guard, rescue_delegate, mocks/demo_oracle, mocks/mock_comet.
-- `packages/core/` the single source of truth for health math, auction math, fee economics, the rescue builder and error names. The CLI, the keeper worker and the web app all import from here. Do not reimplement any of it elsewhere.
+- `packages/core/` the single source of truth for health math, auction math, fee economics, the rescue builder and error names. The CLI, the keeper service (`npm run keeper:service`, the public keeper on an Azure VM, `deploy/azure/`), the optional Cloudflare keeper worker (`keeper-worker/`, not deployed) and the web app all import from here. Do not reimplement any of it elsewhere.
 - `vendor/blend/` unmodified Blend v2.0.0 release wasm. Never edit; hashes are in SOURCES.md.
 - `deployments/testnet.json` static addresses. Per-run demo state goes to `deployments/.demo-state.json`, which is gitignored.
 

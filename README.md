@@ -96,7 +96,7 @@ npm run demo
 |---|---|
 | `npm run demo` | The fast crash and recover story, about 2.5 minutes |
 | `npm run demo:full` | Same, with a real liquidation fill, about 17 minutes |
-| `npm run keeper -- --watch` | Run your own keeper against every protected loan |
+| `npm run keeper -- --watch` | Run your own keeper against every protected loan, on both guards |
 | `npm run keeper:service` | The same keeper as a service: JSON logs, a heartbeat memo, exits on fatal errors |
 | `npm run drill:keeper` | Open a protected loan, drop the price, and check the public keeper rescues it |
 | `npm run drill:auction` | Rescue a loan during a live liquidation auction |
@@ -118,12 +118,12 @@ stellar keys generate my-keeper --network testnet --fund   # any funded testnet 
 KEEPER_SECRET=$(stellar keys secret my-keeper) npm run keeper -- --watch
 ```
 
-On every new ledger a run (`packages/core/src/keeper-run.ts`):
+On every new ledger a run (`packages/core/src/keeper-run.ts`) covers both guards in `deployments/testnet.json`: the demo pool's and the one for Blend's own TestnetV2 pool (`blendTestnetPool`, fees in USDC). For each guard it:
 
-- finds every account registered with the guard. `guard.register` emits no event, so candidates come from the addresses in pool events and in the guard's `rescue` events, and each is confirmed by reading the guard's `Key::Account` entry with `getLedgerEntries`;
+- finds every account registered with it. `guard.register` emits no event, so candidates come from the addresses in pool events and in the guard's `rescue` events, and each is confirmed by reading the guard's `Key::Account` entry with `getLedgerEntries`;
 - health-checks each one with `guard.health` and rescues any under its trigger with the guard's suggested fee, through the account's rescue delegate (`Keeper.prepare` and `Keeper.submit` in `packages/core/src/rescuer.ts`);
 - skips accounts whose owner paused protection, and any rescue whose fee is worth less than 1.5 times its network fee at the oracle's prices (the one rule in `packages/core/src/economics.ts`, shared with the demo keeper and the stress test);
-- leaves a loan to whoever holds the demo oracle's lock (a demo run or a drill rescues its own loans), for at most 30 minutes.
+- applies one demo-only rule: only while a demo run holds the demo oracle's lock (the web demo, `npm run demo` or a drill, each of which rescues its own loan as part of its story), it leaves that pool's loans under the trigger to the run, for at most 30 minutes. With the lock free, and always on the TestnetV2 pool, it rescues at once.
 
 Stellar RPC keeps about 7 days of events (testnet's `getHealth` reports a `ledgerRetentionWindow` of 120,960 ledgers). `npm run keeper` keeps what it found in `.keeper/state.json` (gitignored); `--once` does a single run.
 
@@ -131,11 +131,11 @@ Stellar RPC keeps about 7 days of events (testnet's `getHealth` reports a `ledge
 
 `npm run keeper:service` runs the same code as a service, the way the public keeper runs it:
 
-- it keeps its state in memory only. After a restart it rebuilds it from chain data, scanning events again from the guard's deploy ledger;
-- every 2 minutes it pays itself 1 stroop of XLM with the text memo `parachute: watching N` (a text memo holds at most 28 bytes). The badge on the demo page and on `/protect` reads the keeper's latest transaction from Horizon and turns red when the newest heartbeat is over 6 minutes old. Its rescue count and fees come from the guard's `rescue` events whose keeper topic is this keeper;
+- it keeps its state in memory only. After a restart it rebuilds it from chain data, scanning events again from each guard's deploy ledger;
+- every 2 minutes it pays itself 1 stroop of XLM with the text memo `parachute: watching N`, N counted over both guards (a text memo holds at most 28 bytes). The badge on the demo page and on `/protect` reads the keeper's latest transaction from Horizon and turns red when the newest heartbeat is over 6 minutes old. Its rescue count and fees come from both guards' `rescue` events whose keeper topic is this keeper;
 - it logs one JSON object per line, and exits non-zero on a fatal error (bad key, 60 failed runs in a row, 3 failed heartbeats in a row) so systemd restarts it.
 
-It runs on an Azure for Students `Standard_B1s` VM with no inbound ports: [deploy/azure/](deploy/azure/README.md) has the scripts, from `create.sh` to `teardown.sh`. The key reaches the VM only through `az vm run-command` as a protected parameter, into a root-only file. [keeper-worker/](keeper-worker/README.md) is an optional alternative on Cloudflare Workers with a one-minute cron.
+It runs on an Azure for Students `Standard_B1s` VM with no inbound ports: [deploy/azure/](deploy/azure/README.md) has the scripts, from `create.sh` to `teardown.sh`. The key reaches the VM only through `az vm run-command` as a protected parameter, into a root-only file. [keeper-worker/](keeper-worker/README.md) is an optional Cloudflare Workers alternative with a one-minute cron; it is not deployed and watches only the demo pool's guard.
 
 ## What is real and what is not
 
@@ -202,7 +202,7 @@ To check that the deployed code is this code: `npm run verify:wasm`.
 | `packages/core/` | Health and auction math, the rescue builder, the keeper, shared by the CLI and the web app |
 | `keeper/`, `scripts/` | CLI keeper, liquidator, setup and demo |
 | `deploy/azure/` | The public keeper's VM: create, set the key, status, update, teardown |
-| `keeper-worker/` | An optional keeper on Cloudflare Workers |
+| `keeper-worker/` | An optional Cloudflare Workers alternative for the keeper (not deployed) |
 | `web/` | The web app (Vite and React) |
 | `research/` | Blend mainnet liquidation data and how it was pulled |
 | `vendor/blend/` | Blend v2.0.0 release wasm and sources |

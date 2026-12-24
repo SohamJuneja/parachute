@@ -53,7 +53,47 @@ export type Options = {
   /** Minimum seconds between state writes when nothing new happened (Workers KV Free: 1,000 writes a day). */
   writeMinIntervalS: number;
   log: (m: string) => void;
+  /** Leave due loans to the demo oracle's lock holder (lockDeferral). Default true; only meaningful for the demo pool. */
+  deferToLock?: boolean;
 };
+
+/**
+ * One pool a keeper watches, seen as "the" deployment: its pool, guard,
+ * rescue delegate, oracle, collateral and debt asset in the places
+ * Keeper and runOnce read them (the same view scripts/drill-blend-pool.ts
+ * builds for its rescue).
+ */
+export type PoolView = { name: string; st: Deployment; deferToLock: boolean };
+
+/** The demo pool, and Blend's own TestnetV2 pool when deployments/testnet.json has its guard (blendTestnetPool). */
+export function poolViews(st0: StaticDeployment | Deployment): PoolView[] {
+  const st: Deployment = "users" in st0 ? st0 : mergeDeployment(st0);
+  const out: PoolView[] = [{ name: "demo pool", st, deferToLock: true }];
+  const b = st.blendTestnetPool;
+  if (b) {
+    out.push({
+      name: "Blend TestnetV2",
+      // Its oracle is Script3's mock SEP-40 (admin-set prices, no lock): our demo runs never move it.
+      deferToLock: false,
+      st: {
+        ...st,
+        contracts: { ...st.contracts, pool: b.pool, guard: b.guard, rescue_delegate: b.rescue_delegate, demo_oracle: b.oracle },
+        assets: { ...st.assets, xlm: { code: "XLM", sac: b.assets.XLM }, pusd: { code: "USDC", issuer: b.usdcIssuer, sac: b.assets.USDC } },
+      },
+    });
+  }
+  return out;
+}
+
+/** runOnce for every pool view, one after the other, each with its own state (`state:<guard>`). */
+export async function runAll(views: PoolView[], kv: KV, secret: string, o: Options): Promise<{ view: PoolView; state: State }[]> {
+  const out: { view: PoolView; state: State }[] = [];
+  for (const view of views) {
+    const log = (m: string) => o.log(`[${view.name}] ${m}`);
+    out.push({ view, state: await runOnce(view.st, kv, secret, { ...o, log, deferToLock: view.deferToLock }, `${STATE_KEY}:${view.st.contracts.guard}`) });
+  }
+  return out;
+}
 
 const EVENT_PAGE = 1_000;
 const MAX_EVENT_PAGES = 4;
@@ -106,7 +146,7 @@ function addressOf(b64: string): string | undefined {
 }
 
 /** `st0`: deployments/testnet.json as built (the Worker) or with local state merged (the CLI, which names its own accounts in errors). */
-export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret: string, o: Options): Promise<State> {
+export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret: string, o: Options, stateKey: string = STATE_KEY): Promise<State> {
   const t0 = Date.now();
   const st: Deployment = "users" in st0 ? st0 : mergeDeployment(st0);
   const guard = st.contracts.guard!;
@@ -121,7 +161,7 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
   const namer = new ErrorNamer(st);
 
   budget.take(); // KV read
-  const s = adopt(await kv.get(STATE_KEY, "json"), { guard, keeper: me, pool, network: st.network.passphrase });
+  const s = adopt(await kv.get(stateKey, "json"), { guard, keeper: me, pool, network: st.network.passphrase });
   const before = { accounts: Object.keys(s.accounts).length, rescues: Object.keys(s.rescues).length };
   let changed = false;
   let latestLedger = 0;
@@ -266,7 +306,7 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
       changed = true;
     };
     let deferNow = new Set<string>();
-    if (due.length) {
+    if (due.length && o.deferToLock !== false) {
       budget.take();
       const lock = await lockStatus(chain, st, me);
       const d = lockDeferral(s, due, !!lock && lock.holder !== me, Date.now(), LOCK_DEFER_MS);
@@ -357,7 +397,7 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
   const age = s.writtenAt ? (Date.now() - Date.parse(s.writtenAt)) / 1000 : Infinity;
   if (changed || age >= o.writeMinIntervalS) {
     s.writtenAt = new Date().toISOString();
-    await kv.put(STATE_KEY, JSON.stringify(s));
+    await kv.put(stateKey, JSON.stringify(s));
     o.log(`state written (${budget.used + 1} subrequests this run)`);
   } else {
     o.log(`state not written: last write ${age.toFixed(0)} s ago, under ${o.writeMinIntervalS} s (${budget.used} subrequests this run)`);

@@ -16,7 +16,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Keypair } from "@stellar/stellar-sdk";
-import { type KV, runOnce } from "../../packages/core/src/keeper-run.ts";
+import { type KV, poolViews, runAll } from "../../packages/core/src/keeper-run.ts";
 import { ensureFreshPrices } from "../../scripts/lib/demo.ts";
 import { accountExists, explain, loadKey, loadState, log, ROOT, server } from "../../scripts/lib/net.ts";
 
@@ -55,9 +55,10 @@ async function main(): Promise<void> {
     log,
   };
   const run = async () => {
-    const s = await runOnce(loadState() ?? st, fileKv, kp.secret(), opts);
-    const x = s.status;
-    log(`watching ${x.watched} (checked ${x.checked}), ${x.belowTrigger} under the trigger, ${x.rescuesDone} rescues by this keeper so far${x.lastRunOk ? "" : `; error: ${x.lastError?.message}`}`);
+    for (const { view, state: s } of await runAll(poolViews(loadState() ?? st), fileKv, kp.secret(), opts)) {
+      const x = s.status;
+      log(`[${view.name}] watching ${x.watched} (checked ${x.checked}), ${x.belowTrigger} under the trigger, ${x.rescuesDone} rescues by this keeper so far${x.lastRunOk ? "" : `; error: ${x.lastError?.message}`}`);
+    }
   };
   if (once) return run();
 

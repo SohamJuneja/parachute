@@ -132,3 +132,25 @@ test("lock deferral: wait for the lock holder, at most the cap, and reset when t
   d = lockDeferral(s, ["A"], true, cap + 2, cap); // a new lock starts a new wait
   assert.deepEqual(d, { defer: ["A"], first: ["A"] });
 });
+
+test("pool views: the demo pool and Blend TestnetV2, each seen as the deployment", async () => {
+  const { poolViews } = await import("./keeper-run.ts");
+  const { readFileSync } = await import("node:fs");
+  const json = JSON.parse(readFileSync(new URL("../../../deployments/testnet.json", import.meta.url), "utf8"));
+  const views = poolViews(json);
+  assert.equal(views.length, 2);
+  const [demo, blend] = views;
+  assert.equal(demo!.st.contracts.guard, json.contracts.guard);
+  assert.equal(demo!.deferToLock, true);
+  const b = json.blendTestnetPool;
+  assert.equal(blend!.st.contracts.guard, b.guard);
+  assert.equal(blend!.st.contracts.pool, b.pool);
+  assert.equal(blend!.st.contracts.rescue_delegate, b.rescue_delegate);
+  assert.equal(blend!.st.contracts.demo_oracle, b.oracle);
+  assert.equal(blend!.st.assets.pusd!.sac, b.assets.USDC);
+  assert.equal(blend!.st.assets.pusd!.issuer, b.usdcIssuer);
+  assert.equal(blend!.st.assets.xlm!.sac, b.assets.XLM);
+  assert.equal(blend!.deferToLock, false);
+  // The demo view is untouched by the second one.
+  assert.equal(demo!.st.assets.pusd!.sac, json.assets.pusd.sac);
+});

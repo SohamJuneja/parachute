@@ -40,4 +40,4 @@ List prices for italynorth from the Azure Retail Prices API (https://prices.azur
 | OS disk, Standard SSD 30 GiB (billed as E4, 32 GiB) | $2.40 a month, plus $0.002 per 10,000 operations | about $2.50 from the credit |
 | Data out | $0.083 a GB after any free amount | under $1 (the keeper sends small RPC requests; an estimate, not measured yet) |
 
-About $6 to $7 a month in total, from the $100 credit. The pages read did not state free amounts for disks, public IPs or data out for students, so these rows assume none.
+About $6 to $7 a month in total, from the $100 credit. Checked on 2026-12-24 for free amounts of managed disks (such as P6 64 GiB SSD) and public IP hours: the Students page lists only the B1s hours among compute and network items, the free services page's list does not render outside the portal, and Microsoft documents no CLI or API for the portal's Free services blade (https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/check-free-service-usage). So these rows assume no free disk or IP, and use the cheapest disk that fits. The portal's Free services blade shows the real meters once the VM runs.

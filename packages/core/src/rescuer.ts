@@ -102,8 +102,8 @@ export class Keeper {
       await this.pusdBalance(this.me);
       return undefined;
     } catch {
-      const r = await classic(this.chain, this.kp, [Operation.changeTrust({ asset: pusd })], "keeper PUSD trustline");
-      this.chain.log(`keeper PUSD trustline created: ${txLink(this.chain, r.hash)}`);
+      const r = await classic(this.chain, this.kp, [Operation.changeTrust({ asset: pusd })], `keeper ${pusd.code} trustline`);
+      this.chain.log(`keeper ${pusd.code} trustline created: ${txLink(this.chain, r.hash)}`);
       return r;
     }
   }

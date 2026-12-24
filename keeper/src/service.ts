@@ -1,17 +1,19 @@
 // npm run keeper:service: the public keeper as a long-running service
 // (deploy/azure/ runs it under systemd).
 //
-//   - The same run as npm run keeper -- --watch (packages/core/src/keeper-run.ts):
-//     discover every account registered with the guard from pool and guard
-//     events, health-check them, rescue any under its trigger when the fee is
-//     worth it (packages/core/src/economics.ts). One run per new ledger.
+//   - The same run as npm run keeper -- --watch (packages/core/src/keeper-run.ts),
+//     for both guards in deployments/testnet.json (the demo pool's and
+//     blendTestnetPool's, poolViews): discover every account registered with
+//     the guard from pool and guard events, health-check them, rescue any
+//     under its trigger when the fee is worth it (packages/core/src/economics.ts).
+//     One run per new ledger.
 //   - State lives in memory only. After a restart discovery rebuilds it from
 //     chain data: the event scan starts again at the guard's deploy ledger
 //     (or the oldest ledger the RPC still keeps, getHealth oldestLedger) and
 //     each candidate is confirmed against the guard's storage.
 //   - Heartbeat every 2 minutes: a 1-stroop XLM payment to itself with the
-//     text memo "parachute: watching N" (packages/core/src/heartbeat.ts). The
-//     status badge reads it from Horizon.
+//     text memo "parachute: watching N" (packages/core/src/heartbeat.ts), N
+//     counted over both guards. The status badge reads it from Horizon.
 //   - Keeps the demo oracle's prices fresh (re-stamps when older than an hour
 //     and the oracle is unlocked), as the CLI keeper does.
 //   - Logs one JSON object per line on stdout (journald keeps them).
@@ -23,8 +25,7 @@
 
 import { BASE_FEE, Keypair, Memo, Operation, Asset, TransactionBuilder } from "@stellar/stellar-sdk";
 import * as core from "../../packages/core/src/index.ts";
-import { type KV, runOnce } from "../../packages/core/src/keeper-run.ts";
-import type { State } from "../../packages/core/src/keeper-state.ts";
+import { type KV, poolViews, runAll } from "../../packages/core/src/keeper-run.ts";
 import { loadState } from "../../scripts/lib/net.ts";
 
 const RPC_URL = process.env.STELLAR_RPC_URL ?? "https://soroban-testnet.stellar.org";
@@ -80,7 +81,8 @@ async function main(): Promise<void> {
     warn: (m) => emit("warn", `retrying: ${m}`),
   });
   if (!(await core.accountExists(chain, me))) fatal(`keeper ${me} is not funded`, { friendbot: `https://friendbot.stellar.org/?addr=${me}` });
-  emit("info", "start", { keeper: me, guard: deployment.contracts.guard, pool: deployment.contracts.pool, rpc: RPC_URL, runId: deployment.runId });
+  const views = poolViews(deployment);
+  emit("info", "start", { keeper: me, guards: views.map((v) => ({ name: v.name, guard: v.st.contracts.guard, pool: v.st.contracts.pool })), rpc: RPC_URL, runId: deployment.runId });
 
   const kv = memoryKv();
   const opts = { subrequestBudget: Number(process.env.SUBREQUEST_BUDGET ?? "10000"), writeMinIntervalS: 0, log: (m: string) => emit("info", m) };
@@ -93,25 +95,34 @@ async function main(): Promise<void> {
   const seen = new Set<string>();
 
   const run = async (ledger: number): Promise<void> => {
-    const s: State = await runOnce(deployment, kv, kp.secret(), opts);
-    const x = s.status;
-    watching = x.watched;
-    for (const r of Object.values(s.rescues)) {
-      if (seen.has(r.hash)) continue;
-      seen.add(r.hash);
-      // Rescues by this keeper found in guard events after a restart are history, not new.
-      if (r.source === "submit") {
-        emit("info", "rescue", { account: r.account, hash: r.hash, tx: core.txLink(chain, r.hash), repaid: r.amount, fee: r.fee, hfBefore: r.hfBefore, hfAfter: r.hfAfter });
+    const results = await runAll(views, kv, kp.secret(), opts);
+    let ok = true;
+    const errors: string[] = [];
+    watching = 0;
+    for (const { view, state: s } of results) {
+      const x = s.status;
+      watching += x.watched;
+      for (const r of Object.values(s.rescues)) {
+        if (seen.has(r.hash)) continue;
+        seen.add(r.hash);
+        // Rescues by this keeper found in guard events after a restart are history, not new.
+        if (r.source === "submit") {
+          emit("info", "rescue", { pool: view.name, guard: view.st.contracts.guard, account: r.account, hash: r.hash, tx: core.txLink(chain, r.hash), repaid: r.amount, fee: r.fee, hfBefore: r.hfBefore, hfAfter: r.hfAfter });
+        }
       }
+      if (!x.lastRunOk) {
+        ok = false;
+        errors.push(`${view.name}: ${x.lastError?.message}`);
+      }
+      emit("info", "run", { pool: view.name, ledger, ok: x.lastRunOk, watched: x.watched, checked: x.checked, candidates: x.candidates, belowTrigger: x.belowTrigger, rescues: x.rescuesDone, feesEarned: x.feesEarned, ms: x.durationMs });
     }
-    if (x.lastRunOk) {
+    if (ok) {
       runFailures = 0;
     } else {
       runFailures++;
-      emit("warn", "run failed", { ledger, failuresInARow: runFailures, error: x.lastError?.message });
-      if (runFailures >= FATAL_RUN_FAILURES) fatal(`${runFailures} runs in a row failed`, { error: x.lastError?.message });
+      emit("warn", "run failed", { ledger, failuresInARow: runFailures, errors });
+      if (runFailures >= FATAL_RUN_FAILURES) fatal(`${runFailures} runs in a row failed`, { errors });
     }
-    emit("info", "run", { ledger, ok: x.lastRunOk, watched: x.watched, checked: x.checked, candidates: x.candidates, belowTrigger: x.belowTrigger, rescues: x.rescuesDone, feesEarned: x.feesEarned, ms: x.durationMs });
   };
 
   const heartbeat = async (): Promise<void> => {
