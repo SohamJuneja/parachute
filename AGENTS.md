@@ -1,6 +1,6 @@
 # Notes for coding agents
 
-Start here: `npm ci` then `npm run demo`. Node 22.12 or newer. No keys or env vars are needed; the demo makes testnet keys and funds them with friendbot.
+Start here: `npm ci` then `npm run demo`. Node 22.18 or newer. No keys or env vars are needed; the demo makes testnet keys and funds them with friendbot.
 
 ## Layout
 

@@ -3,7 +3,7 @@
 **Blend liquidates you at the bottom. Parachute repays a little, early, from your own reserve. Anyone can pull the cord, but only when the chain says you are falling.**
 
 Live demo: https://sohamjuneja.github.io/parachute/ (no wallet, no setup, about 2.5 minutes)
-Protect a loan of your own: https://sohamjuneja.github.io/parachute/#/protect
+Protect a loan of your own: https://sohamjuneja.github.io/parachute/protect/
 
 Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 
@@ -17,7 +17,7 @@ This is not rare. We pulled every user-liquidation auction ever filled on Blend 
 
 | | All fills | Feb 2026 crash window |
 |---|---|---|
-| Liquidation fills | 449 (331 auctions, 13 pools, May 2025 to Dec 2026) | 53 |
+| Liquidation fills | 449 fills from 331 auctions in 6 pools (13 pools scanned), May 2025 to Dec 2026 | 53 |
 | Median ledgers a liquidator waited (k) | 182 | 218 |
 | Filled at the full discount or later (k >= 200) | 19.2% | 62.3% |
 | Median borrower discount, % of the debt repaid | 2.9% (excluding the crash window) | 7.9% |
@@ -59,7 +59,7 @@ Three contracts, plus the Blend v2.0.0 pool, unmodified.
 - `pool.submit(from = you, spender = you, to = you, [Repay of your debt asset])`, optionally with `DeleteLiquidationAuction` in the same submit, up to the amount the guard armed
 - one transfer of the armed fee from you to the named keeper
 
-Each approval is usable once, in the same transaction the guard armed it. The `from == spender == to` check matters: if a hostile account tried to be the spender, Blend would demand both accounts' authorization, and the delegate refuses any context where they differ. There is a test for exactly that attack.
+Each approval is usable once and only in the ledger the guard armed it; in practice it is armed and used inside one rescue transaction. The `from == spender == to` check matters: if a hostile account tried to be the spender, Blend would demand both accounts' authorization, and the delegate refuses any context where they differ. There is a test for exactly that attack.
 
 **3. The guard** ([contracts/guard](contracts/guard)). `rescue(account, keeper, amount, fee)` reads your positions and the pool's oracle on-chain, before the pool is on the call stack, and computes your health factor with a Rust mirror of Blend's own math. We checked it against Blend to the stroop: a borrow our mirror puts one stroop under HF 1.0000100 is exactly the borrow Blend rejects. The guard refuses unless:
 
@@ -81,7 +81,7 @@ Then it arms the delegate, calls Blend, and checks the result. HF must end highe
 
 ## How to run
 
-Requirements: Node 22.12 or newer. No API keys, no wallet, no accounts. Everything uses fresh testnet keys funded by friendbot.
+Requirements: Node 22.18 or newer. No API keys, no wallet, no accounts. Everything uses fresh testnet keys funded by friendbot.
 
 ```
 git clone https://github.com/SohamJuneja/parachute.git
@@ -102,7 +102,7 @@ npm run demo
 | `npm run drill:auction` | Rescue a loan during a live liquidation auction |
 | `npm run measure:rescue` | Simulate both rescue types and print resources against network limits |
 | `npm run web:dev` | The web app locally |
-| `npm run setup:testnet -- --fresh` | Deploy the whole stack yourself (about 4 minutes) |
+| `npm run setup:testnet -- --fresh` | Deploy the whole stack yourself: about 7 minutes on a fresh clone (about 4 of them on-chain) |
 | `npm test`, `cargo test` | Unit, integration and property tests |
 | `npm run verify:wasm` | Rebuild every contract and compare it with what is deployed |
 
@@ -154,11 +154,11 @@ Not real, on purpose:
 
 - **A keeper cannot steal.** The only things your account will authorize through the delegate are a repay of your own debt into your own position and one capped fee. A refund from an over-repay goes back to your account.
 - **A keeper cannot act early.** The guard reads your HF on-chain before arming anything.
-- **Manipulating the oracle to farm fees does not pay.** The guard uses the same oracle the pool liquidates on, deliberately: if Blend would treat that price as real, a rescue is the right response. A rescue only repays your own debt, and the fee is capped at 2% of the amount, far below the cost of moving a price.
+- **Manipulating the oracle to farm fees does not pay.** The guard is deployed with the pool's own oracle, and verify:wasm checks they match, deliberately: if Blend would treat that price as real, a rescue is the right response. A rescue only repays your own debt, and the fee is capped at 2% of the amount, far below the cost of moving a price.
 - **Pause** stops every rescue until you resume.
 - Error codes are listed in [packages/core/src/errors.ts](packages/core/src/errors.ts) and decoded by name everywhere.
 
-Measured on testnet (simulation): a normal rescue uses 15,959,871 CPU instructions (4.0% of the limit) and 26 footprint entries. A rescue during an auction uses 18,640,588 (4.7%).
+Measured on testnet (simulation): a normal rescue uses about 16 million CPU instructions (4.0% of the limit) and 26 footprint entries. A rescue during an auction uses about 18.6 million (4.7%).
 
 ## Testnet deployment
 
@@ -208,4 +208,4 @@ To check that the deployed code is this code: `npm run verify:wasm`.
 | `vendor/blend/` | Blend v2.0.0 release wasm and sources |
 | `deployments/`, `docs/` | Addresses, evidence and screenshots |
 
-Built during Stellar Hacks: Full Orbit (December 2026) by Soham Juneja. Every line in this repo was written during the submission period, with Claude Code as a pair. MIT license. Not affiliated with the Stellar Development Foundation or Script3.
+Built during Stellar Hacks: Full Orbit (December 2026) by Soham Juneja. Every line of Parachute's own code was written during the submission period, with Claude Code as a pair. Parachute's code is MIT. vendor/blend holds Script3's unmodified Blend v2.0.0 release wasm under its own license (see vendor/blend/SOURCES.md). Not affiliated with the Stellar Development Foundation or Script3.
