@@ -72,6 +72,8 @@ export type State = {
   rotation: number;
   trustline: boolean;
   rescues: Record<string, RescueRec>;
+  /** account -> ms when the keeper first deferred it to the demo oracle's lock holder */
+  deferred?: Record<string, number>;
   writtenAt: string | null;
   status: Status;
 };
@@ -135,6 +137,31 @@ export function applyRegistrations(s: State, found: Record<string, Omit<AccountC
   for (const [a, seen] of Object.entries(s.candidates)) {
     if (latestLedger - seen > CANDIDATE_KEEP_LEDGERS) delete s.candidates[a];
   }
+}
+
+/**
+ * While another address holds the demo oracle's lock, a scripted run (npm run
+ * demo, the web demo, drill:auction) owns the price moves and rescues its own
+ * loans: the public keeper waits, at most `capMs` per account, then rescues
+ * anyway (a stuck run). `due`: accounts under their trigger this run.
+ * Returns the accounts to defer now and the ones deferred for the first time.
+ * Accounts no longer due, or every account once the lock is free, are cleared.
+ */
+export function lockDeferral(s: State, due: readonly string[], lockedByOther: boolean, nowMs: number, capMs: number): { defer: string[]; first: string[] } {
+  const prev = s.deferred ?? {};
+  const next: Record<string, number> = {};
+  const defer: string[] = [];
+  const first: string[] = [];
+  if (lockedByOther) {
+    for (const a of due) {
+      const since = prev[a] ?? nowMs;
+      next[a] = since;
+      if (prev[a] === undefined) first.push(a);
+      if (nowMs - since < capMs) defer.push(a);
+    }
+  }
+  s.deferred = next;
+  return { defer, first };
 }
 
 /** Records a rescue by tx hash; a submit record and an event record of the same tx merge. */

@@ -13,6 +13,7 @@ import {
   totals,
   healthWindow,
   infraAddresses,
+  lockDeferral,
   cursorLedger,
   scanDone,
   type RescueRec,
@@ -113,4 +114,21 @@ test("event scan stops at the tip or on an unchanged cursor, not on a quiet wind
   assert.equal(scanDone({ ...page, moved: true, events: 1000, cursor: `${(6407302n << 32n).toString().padStart(19, "0")}-1` }), false);
   // unchanged cursor: done, whatever it says
   assert.equal(scanDone({ ...page, moved: false, events: 0, cursor: "x" }), true);
+});
+
+test("lock deferral: wait for the lock holder, at most the cap, and reset when the lock is free", () => {
+  const s = freshState({ guard: "G", keeper: "K", pool: "P", network: "N" });
+  const cap = 30 * 60_000;
+  let d = lockDeferral(s, ["A", "B"], true, 0, cap);
+  assert.deepEqual(d, { defer: ["A", "B"], first: ["A", "B"] });
+  d = lockDeferral(s, ["A", "B"], true, 60_000, cap);
+  assert.deepEqual(d, { defer: ["A", "B"], first: [] }); // logged once
+  d = lockDeferral(s, ["A"], true, cap, cap); // B was rescued by the lock holder; A hit the cap
+  assert.deepEqual(d, { defer: [], first: [] });
+  assert.deepEqual(Object.keys(s.deferred!), ["A"]);
+  d = lockDeferral(s, ["A"], false, cap + 1, cap); // lock free: rescue now, forget the timer
+  assert.deepEqual(d, { defer: [], first: [] });
+  assert.deepEqual(s.deferred, {});
+  d = lockDeferral(s, ["A"], true, cap + 2, cap); // a new lock starts a new wait
+  assert.deepEqual(d, { defer: ["A"], first: ["A"] });
 });

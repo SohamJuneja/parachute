@@ -1,0 +1,95 @@
+#cloud-config
+# Public keeper VM (deploy/azure/create.sh fills in __REPO__ and __BRANCH__).
+# No secret here: set-secret.sh writes /etc/parachute/keeper.env later through
+# az vm run-command. Until that file exists the unit does not start
+# (ConditionPathExists).
+
+package_update: true
+packages:
+  - git
+  - ca-certificates
+  - curl
+  - xz-utils
+
+write_files:
+  - path: /etc/systemd/system/parachute-keeper.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Parachute public keeper (npm run keeper:service)
+      Wants=network-online.target
+      After=network-online.target
+      ConditionPathExists=/etc/parachute/keeper.env
+      StartLimitIntervalSec=0
+
+      [Service]
+      User=parachute
+      Group=parachute
+      WorkingDirectory=/opt/parachute
+      # Read by systemd as root; the file is root-only (0600).
+      EnvironmentFile=/etc/parachute/keeper.env
+      ExecStart=/usr/local/bin/node keeper/src/service.ts
+      Restart=always
+      RestartSec=15
+      NoNewPrivileges=yes
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      PrivateDevices=yes
+      ProtectKernelTunables=yes
+      ProtectKernelModules=yes
+      ProtectControlGroups=yes
+      RestrictSUIDSGID=yes
+      LockPersonality=yes
+      MemoryMax=700M
+
+      [Install]
+      WantedBy=multi-user.target
+
+  - path: /usr/local/sbin/parachute-install
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Node 22 from nodejs.org (checked against SHASUMS256.txt), the repo, npm ci.
+      set -euo pipefail
+      REPO="$1"
+      BRANCH="$2"
+
+      # 1 GiB of RAM is tight for npm ci: add 2 GiB of swap once.
+      if ! swapon --show | grep -q /swapfile; then
+        fallocate -l 2G /swapfile
+        chmod 600 /swapfile
+        mkswap /swapfile
+        swapon /swapfile
+        echo "/swapfile none swap sw 0 0" >> /etc/fstab
+      fi
+
+      if ! /usr/local/bin/node --version 2>/dev/null | grep -q '^v22\.'; then
+        base=https://nodejs.org/dist/latest-v22.x
+        work=$(mktemp -d)
+        cd "$work"
+        curl -fsSLO "$base/SHASUMS256.txt"
+        f=$(grep -o 'node-v22\.[0-9.]*-linux-x64\.tar\.xz' SHASUMS256.txt | head -1)
+        curl -fsSLO "$base/$f"
+        grep " $f\$" SHASUMS256.txt | sha256sum -c -
+        tar -xJf "$f" -C /usr/local --strip-components=1 --no-same-owner --exclude='*/CHANGELOG.md' --exclude='*/README.md' --exclude='*/LICENSE'
+        cd /
+      fi
+      /usr/local/bin/node --version
+
+      id parachute >/dev/null 2>&1 || useradd --system --create-home --home-dir /var/lib/parachute --shell /usr/sbin/nologin parachute
+      if [ ! -d /opt/parachute/.git ]; then
+        install -d -o parachute -g parachute /opt/parachute
+        sudo -u parachute -H git clone --branch "$BRANCH" "$REPO" /opt/parachute
+      fi
+      cd /opt/parachute
+      sudo -u parachute -H env PATH=/usr/local/bin:/usr/bin:/bin npm ci --no-audit --no-fund
+      systemctl daemon-reload
+      systemctl enable parachute-keeper.service
+      echo "parachute-install: done at $(sudo -u parachute git rev-parse --short HEAD) on $BRANCH"
+
+runcmd:
+  # No inbound ports are open (the NSG has no allow rule); manage the VM with
+  # az vm run-command. sshd is not needed at all.
+  - [systemctl, disable, --now, ssh.socket, ssh.service]
+  - [/usr/local/sbin/parachute-install, "__REPO__", "__BRANCH__"]

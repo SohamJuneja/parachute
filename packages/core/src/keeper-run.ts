@@ -23,6 +23,7 @@ import { fmt7, makeChain, sv } from "./chain.ts";
 import { type Deployment, mergeDeployment, type StaticDeployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors } from "./errors.ts";
 import { NotWorthIt } from "./economics.ts";
+import { lockStatus } from "./oracle-lock.ts";
 import { Keeper, type Prepared } from "./rescuer.ts";
 import {
   addCandidates,
@@ -36,6 +37,7 @@ import {
   totals,
   healthWindow,
   infraAddresses,
+  lockDeferral,
   scanDone,
 } from "./keeper-state.ts";
 
@@ -58,6 +60,8 @@ const MAX_EVENT_PAGES = 4;
 const LEDGER_KEYS_PER_CALL = 200;
 /** Subrequests held back for one rescue: paused read, quote, getAccount, 2 simulations, 2 prices, send, about 6 polls, status reads. */
 const RESCUE_RESERVE = 16;
+/** Longest the keeper waits for the demo oracle's lock holder to rescue its own loan (lockDeferral). */
+const LOCK_DEFER_MS = 30 * 60 * 1000;
 /** Concurrent health simulations (Workers: 6 simultaneous outgoing connections). */
 const CONCURRENCY = 6;
 
@@ -261,7 +265,20 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
       s.status.recentSkips = pushRecent(s.status.recentSkips, { at: new Date().toISOString(), account: a, reason });
       changed = true;
     };
+    let deferNow = new Set<string>();
+    if (due.length) {
+      budget.take();
+      const lock = await lockStatus(chain, st, me);
+      const d = lockDeferral(s, due, !!lock && lock.holder !== me, Date.now(), LOCK_DEFER_MS);
+      deferNow = new Set(d.defer);
+      for (const a of d.first) {
+        skip(a, `the demo oracle is locked by ${lock!.holder} (a scripted run that rescues its own loans): waiting for it, at most ${LOCK_DEFER_MS / 60_000} min`);
+      }
+    } else {
+      lockDeferral(s, due, false, Date.now(), LOCK_DEFER_MS);
+    }
     for (const a of due) {
+      if (deferNow.has(a)) continue;
       if (budget.left() < RESCUE_RESERVE) {
         o.log(`subrequest budget left ${budget.left()}: ${a} waits for the next run`);
         break;

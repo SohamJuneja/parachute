@@ -1,6 +1,6 @@
-# Public keeper (Cloudflare Worker)
+# Keeper on Cloudflare Workers (optional)
 
-The same keeper run as `npm run keeper` (`packages/core/src/keeper-run.ts`), on a cron every minute, with Workers KV as its memory. `GET /status` returns the status record (CORS open); the site's badge reads it.
+The public keeper runs on an Azure VM (`npm run keeper:service`, [deploy/azure/](../deploy/azure/README.md)). This Worker is an alternative host for the same keeper run (`packages/core/src/keeper-run.ts`), on a cron every minute, with Workers KV as its memory. `GET /status` returns the status record (CORS open). It does not send the heartbeat memo the site's badge reads; `/status` is its health signal.
 
 Every address comes from `deployments/testnet.json`, bundled when the Worker is built: after a contract redeploy, deploy the Worker again. A new guard address starts a fresh state.
 
@@ -12,11 +12,10 @@ npm ci
 npm run dev -w keeper-worker                          # http://127.0.0.1:8787
 curl "http://127.0.0.1:8787/cdn-cgi/local/scheduled"  # one cron run (local dev does not run crons by itself)
 curl http://127.0.0.1:8787/status
-node keeper-worker/scripts/drill.ts --status http://127.0.0.1:8787/status \
-  --trigger "http://127.0.0.1:8787/cdn-cgi/local/scheduled" --keys <dir with admin.json, user_owner.json>
+npm run drill:keeper -- --keeper <the Worker's public key> --trigger "http://127.0.0.1:8787/cdn-cgi/local/scheduled"
 ```
 
-`drill.ts` opens one protected account, moves the shared demo oracle to $0.245 under its lock, and waits for the keeper to rescue it. It moves real testnet prices for a minute or two, so any other protected account under its trigger at $0.245 is rescued too.
+`drill:keeper` (`scripts/drill-keeper.ts`) opens one protected account with a throwaway friendbot key, moves the shared demo oracle to $0.245, releases the oracle's lock and waits for the guard's `rescue` event naming that keeper. It moves real testnet prices for a minute or two, so any other protected account under its trigger at $0.245 is rescued too.
 
 `node keeper-worker/scripts/run-local.ts` runs the same code in Node and prints its CPU time.
 
@@ -28,7 +27,6 @@ npx wrangler secret put KEEPER_SECRET -c keeper-worker/wrangler.jsonc   # paste 
 npm run deploy -w keeper-worker
 ```
 
-Then put the Worker's `/status` URL in `deployments/public-keeper.json` (`statusUrl`) and rebuild the site.
 
 ## Limits
 
