@@ -2,7 +2,8 @@
 //
 // One real Parachute rescue on Blend's mainnet pool CBAKAZUE ("Fixed v2.1"),
 // end to end, with the key in .keys/mainnet.json (npm run mainnet:key), then
-// everything closed again. REAL MONEY with --live. --dry-run sends nothing.
+// everything closed again. REAL MONEY with --live, which also needs
+// PARACHUTE_MAINNET_LIVE=1 in the environment. --dry-run sends nothing.
 //
 // Steps (each Soroban step is simulated first and its fee printed; a classic
 // step's fee is its inclusion fee, 100 stroops an operation):
@@ -71,6 +72,14 @@ const LIVE = process.argv.includes("--live");
 const DRY = process.argv.includes("--dry-run");
 if (LIVE === DRY) {
   console.error("usage: npm run mainnet:rescue -- --dry-run | --live");
+  process.exit(2);
+}
+// Parachute ships on testnet; a live mainnet run has to be asked for twice.
+if (LIVE && process.env.PARACHUTE_MAINNET_LIVE !== "1") {
+  console.error(
+    "refusing --live: this sends real XLM on mainnet. Parachute runs on testnet for now. " +
+      "To run it anyway, set PARACHUTE_MAINNET_LIVE=1 as well (every hard stop still applies). Use --dry-run to see the plan and fees.",
+  );
   process.exit(2);
 }
 

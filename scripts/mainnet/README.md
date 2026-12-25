@@ -1,6 +1,6 @@
 # One rescue on mainnet
 
-`npm run mainnet:rescue -- --dry-run` checks everything it can and simulates what exists already. `-- --live` spends real XLM. The script is [rescue.ts](rescue.ts); its header lists every step.
+`npm run mainnet:rescue -- --dry-run` checks everything it can and simulates what exists already. `-- --live` spends real XLM and refuses to start unless `PARACHUTE_MAINNET_LIVE=1` is also set. Parachute runs on testnet for the hackathon, so nobody has run `--live`. The script is [rescue.ts](rescue.ts); its header lists every step.
 
 ## Key
 

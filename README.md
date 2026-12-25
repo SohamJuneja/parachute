@@ -210,6 +210,14 @@ On Blend's own TestnetV2 pool ([blend-utils testnet.contracts.json](https://gith
 
 To check that the deployed code is this code: `npm run verify:wasm`.
 
+## Mainnet readiness
+
+We chose testnet for the hackathon, but we checked how far mainnet is. Blend's mainnet pool "Fixed v2.1" (`CBAKAZUE`) runs wasm that is byte-identical to the Blend v2.0.0 release we test against: pool `a41fc53d`, backstop `c1f4502a`, factory `31328050`.
+
+We fetched those exact files into [vendor/blend-v2.1/](vendor/blend-v2.1/SOURCES.md), and the whole guard test suite passes against them, including the one-stroop HF boundary (`cargo test -p guard --features blend-mainnet`). Mainnet would use the same guard, delegate and account wasm as testnet (`3036a348`, `066e34ce`, `339a5547`).
+
+A dry run on mainnet simulates the three uploads at about 60.5 XLM and projects about 96 XLM in total. Almost all of that is rent for keeping the code on chain for 120 days and then extending it. Nothing was sent. Details and the script: [scripts/mainnet/README.md](scripts/mainnet/README.md).
+
 ## What comes next
 
 - Support OpenZeppelin smart accounts and passkeys as a module, so any Stellar smart wallet can offer protection without our account contract
