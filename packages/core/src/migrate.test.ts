@@ -2,7 +2,7 @@
 // (c 0.75) at $0.30 and PUSD (l 0.95) at $1, fresh rates (setup-testnet.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CannotMigrate, MAX_MIGRATE_STEPS, MIGRATE_FLOOR, type MigrateBook, planMigrateTx, planMigration, stepsFor } from "./migrate.ts";
+import { CannotMigrate, MAX_MIGRATE_STEPS, MIGRATE_FLOOR, type MigrateBook, type MigrateTx, migrateDust, planMigrateTx, planMigration, stepsFor } from "./migrate.ts";
 import { hfFrom, type LoanMarket } from "./protect.ts";
 
 const S7 = 10_000_000n;
@@ -17,22 +17,37 @@ test("steps about f / (H - f)", () => {
   assert.equal(stepsFor(MIGRATE_FLOOR), Infinity);
 });
 
-test("HF 1.2 moves in one transaction of 6 steps", () => {
+/** Every migrate call withdraws explicit amounts (never "all"), and only a final wallet-only collect takes the dust. */
+function explicitThenCollect(txs: MigrateTx[]): void {
+  const last = txs.at(-1)!;
+  assert.equal(last.kind, "collect");
+  assert.equal(last.end.wc + last.end.wd, 0n);
+  for (const t of txs.slice(0, -1)) {
+    assert.equal(t.kind, "migrate");
+    assert.ok(t.last !== null && t.last > 0n, "an explicit last withdrawal");
+  }
+  const closing = txs.at(-2)!;
+  assert.equal(closing.end.wd, 0n);
+  assert.ok(closing.end.wc > 0n && closing.end.wc <= migrateDust(10_000n * S7), `dust ${closing.end.wc}`);
+}
+
+test("HF 1.2 moves in one transaction of 6 steps, then collects the dust", () => {
   const txs = planMigration(book(1.2), 0n, m);
-  assert.equal(txs.length, 1);
-  assert.equal(txs[0]!.steps.length, 6);
-  assert.equal(txs[0]!.last, null);
-  assert.equal(txs[0]!.end.wc, 0n);
+  assert.deepEqual(txs.map((t) => [t.kind, t.steps.length]), [["migrate", 6], ["collect", 0]]);
+  explicitThenCollect(txs);
   assert.equal(txs[0]!.end.wd, 0n);
-  assert.equal(txs[0]!.end.ac, 10_000n * S7);
+  assert.equal(txs[0]!.end.ac + txs[0]!.end.wc, 10_000n * S7);
+  assert.equal(txs[0]!.minHf, 0n, "the closing call checks the account against the floor");
+  assert.ok(txs[0]!.accountHfAfter >= MIGRATE_FLOOR);
 });
 
 test("HF 1.05 splits into 4 transactions, both loans near 1.05 between them", () => {
   const b = book(1.05);
   const combined = hfFrom(b.wc, b.wd, m);
   const txs = planMigration(b, 0n, m);
-  assert.deepEqual(txs.map((t) => t.steps.length), [8, 8, 8, 2]);
-  for (const t of txs.slice(0, -1)) {
+  assert.deepEqual(txs.map((t) => t.steps.length), [8, 8, 8, 2, 0]);
+  explicitThenCollect(txs);
+  for (const t of txs.slice(0, -2)) {
     assert.ok(t.steps.length <= MAX_MIGRATE_STEPS);
     assert.ok(t.walletHfAfter >= MIGRATE_FLOOR && t.accountHfAfter >= MIGRATE_FLOOR);
     assert.ok(t.walletHfAfter >= t.minHf && t.accountHfAfter >= t.minHf, "the migrator's end check passes");
@@ -40,18 +55,25 @@ test("HF 1.05 splits into 4 transactions, both loans near 1.05 between them", ()
   }
   const end = txs.at(-1)!.end;
   assert.equal(end.wc + end.wd, 0n);
-  assert.equal(end.ac, b.wc);
+  assert.equal(end.ac, b.wc - txs.at(-2)!.end.wc, "the account holds all but the collected dust");
   assert.ok(end.ad >= b.wd && end.ad - b.wd < S7, "the account owes the debt plus the borrow margins");
 });
 
 test("a wallet holding the debt moves in one pass", () => {
   const b = book(1.05);
   const txs = planMigration(b, b.wd * 2n, m);
-  assert.equal(txs.length, 1);
-  assert.equal(txs[0]!.steps.length, 0);
+  assert.deepEqual(txs.map((t) => [t.kind, t.steps.length]), [["migrate", 0], ["collect", 0]]);
+  explicitThenCollect(txs);
   assert.ok(txs[0]!.ownRepay > b.wd);
   // holding a little less than the debt plus margin is the step plan
-  assert.equal(planMigration(b, b.wd, m).length, 4);
+  assert.equal(planMigration(b, b.wd, m).length, 5);
+});
+
+test("collateral with no debt moves explicitly; a dust-only wallet just collects", () => {
+  const txs = planMigration({ wc: 500n * S7, wd: 0n, ac: 0n, ad: 0n }, 0n, m);
+  assert.deepEqual(txs.map((t) => t.kind), ["migrate", "collect"]);
+  assert.equal(txs[0]!.last, 500n * S7 - migrateDust(500n * S7));
+  assert.deepEqual(planMigration({ wc: 345n, wd: 0n, ac: 9n, ad: 9n }, 0n, m).map((t) => t.kind), ["collect"]);
 });
 
 test("a wallet at or under the floor is refused", () => {

@@ -23,10 +23,23 @@
 //
 // Every transaction is planned from fresh chain state (nextMigrateTx), so a
 // price move or a rescue between transactions is taken into account.
+//
+// No amount the account authorizes may depend on the ledger the transaction
+// lands in. The account's auth entry is recorded in simulation with exact
+// arguments, and its last call is SupplyCollateral of what the wallet just
+// withdrew. A "withdraw everything" (last_withdraw None, Blend caps i64::MAX at
+// the position, actions.rs:371-376) withdraws the position at the landing
+// ledger, which grows with the collateral's b_rate wherever it is borrowed, so
+// the transfer no longer matches its authorization and the host refuses it
+// (seen on Blend TestnetV2, 2026-12-26). So the closing transaction withdraws
+// an explicit amount, a few stroops under the position (DUST), and one
+// wallet-only transaction, submit(wallet, wallet, wallet, [withdraw all]), then
+// collects that dust to the wallet. Its only authorization is the wallet's own,
+// with fixed arguments.
 
 import { Operation, type xdr } from "@stellar/stellar-sdk";
 import { mulCeil, mulFloor, SCALAR_12, SCALAR_7 } from "./auction.ts";
-import { type Chain, fmt7, prepareOp, sv, view } from "./chain.ts";
+import { type Chain, fmt7, prepareOp, REQ, request, sv, view } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { HF_NO_DEBT } from "./market.ts";
 import { fmtAmount, fmtHf, hfFrom, type LoanMarket, type Plan, readMarketView, short } from "./protect.ts";
@@ -44,13 +57,17 @@ export const MIGRATE_END_SLACK_BPS = 50n;
  * for the account's new pool entries, so it is simulated instead.
  */
 export const LATER_TX_FEE = { base: 40_700n, perStep: 14_900n } as const;
+/** Declared fee of the dust collect (one pool.submit, no migrator), rounded up. */
+export const COLLECT_FEE = 40_000n;
 
 export type MigrateStep = { withdraw: bigint; borrow: bigint };
 /** Underlying amounts: wallet collateral / debt, account collateral / debt. */
 export type MigrateBook = { wc: bigint; wd: bigint; ac: bigint; ad: bigint };
 export type MigrateTx = {
+  /** "collect": the wallet withdraws the dust a closing transaction left, to itself (no migrator call) */
+  kind: "migrate" | "collect";
   steps: MigrateStep[];
-  /** null: this transaction moves the rest (a full move) */
+  /** the last withdrawal; null only for a collect */
   last: bigint | null;
   ownRepay: bigint;
   minHf: bigint;
@@ -75,6 +92,10 @@ function minColl(debt: bigint, hf: bigint, m: LoanMarket): bigint {
 const shave = (v: bigint): bigint => v - v / 1000n - 1n;
 /** Interest margin on the last borrow; Blend refunds the excess to the account. */
 export const borrowMargin = (debt: bigint): bigint => debt / 10_000n + 100n;
+/** What a closing transaction leaves in the wallet: under the position at any later ledger (b_rate only grows), above b-token rounding. */
+export const migrateDust = (coll: bigint): bigint => coll / 1_000_000n + 100n;
+/** Wallet collateral with no debt at or under this is collected to the wallet instead of moved (1 XLM). */
+export const COLLECT_MAX = 10_000_000n;
 
 export class CannotMigrate extends Error {}
 
@@ -86,7 +107,8 @@ export function planMigrateTx(book: MigrateBook, ownRepay: bigint, m: LoanMarket
   let { wc, wd, ac, ad } = book;
   if (wd <= 0n && wc <= 0n) throw new CannotMigrate("the wallet has no loan on this pool");
   const combined = hfFrom(wc + ac, wd + ad, m);
-  const done = (steps: MigrateStep[], last: bigint | null, minHf: bigint): MigrateTx => ({
+  const done = (steps: MigrateStep[], last: bigint | null, minHf: bigint, kind: MigrateTx["kind"] = "migrate"): MigrateTx => ({
+    kind,
     steps,
     last,
     ownRepay,
@@ -97,16 +119,22 @@ export function planMigrateTx(book: MigrateBook, ownRepay: bigint, m: LoanMarket
   });
   if (ownRepay > 0n) {
     if (ownRepay < wd + borrowMargin(wd) - 100n) throw new CannotMigrate("own repay below the debt: use the step plan");
-    ac += wc;
+    const last = wc - migrateDust(wc);
+    ac += last;
     ad += ownRepay; // the account borrows ownRepay back to the wallet; the repay above the debt came back to it
-    wc = 0n;
+    wc -= last;
     wd = 0n;
-    return done([], null, 0n);
+    return done([], last, 0n);
   }
   if (wd === 0n) {
-    ac += wc;
-    wc = 0n;
-    return done([], null, 0n);
+    if (wc <= COLLECT_MAX) {
+      wc = 0n;
+      return done([], null, 0n, "collect");
+    }
+    const last = wc - migrateDust(wc);
+    ac += last;
+    wc -= last;
+    return done([], last, 0n);
   }
   if (hfFrom(wc, wd, m) <= floor) throw new CannotMigrate(`the wallet's HF ${fmtHf(hfFrom(wc, wd, m))} is at or under the floor ${fmtHf(floor)}: repay some debt first`);
   const steps: MigrateStep[] = [];
@@ -121,10 +149,11 @@ export function planMigrateTx(book: MigrateBook, ownRepay: bigint, m: LoanMarket
       y = wd + borrowMargin(wd);
       steps.push({ withdraw: x, borrow: y });
       ad += y;
-      ac += wc;
-      wc = 0n;
       wd = 0n;
-      return done(steps, null, 0n);
+      const last = wc - migrateDust(wc);
+      ac += last;
+      wc -= last;
+      return done(steps, last, 0n);
     }
     steps.push({ withdraw: x, borrow: y });
     ad += y;
@@ -144,7 +173,7 @@ export function planMigration(book: MigrateBook, walletDebtHeld: bigint, m: Loan
   for (let n = 0; n < 20; n++) {
     const t = planMigrateTx(b, n === 0 ? own : 0n, m);
     out.push(t);
-    if (t.last === null) return out;
+    if (t.end.wc === 0n && t.end.wd === 0n) return out;
     b = t.end;
   }
   throw new CannotMigrate("more than 20 transactions");
@@ -219,6 +248,11 @@ export async function readMigrateState(c: Chain, st: Deployment, wallet: string,
 
 /** The migrator.migrate call for one planned transaction. */
 export function migrateOp(st: Deployment, wallet: string, account: string, t: MigrateTx): xdr.Operation {
+  if (t.kind === "collect") {
+    // i64::MAX: Blend caps a withdrawal at the position (actions.rs:371-376). Only the wallet authorizes this one.
+    const all = request(REQ.WITHDRAW_COLLATERAL, st.assets.xlm!.sac, 9_223_372_036_854_775_807n);
+    return Operation.invokeContractFunction({ contract: st.contracts.pool!, function: "submit", args: [sv.addr(wallet), sv.addr(wallet), sv.addr(wallet), sv.vec([all])] });
+  }
   const steps = t.steps.map((s) => sv.struct({ withdraw: sv.i128(s.withdraw), borrow: sv.i128(s.borrow) }));
   return Operation.invokeContractFunction({
     contract: st.contracts.migrator!,
@@ -231,6 +265,18 @@ export function migratePlan(st: Deployment, wallet: string, account: string, t: 
   const coll = st.assets.xlm!.code === "native" ? "XLM" : st.assets.xlm!.code;
   const debt = st.assets.pusd!.code;
   const moved = t.steps.reduce((s, x) => s + x.withdraw, 0n) + (t.last ?? 0n);
+  const closing = t.end.wd === 0n;
+  if (t.kind === "collect") {
+    return {
+      id: `migrate-${n}`,
+      title: total === 1 ? "Collect the last of your wallet's collateral" : `Move your loan: transaction ${n} of ${total}, collect the dust`,
+      summary: [
+        `Your wallet owes nothing on the pool now. It still holds a few stroops of ${coll} collateral there, left so the move never depended on the ledger it landed in. This withdraws them to your wallet.`,
+        "Only your wallet is involved: no Parachute contract is called.",
+      ],
+      build: { kind: "soroban", op: migrateOp(st, wallet, account, t) },
+    };
+  }
   const summary =
     t.ownRepay > 0n
       ? [
@@ -239,8 +285,8 @@ export function migratePlan(st: Deployment, wallet: string, account: string, t: 
         ]
       : [
           `Transaction ${n} of ${total}: ${t.steps.length} step${t.steps.length === 1 ? "" : "s"}. In each, your account supplies the ${coll} your wallet just withdrew and borrows ${debt}, and your wallet repays with it.`,
-          t.last === null
-            ? `This one finishes the move: your wallet's debt goes to zero and the rest of its collateral moves. Your account ends at HF ${fmtHf(t.accountHfAfter)}.`
+          closing
+            ? `This one finishes the move: your wallet's debt goes to zero and its collateral moves, all but ${fmtAmount(t.end.wc, 7)} ${coll} that the next transaction collects to your wallet. Your account ends at HF ${fmtHf(t.accountHfAfter)}.`
             : `It moves about ${fmtAmount(moved)} ${coll} and leaves both loans near HF ${fmtHf(t.accountHfAfter)} (wallet ${fmtHf(t.walletHfAfter)}). The migrator refuses it if either would end under ${fmtHf(t.minHf > MIGRATE_FLOOR ? t.minHf : MIGRATE_FLOOR)}.`,
           `Inside the transaction both loans dip to about HF ${fmtHf(MIGRATE_FLOOR)} and back; nothing in between can be seen or acted on by anyone, and if any step fails, nothing happens at all.`,
         ];
@@ -266,13 +312,14 @@ export type MigrateEstimate = {
 export async function estimateMigration(c: Chain, st: Deployment, s: MigrateState): Promise<MigrateEstimate> {
   if (s.problems.length) throw new CannotMigrate(s.problems.join("; "));
   const txs = planMigration(s.book, s.walletDebtHeld, s.market);
-  const first = await prepareOp(c, s.wallet, migrateOp(st, s.wallet, s.account, txs[0]!), "migrate (estimate)", { owners: { [s.account]: s.wallet } });
+  const first = await prepareOp(c, s.wallet, migrateOp(st, s.wallet, s.account, txs[0]!), "migrate (estimate)", txs[0]!.kind === "collect" ? {} : { owners: { [s.account]: s.wallet } });
   const firstFee = BigInt(first.fee);
-  const laterFees = txs.slice(1).map((t) => LATER_TX_FEE.base + LATER_TX_FEE.perStep * BigInt(t.steps.length));
+  const laterFees = txs.slice(1).map((t) => (t.kind === "collect" ? COLLECT_FEE : LATER_TX_FEE.base + LATER_TX_FEE.perStep * BigInt(t.steps.length)));
   const totalFee = laterFees.reduce((a, b) => a + b, firstFee);
   const steps = txs.reduce((n, t) => n + t.steps.length, 0);
+  const collects = txs.filter((t) => t.kind === "collect").length;
   const text =
-    `${txs.length} transaction${txs.length === 1 ? "" : "s"}, ${steps} step${steps === 1 ? "" : "s"}, one approval each. ` +
+    `${txs.length} transaction${txs.length === 1 ? "" : "s"}${collects ? ` (the last collects a few stroops of dust to your wallet)` : ""}, ${steps} step${steps === 1 ? "" : "s"}, one approval each. ` +
     `Network fees about ${fmt7(totalFee)} XLM in all: ${fmt7(firstFee)} for the first (simulated now, it also pays rent for your account's new pool entries)` +
     (laterFees.length ? `, about ${fmt7(laterFees[0]!)} for each later one (estimated from its steps; each is simulated again before you sign it)` : "") +
     ". You pay what each transaction uses, at most the fee it shows when you sign.";
@@ -287,4 +334,22 @@ export async function nextMigrateTx(c: Chain, st: Deployment, wallet: string, ac
   const all = planMigration(state.book, n === 1 ? state.walletDebtHeld : 0n, state.market);
   const tx = all[0]!;
   return { state, tx, plan: migratePlan(st, wallet, account, tx, n, n - 1 + all.length), remaining: all.length };
+}
+
+/**
+ * A plain wallet loan on the pool: the wallet supplies and borrows for itself
+ * (submit(wallet, wallet, wallet)). For test keys and drills, so there is a
+ * wallet loan to move.
+ */
+export function walletLoanPlan(st: Deployment, wallet: string, collateral: bigint, borrow: bigint, hfAtOpen: bigint): Plan {
+  const reqs = [request(REQ.SUPPLY_COLLATERAL, st.assets.xlm!.sac, collateral), request(REQ.BORROW, st.assets.pusd!.sac, borrow)];
+  return {
+    id: "wallet-loan",
+    title: "Open a test loan from your wallet",
+    summary: [
+      `Supplies ${fmtAmount(collateral)} XLM from your wallet itself (not a Parachute account) and borrows ${fmtAmount(borrow)} ${st.assets.pusd!.code} to your wallet, at about HF ${fmtHf(hfAtOpen)}.`,
+      "This is the kind of loan most Blend users have today. The next steps move it into a Parachute account.",
+    ],
+    build: { kind: "soroban", op: Operation.invokeContractFunction({ contract: st.contracts.pool!, function: "submit", args: [sv.addr(wallet), sv.addr(wallet), sv.addr(wallet), sv.vec(reqs)] }) },
+  };
 }

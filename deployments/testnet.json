@@ -35,7 +35,7 @@
     "account": "339a55478fa8947171cc0432672532f48bec62eafbf537ff792990bfa6c38299",
     "rescue_delegate": "066e34ce67a71b96bc4451970f9835801f3c2ab676bf6026a4525889d36d038d",
     "guard": "3036a3485566776b0be5be43d7382e5901f44a01ff52abcb67c36daca0f364cd",
-    "migrator": "760efa59f4928e3a58b4c643c8d5d6004803ec274a328db0610cb2788cc2a7a5"
+    "migrator": "10fa9a2a437a15679be62a6b1ebfbd12dab77868364e4b25dba96412f9ecb936"
   },
   "deployedWasm": {
     "mock_comet": "52112aa28989a3aa6071965673eb43126ecd1ecd2a31ee1bdd1fdb780a64430b",
@@ -44,7 +44,7 @@
     "pool_factory": "31328050548831f63d2b72e37bcfd0bb7371b7907135755dbe09ed434d755ca9",
     "rescue_delegate": "066e34ce67a71b96bc4451970f9835801f3c2ab676bf6026a4525889d36d038d",
     "guard": "3036a3485566776b0be5be43d7382e5901f44a01ff52abcb67c36daca0f364cd",
-    "migrator": "760efa59f4928e3a58b4c643c8d5d6004803ec274a328db0610cb2788cc2a7a5"
+    "migrator": "10fa9a2a437a15679be62a6b1ebfbd12dab77868364e4b25dba96412f9ecb936"
   },
   "contracts": {
     "mock_comet": "CDBS7K5WBIQG7CL35NMBJQFB6LB6NASMLGJKVAH5KXD6VTNKCG23E73N",
@@ -54,7 +54,7 @@
     "pool": "CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA",
     "rescue_delegate": "CC5575PKPDBHD36V3VI5EAOYEHCIG67WEMOVR3W3L6QNZZZRN5SHR2JV",
     "guard": "CA6PJV54ER3EERAHDHTHTM73XEGNVQ5XVOWY3DRTRC34BNA53Y5A3KDK",
-    "migrator": "CANHM5Z7LOYM273OQD2YQ57IBQSVWAZLXPUGMBRPDEOPNF72W6UBUOJG"
+    "migrator": "CCBGDP6QVXOAD6ZITCRSVQV6U5LAMNSGAUI54ASAHAVSJPI66S3LSB27"
   },
   "blendTestnetPool": {
     "source": "https://github.com/blend-capital/blend-utils/blob/b05242df30b6b6caf9d317646f754541824a5a8b/testnet.contracts.json",
@@ -70,12 +70,12 @@
     "deployedWasm": {
       "guard": "3036a3485566776b0be5be43d7382e5901f44a01ff52abcb67c36daca0f364cd",
       "rescue_delegate": "066e34ce67a71b96bc4451970f9835801f3c2ab676bf6026a4525889d36d038d",
-      "migrator": "760efa59f4928e3a58b4c643c8d5d6004803ec274a328db0610cb2788cc2a7a5"
+      "migrator": "10fa9a2a437a15679be62a6b1ebfbd12dab77868364e4b25dba96412f9ecb936"
     },
     "txs": {
       "deploy_rescue_delegate": "d318a4433cbe3a8dcb93d57b3817f5b6739741cfdae9ec406d0458da90d78935",
       "deploy_guard": "e3b4edbdcc656e93d95da48ebd102f2f9407f18732b9f78daa69aef8b77b37d3",
-      "deploy_migrator": "5ed26333c3ea151231f85b46d6fd98197cc8f198e44ec08f6c1885d1d4a98f8a"
+      "deploy_migrator": "586a185bbfbbdc0cd62f00e6ece13e711e5517d09bb684ffbaa8472e116cd0c8"
     },
     "drill": {
       "at": "2026-12-24T19:33:33.195Z",
@@ -87,7 +87,7 @@
       "fee": "0.3570539",
       "feeBps": "60"
     },
-    "migrator": "CAKOZT42OLLWJMJKXZLYSNXYM6YCDY7SPIHL52EF7MZXJDEIZROC4LME"
+    "migrator": "CB54FSZKGUVF2DABJERU2N4TRSHBBI2SPS3SYASEJCMM7UGRHHU5R2KL"
   },
   "pairTag": "3036a348066e34ce"
 }

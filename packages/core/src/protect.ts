@@ -292,7 +292,7 @@ export function readback(tx: Transaction, st: Deployment, names: Names): Readbac
       const [wallet, acct, , own, steps, last, minHf] = args as [string, string, string, bigint, { withdraw: bigint; borrow: bigint }[], bigint | null | undefined, bigint];
       const n = Array.isArray(steps) ? steps.length : 0;
       const borrowed = (Array.isArray(steps) ? steps : []).reduce((s, x) => s + BigInt(x.borrow), 0n);
-      const what = last === null || last === undefined ? "all of it: the wallet ends with no debt and no collateral here" : `one chunk, last withdrawal ${fmtAmount(BigInt(last), 7)} XLM; both loans must end at HF ${fmtHf(BigInt(minHf) > 10_100_000n ? BigInt(minHf) : 10_100_000n)} or more`;
+      const what = last === null || last === undefined ? "all of it: the wallet ends with no debt and no collateral here" : `one chunk, last withdrawal ${fmtAmount(BigInt(last), 7)} XLM; both loans must end at HF ${fmtHf(BigInt(minHf) > 10_100_000n ? BigInt(minHf) : 10_100_000n)} or more (one that owes nothing passes)`;
       const ownText = BigInt(own) > 0n ? `, repaying ${fmtAmount(BigInt(own), 7)} PUSD from the wallet and borrowing it back to it` : "";
       return `Parachute migrator.migrate: moves ${name(wallet)}'s loan into ${name(acct)} in ${n} step${n === 1 ? "" : "s"} (the account borrows ${fmtAmount(borrowed, 7)} PUSD to repay the wallet${ownText}), ${what}`;
     }

@@ -21,7 +21,15 @@
 //!
 //! A full move (`last_withdraw` None) must leave the wallet with no debt and no
 //! collateral in the pool. A chunk (`last_withdraw` Some) must leave both loans
-//! at or above `max(min_hf, FLOOR)` by the guard's own health view.
+//! at or above `max(min_hf, FLOOR)` by the guard's own health view; a side that
+//! owes nothing has no HF and passes.
+//!
+//! The planner never sends None to a live pool. With None the last supply is
+//! whatever the position is worth when the transaction lands, and the
+//! account's auth, recorded in simulation with exact arguments, no longer
+//! matches once the collateral's b_rate has moved (Blend TestnetV2, 2026-12-26).
+//! It closes with Some(x) instead, a few stroops under the position, and the
+//! wallet then withdraws that dust in a transaction of its own.
 
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token::TokenClient, vec,
@@ -188,10 +196,11 @@ impl Migrator {
     ///   account borrows the same amount back to the wallet at the end.
     /// - `steps`: at most MAX_STEPS.
     /// - `last_withdraw`: what the wallet withdraws after the last step. None
-    ///   moves everything; Some(x) moves one chunk.
+    ///   moves everything; Some(x) moves one chunk (the closing one repays
+    ///   all the debt and leaves dust).
     /// - `min_hf`: for a chunk, both loans must end at or above
-    ///   max(min_hf, FLOOR); for a full move, the account must end at or
-    ///   above min_hf when it is above zero.
+    ///   max(min_hf, FLOOR), a side with no debt excepted; for a full move,
+    ///   the account must end at or above min_hf when it is above zero.
     #[allow(clippy::too_many_arguments)]
     pub fn migrate(
         env: Env,
@@ -286,9 +295,8 @@ impl Migrator {
             return Err(MigrateError::BalanceChanged);
         }
         let g = GuardClient::new(&env, &cfg.guard);
-        let full = last_withdraw.is_none();
-        if full {
-            let wp = p.get_positions(&wallet);
+        let wp = p.get_positions(&wallet);
+        if last_withdraw.is_none() {
             if !wp.liabilities.is_empty() || !wp.collateral.is_empty() {
                 return Err(MigrateError::WalletNotEmpty);
             }
@@ -296,12 +304,23 @@ impl Migrator {
                 return Err(MigrateError::EndHfTooLow);
             }
         } else {
+            // A side that owes nothing cannot be liquidated and has no HF (the
+            // guard's health view refuses it with NoDebt). That is how the
+            // closing call leaves the wallet: debt repaid, a named last
+            // withdrawal, dust the wallet then collects itself. Naming it keeps
+            // every amount the account authorizes fixed at simulation; a
+            // withdraw-all would supply whatever the position is worth at the
+            // landing ledger and no longer match the account's auth wherever
+            // the collateral earns interest.
             let need = if min_hf > FLOOR { min_hf } else { FLOOR };
-            if g.health(&wallet) < need || g.health(&account) < need {
+            let ap = p.get_positions(&account);
+            if (!wp.liabilities.is_empty() && g.health(&wallet) < need) || (!ap.liabilities.is_empty() && g.health(&account) < need) {
                 return Err(MigrateError::EndHfTooLow);
             }
         }
 
+        // full: the wallet owes the pool nothing after this call
+        let full = wp.liabilities.is_empty();
         MigrateEvent { wallet, account, steps: steps.len(), full, collateral: supplied, borrowed }.publish(&env);
         Ok(pos)
     }

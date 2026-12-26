@@ -23,7 +23,7 @@ use migrator::{MigrateError, Migrator, MigratorClient, Step, FLOOR, MAX_STEPS};
 use rescue_delegate::RescueDelegate;
 use soroban_sdk::{
     contract, contractimpl,
-    testutils::{Address as _, Events as _},
+    testutils::{Address as _, Events as _, Ledger as _},
     token::{StellarAssetClient, TokenClient},
     vec,
     xdr::{Limits, ScVal, WriteXdr},
@@ -276,6 +276,44 @@ fn one_pass_when_the_wallet_holds_the_debt() {
 }
 
 // ---------- refusals, each reverting the whole call ----------
+
+/// What packages/core/src/migrate.ts plans: no call withdraws "all". The
+/// closing call names its last withdrawal (the wallet's collateral less a dust
+/// margin), so no amount the account authorizes depends on the landing ledger;
+/// then the wallet collects the dust itself. This is the path the planner
+/// uses on every pool, after "all" failed auth on Blend TestnetV2 where XLM's
+/// b_rate moves between simulation and the ledger.
+#[test]
+fn explicit_close_then_the_wallet_collects_its_dust() {
+    let m = setup(1_2000000, false);
+    let start = m.book();
+    let mk = m.market();
+    let (steps, last) = plan_tx(&mk, start, 0, FLOOR, MAX_STEPS);
+    assert!(last.is_none(), "HF 1.2 closes in one call");
+    let moved: i128 = steps.iter().map(|s| s.withdraw).sum();
+    let rest = start.wc - moved;
+    let dust = start.wc / 1_000_000 + 100;
+    // time passes between planning and the call: interest accrues on both reserves
+    m.env().ledger().with_mut(|l| {
+        l.timestamp += 60;
+        l.sequence_number += 12;
+    });
+    let mig_bal = m.balances(&m.mig);
+    m.migrate(0, &steps, Some(rest - dust), 0).unwrap();
+    let pos = m.w.pool().get_positions(&m.wallet);
+    assert!(pos.liabilities.is_empty(), "the closing call repays all the wallet's debt");
+    let (wc, _) = m.loan(&m.wallet);
+    assert!(wc > 0 && wc <= dust + 50, "only dust is left in the wallet: {wc}");
+    assert!(m.health(&m.account) >= 1_1990000);
+    // the wallet withdraws its dust to itself: its own authorization, fixed arguments
+    m.w.pool().submit(&m.wallet, &m.wallet, &m.wallet, &req(m.env(), WITHDRAW_COLLATERAL, &m.w.xlm, i64::MAX as i128));
+    let pos = m.w.pool().get_positions(&m.wallet);
+    assert!(pos.liabilities.is_empty() && pos.collateral.is_empty(), "the wallet ends with no debt and no collateral");
+    let (ac, ad) = m.loan(&m.account);
+    assert!(ac >= start.wc - dust - 50 && ac <= start.wc + 1_0000000, "the account holds all but the dust: {ac} of {}", start.wc);
+    assert!(ad >= start.wd);
+    assert_eq!(m.balances(&m.mig), mig_bal, "the migrator holds nothing");
+}
 
 fn assert_unchanged(m: &M, before: Book) {
     let now = m.book();
