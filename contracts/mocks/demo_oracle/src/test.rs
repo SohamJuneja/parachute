@@ -27,7 +27,16 @@ impl T {
         let admin = Address::generate(&env);
         let id = env.register(DemoOracle, (admin.clone(),));
         let xlm = Address::generate(&env);
-        T { env, id, admin, xlm }
+        let t = T { env, id, admin, xlm };
+        t.list(core::slice::from_ref(&t.xlm));
+        t
+    }
+
+    /// The admin lists `assets` for set_price (set_assets, the admin's auth only).
+    fn list(&self, assets: &[Address]) {
+        let v = Vec::from_slice(&self.env, assets);
+        self.auth(&self.admin, "set_assets", (v.clone(),).into_val(&self.env));
+        self.c().set_assets(&v);
     }
 
     fn c(&self) -> DemoOracleClient<'_> {
@@ -389,4 +398,101 @@ fn a_relock_after_the_cooldown_starts_a_new_hold() {
     // An expiry (not a release) works the same: ended at 1_062, back at 1_074.
     t.advance(52);
     assert_eq!(t.lock(&a, 40).unwrap().since, 1_074);
+}
+
+// ---------- C3: force_release below ledger 120 ----------
+
+#[test]
+fn force_release_at_ledger_50_still_cools_the_holder_down() {
+    // At ledger 50 the old `since = seq - MAX_HOLD_LEDGERS` saturated to 0, so
+    // the cap (0 + 120) lay ahead and the freed holder could lock straight back.
+    let t = T::new();
+    t.env.ledger().with_mut(|l| l.sequence_number = 40);
+    let (a, b) = (Address::generate(&t.env), Address::generate(&t.env));
+    t.lock(&a, 60).unwrap();
+    t.advance(10);
+    assert_eq!(t.env.ledger().sequence(), 50);
+    assert_eq!(t.force_release_as(&t.admin), Ok(Some(a.clone())));
+    assert_eq!(t.c().lock_status(), None);
+
+    // a is refused for the whole cooldown, ledgers 50..=61.
+    for _ in 0..COOLDOWN_LEDGERS {
+        assert_eq!(t.lock(&a, 40), Err(OracleError::HoldExhausted), "ledger {}", t.env.ledger().sequence());
+        t.advance(1);
+    }
+    // Others were free all along; a gets a fresh hold at ledger 62.
+    assert_eq!(t.env.ledger().sequence(), 50 + COOLDOWN_LEDGERS);
+    let l = t.lock(&a, 40).unwrap();
+    assert_eq!((l.since, l.expires_ledger), (62, 102));
+    t.release(&a).unwrap();
+    assert_eq!(t.lock(&b, 10).map(|l| l.holder), Ok(b));
+}
+
+#[test]
+fn force_release_at_ledger_0_still_cools_the_holder_down() {
+    let t = T::new();
+    t.env.ledger().with_mut(|l| l.sequence_number = 0);
+    let a = Address::generate(&t.env);
+    t.lock(&a, 60).unwrap();
+    assert_eq!(t.force_release_as(&t.admin), Ok(Some(a.clone())));
+    assert_eq!(t.lock(&a, 40), Err(OracleError::HoldExhausted));
+    t.advance(COOLDOWN_LEDGERS);
+    assert_eq!(t.lock(&a, 40).map(|l| l.since), Ok(COOLDOWN_LEDGERS));
+}
+
+// ---------- C2: set_price only for listed assets ----------
+
+#[test]
+fn set_price_refuses_an_unlisted_asset_with_a_typed_error() {
+    let t = T::new();
+    t.no_auth();
+    let (stranger, junk, pusd) = (Address::generate(&t.env), Address::generate(&t.env), Address::generate(&t.env));
+    assert_eq!(t.c().assets(), Vec::from_slice(&t.env, core::slice::from_ref(&t.xlm)));
+    assert_eq!(t.c().try_set_price(&stranger, &junk, &1_0000000), Err(Ok(OracleError::UnknownAsset)));
+    assert_eq!(t.c().try_set_price(&stranger, &pusd, &1_0000000), Err(Ok(OracleError::UnknownAsset)));
+    assert_eq!(t.c().lastprice(&Asset::Stellar(junk.clone())), None, "nothing was stored");
+    // The listed asset still works.
+    t.c().set_price(&stranger, &t.xlm, &0_3000000);
+    assert_eq!(t.price(), Some(0_3000000));
+
+    // The admin lists PUSD too; junk stays refused.
+    t.list(&[t.xlm.clone(), pusd.clone()]);
+    t.no_auth();
+    t.c().set_price(&stranger, &pusd, &1_0000000);
+    assert_eq!(t.c().try_set_price(&stranger, &junk, &1_0000000), Err(Ok(OracleError::UnknownAsset)));
+}
+
+#[test]
+fn the_lock_holder_cannot_price_an_unlisted_asset_either() {
+    let t = T::new();
+    let (a, junk) = (Address::generate(&t.env), Address::generate(&t.env));
+    t.lock(&a, 40).unwrap();
+    t.auth(&a, "set_price", (a.clone(), junk.clone(), 1_0000000i128).into_val(&t.env));
+    assert_eq!(t.c().try_set_price(&a, &junk, &1_0000000), Err(Ok(OracleError::UnknownAsset)));
+    assert_eq!(t.set_as(&a, 0_2000000), Ok(()));
+}
+
+#[test]
+fn with_no_list_every_asset_is_refused() {
+    let env = Env::default();
+    let id = env.register(DemoOracle, (Address::generate(&env),));
+    let c = DemoOracleClient::new(&env, &id);
+    assert_eq!(c.assets().len(), 0);
+    let (caller, xlm) = (Address::generate(&env), Address::generate(&env));
+    assert_eq!(c.try_set_price(&caller, &xlm, &1_0000000), Err(Ok(OracleError::UnknownAsset)));
+}
+
+#[test]
+fn set_assets_is_admin_only() {
+    let t = T::new();
+    let (a, junk) = (Address::generate(&t.env), Address::generate(&t.env));
+    let v = Vec::from_slice(&t.env, core::slice::from_ref(&junk));
+    t.auth(&a, "set_assets", (v.clone(),).into_val(&t.env));
+    assert!(t.c().try_set_assets(&v).is_err(), "a stranger's auth is not the admin's");
+    t.no_auth();
+    assert!(t.c().try_set_assets(&v).is_err());
+    assert_eq!(t.c().assets(), Vec::from_slice(&t.env, core::slice::from_ref(&t.xlm)), "unchanged");
+    t.list(core::slice::from_ref(&junk));
+    assert_eq!(t.env.auths()[0].0, t.admin);
+    assert_eq!(t.c().assets(), v);
 }

@@ -41,7 +41,9 @@ import {
   type State,
   type Check,
   totals,
-  healthWindow,
+  HEALTH_CHECKS_PER_RUN,
+  healthPick,
+  markChecked,
   infraAddresses,
   lockDeferral,
   scanDone,
@@ -59,6 +61,8 @@ export type Options = {
   /** Minimum seconds between state writes when nothing new happened (Workers KV Free: 1,000 writes a day). */
   writeMinIntervalS: number;
   log: (m: string) => void;
+  /** Most health checks in one run (healthPick), within the subrequest budget. Default HEALTH_CHECKS_PER_RUN (300). */
+  healthChecksPerRun?: number;
   /** Leave due loans to the demo oracle's lock holder (lockDeferral). Default true; only meaningful for the demo pool. */
   deferToLock?: boolean;
 };
@@ -354,8 +358,8 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
       return scValToNative(sim.result.retval) as T;
     };
     const affordable = Math.max(0, budget.left() - RESCUE_RESERVE - 1);
-    const { pick, next } = healthWindow(watched, s.rotation, affordable);
-    s.rotation = next;
+    const pick = healthPick(s, watched, Math.min(affordable, o.healthChecksPerRun ?? HEALTH_CHECKS_PER_RUN));
+    markChecked(s, pick, Date.now());
     const due: string[] = [];
     for (let i = 0; i < pick.length; i += CONCURRENCY) {
       await Promise.all(

@@ -80,8 +80,11 @@ export type State = {
   accounts: Record<string, AccountCfg>;
   /** address -> last ledger it appeared in a pool or guard event */
   candidates: Record<string, number>;
+  /** Unused since checkedAt (healthPick); kept so older state files still load. */
   rotation: number;
   trustline: boolean;
+  /** watched account -> ms of its last health check (healthPick); absent: never checked */
+  checkedAt?: Record<string, number>;
   rescues: Record<string, RescueRec>;
   /** address -> the Wasm hash its instance runs (null: a built-in executable), read once for each registered address (keeper-run.ts ourRegistrations) */
   wasm?: Record<string, string | null>;
@@ -222,12 +225,41 @@ export function totals(s: State): { rescuesDone: number; feesEarned: bigint; las
   };
 }
 
-/** The accounts to health-check this run: all of them when they fit, else a rotating window. */
-export function healthWindow(all: string[], rotation: number, max: number): { pick: string[]; next: number } {
-  if (all.length <= max) return { pick: all, next: 0 };
-  const start = rotation % all.length;
-  const pick = Array.from({ length: max }, (_, i) => all[(start + i) % all.length]!);
-  return { pick, next: (start + max) % all.length };
+/** Default most health checks in one run (Options.healthChecksPerRun). */
+export const HEALTH_CHECKS_PER_RUN = 300;
+
+/**
+ * The accounts to health-check this run, at most `max`: those never checked
+ * first (a new registration, in the order discovery found them: `since`, then
+ * address), then the rest least recently checked first, a round-robin that
+ * does not depend on insertion order or on the list's size. A new account is
+ * therefore checked in the first run after discovery whenever fewer than
+ * `max` accounts registered since the last run, however many are watched;
+ * every account is checked at least every ceil(watched / max) runs. Drops
+ * checkedAt entries of accounts no longer watched.
+ */
+export function healthPick(s: State, watched: readonly string[], max: number): string[] {
+  const at = s.checkedAt ?? {};
+  const keep = new Set(watched);
+  for (const a of Object.keys(at)) if (!keep.has(a)) delete at[a];
+  s.checkedAt = at;
+  const since = (a: string) => s.accounts[a]?.since ?? 0;
+  const order = [...watched].sort((a, b) => {
+    const ca = at[a];
+    const cb = at[b];
+    if (ca === undefined || cb === undefined) {
+      if (ca !== cb) return ca === undefined ? -1 : 1;
+      return since(a) - since(b) || (a < b ? -1 : a > b ? 1 : 0);
+    }
+    return ca - cb || (a < b ? -1 : a > b ? 1 : 0);
+  });
+  return order.slice(0, Math.max(0, max));
+}
+
+/** Records this run's health checks for healthPick. */
+export function markChecked(s: State, accounts: readonly string[], nowMs: number): void {
+  const at = (s.checkedAt ??= {});
+  for (const a of accounts) at[a] = nowMs;
 }
 
 /**

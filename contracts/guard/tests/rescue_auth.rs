@@ -560,6 +560,7 @@ fn i128_scale_positions_give_typed_error_not_panic() {
     let xlm = env.register_stellar_asset_contract_v2(admin.clone()).address();
     let oracle = env.register(DemoOracle, (Address::generate(&env),));
     let oc = DemoOracleClient::new(&env, &oracle);
+    oc.set_assets(&soroban_sdk::vec![&env, xlm.clone(), usdc.clone()]);
     oc.set_price(&oc.address, &xlm, &0_3000000);
     oc.set_price(&oc.address, &usdc, &1_0000000);
 

@@ -9,6 +9,10 @@
 //                                  must stay. Records wasm.demo_oracle and
 //                                  deployedWasm.demo_oracle in
 //                                  deployments/testnet.json. Touches no other contract.
+//                                  Then lists the assets set_price accepts
+//                                  (set_assets: XLM and PUSD, the pool's
+//                                  reserves) if the list differs.
+//   npm run oracle:set-assets      only that last step.
 //   npm run oracle:force-release   frees the active lock at once and puts its
 //                                  holder in the 12-ledger cooldown
 //                                  (force_release, admin only).
@@ -29,6 +33,10 @@ async function main(): Promise<void> {
   if (admin.publicKey() !== st.accounts.admin) throw new Error(`.keys/admin.json is ${admin.publicKey()}, but this deployment's admin is ${st.accounts.admin}`);
   const oracle = st.contracts.demo_oracle;
   const deployedHash = async () => (await core.instanceWasm(chain, [oracle])).get(oracle);
+  const setAssets = async () => {
+    const r = await core.ensureOracleAssets(chain, st, admin);
+    if (!r) log(`demo_oracle already lists ${core.oracleAssets(st).join(", ")}`);
+  };
 
   if (cmd === "upgrade") {
     log("stellar contract build --package demo_oracle");
@@ -55,6 +63,11 @@ async function main(): Promise<void> {
     st.wasm.demo_oracle = hex;
     st.deployedWasm.demo_oracle = hex;
     saveState(st);
+    await setAssets();
+    return;
+  }
+  if (cmd === "set-assets") {
+    await setAssets();
     return;
   }
   if (cmd === "force-release") {
@@ -69,7 +82,7 @@ async function main(): Promise<void> {
     log(`force_release freed ${freed ?? "nothing (the lock had just expired)"}: ${txLink(r.hash)}`);
     return;
   }
-  throw new Error("usage: node scripts/oracle-admin.ts upgrade|force-release");
+  throw new Error("usage: node scripts/oracle-admin.ts upgrade|set-assets|force-release");
 }
 
 main().catch((e) => {

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { xdr } from "@stellar/stellar-sdk";
 import { isTransient, resultCode, retry, RpcFailure, SimFailed, TryAgainLater, TxFailed, TxNotFound } from "./chain.ts";
-import { contractCodes, describeError } from "./errors.ts";
+import { contractCodes, describeError, ErrorNamer } from "./errors.ts";
 
 const quiet = { warn: () => {} };
 
@@ -88,4 +88,12 @@ test("resultCode names transaction and operation results", () => {
   assert.equal(resultCode(mk(X.TransactionResultResult.txBadSeq())), "txBadSeq");
   const trapped = X.OperationResult.opInner(X.OperationResultTr.invokeHostFunction(X.InvokeHostFunctionResult.invokeHostFunctionTrapped()));
   assert.equal(resultCode(mk(X.TransactionResultResult.txFailed([trapped]))), "txFailed (invokeHostFunction: invokeHostFunctionTrapped)");
+});
+
+test("the demo oracle's UnknownAsset (406) is named", () => {
+  const oracle = "C" + "A".repeat(55);
+  const namer = new ErrorNamer({ contracts: { demo_oracle: oracle }, users: {}, assets: {} } as never);
+  const text = `HostError: Error(Contract, #406)\n\nEvent log (newest first):\n   0: [Diagnostic Event] contract:${oracle}, topics:[error, Error(Contract, #406)], data:"escalating error to panic"`;
+  const e = new SimFailed(`set_price@CAAAAA: simulation failed\n${text}`, text, []);
+  assert.match(describeError(e, namer), /OracleError::UnknownAsset/);
 });

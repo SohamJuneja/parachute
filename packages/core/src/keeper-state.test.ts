@@ -12,7 +12,8 @@ import {
   recordRescue,
   rescueAmount,
   totals,
-  healthWindow,
+  healthPick,
+  markChecked,
   infraAddresses,
   lockDeferral,
   cursorLedger,
@@ -93,17 +94,47 @@ test("B6: own rescues count RescueReport.repaid; rescues seen only in events cou
   assert.equal(t.rescuesDone, 3);
 });
 
-test("the health window covers every account across runs when they do not fit", () => {
+test("healthPick: every account is checked within ceil(n / max) runs, least recently checked first", () => {
+  const s = freshState(IDS);
   const all = ["a", "b", "c", "d", "e"];
-  assert.deepEqual(healthWindow(all, 7, 10), { pick: all, next: 0 });
+  for (const a of all) s.accounts[a] = { trigger: "1", target: "2", cap: "3", since: 10 };
+  assert.deepEqual(healthPick(s, all, 10), all);
   const seen: string[] = [];
-  let r = 0;
-  for (let i = 0; i < 3; i++) {
-    const w = healthWindow(all, r, 2);
-    seen.push(...w.pick);
-    r = w.next;
+  for (let run = 0; run < 3; run++) {
+    const pick = healthPick(s, all, 2);
+    assert.equal(pick.length, 2);
+    markChecked(s, pick, 1_000 + run);
+    seen.push(...pick);
   }
   assert.deepEqual(new Set(seen), new Set(all));
+  // Runs: [a, b], [c, d], [e, a]. Next is b, now the one checked longest ago.
+  assert.deepEqual(seen, ["a", "b", "c", "d", "e", "a"]);
+  assert.deepEqual(healthPick(s, all, 1), ["b"]);
+});
+
+test("healthPick: a newly registered account is checked in the next run, however many accounts are watched", () => {
+  const s = freshState(IDS);
+  const N = 10_000;
+  const old = Array.from({ length: N }, (_, i) => `C${String(i).padStart(6, "0")}`);
+  for (const a of old) s.accounts[a] = { trigger: "1", target: "2", cap: "3", since: 100 };
+  // Several runs, so every old account has a checkedAt of some age.
+  for (let run = 0; run < Math.ceil(N / 300); run++) markChecked(s, healthPick(s, old, 300), run);
+  assert.equal(Object.keys(s.checkedAt!).length, N);
+  // A new registration, sorting last by address and discovered last.
+  const fresh = "CZZZZZZ";
+  s.accounts[fresh] = { trigger: "1", target: "2", cap: "3", since: 900 };
+  const watched = [...old, fresh].sort();
+  const pick = healthPick(s, watched, 300);
+  assert.equal(pick[0], fresh, "first in the very next run");
+  assert.equal(pick.length, 300);
+  // Within the never-checked, discovery order (since) decides, not the address.
+  const s2 = freshState(IDS);
+  s2.accounts["Ca"] = { trigger: "1", target: "2", cap: "3", since: 50 };
+  s2.accounts["Cb"] = { trigger: "1", target: "2", cap: "3", since: 40 };
+  assert.deepEqual(healthPick(s2, ["Ca", "Cb"], 1), ["Cb"]);
+  // An account no longer watched leaves checkedAt.
+  healthPick(s, [fresh], 1);
+  assert.deepEqual(Object.keys(s.checkedAt!), []);
 });
 
 test("recent lists keep the last few", () => {

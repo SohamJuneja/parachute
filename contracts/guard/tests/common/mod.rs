@@ -151,6 +151,7 @@ pub fn blend_world_with(wp: &WorldParams) -> World {
     comet.set_pool(&(100_000 * S7), &blnd, &(2_000_000 * S7), &usdc, &(50_000 * S7));
     let oracle = env.register(DemoOracle, (Address::generate(&env),));
     let oc = DemoOracleClient::new(&env, &oracle);
+    oc.set_assets(&soroban_sdk::vec![&env, xlm.clone(), usdc.clone()]);
     oc.set_price(&oc.address, &xlm, &wp.xlm_price);
     oc.set_price(&oc.address, &usdc, &1_0000000);
 

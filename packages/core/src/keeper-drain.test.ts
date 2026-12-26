@@ -8,7 +8,9 @@ import { ourRegistrations } from "./keeper-run.ts";
 import { freshState } from "./keeper-state.ts";
 import { Keeper, MAX_PREPARE_RESTORES } from "./rescuer.ts";
 import { NeedsRestore } from "./chain.ts";
-import { codeKey, dependencyEntries, instanceKey, maintainTtl, parseRentBudget, registrationKey, type TtlEntry } from "./ttl.ts";
+import { codeKey, dependencyEntries, instanceKey, LEDGERS_PER_DAY, maintainTtl, parseRentBudget, registrationKey, type TtlEntry, WATCHED_EXTEND_WITHIN_LEDGERS } from "./ttl.ts";
+import { StrKey } from "@stellar/stellar-sdk";
+import { Buffer } from "buffer";
 
 const OURS = "aa".repeat(32);
 const HOSTILE = "ee".repeat(32);
@@ -189,6 +191,74 @@ test("B1d: an archived watched entry is not restored past the budget", async () 
   // The two not restored, and the restored one, whose extend is the next watched tx.
   assert.equal(r.overBudget.filter((x) => x.startsWith("registration")).length, 3);
   assert.ok(r.watchedSpent <= 50_000_000n);
+});
+
+// ---------- C1: watched entries are extended only within 30 days of expiry, lowest live_until first ----------
+
+/** A distinct contract id for any n (cid only spans one byte). */
+const many = (n: number): string => {
+  const b = Buffer.alloc(32, 7);
+  b.writeUInt32BE(n, 0);
+  return StrKey.encodeContract(b);
+};
+const MAX_LIVE = LATEST + MAX_ENTRY_TTL - 1;
+
+/** The world, plus `n` sybil accounts of our wasm whose instance and registration live until `liveUntil`. */
+function sybilWorld(n: number, liveUntil: number) {
+  const w = world(0, 0);
+  const sybils = Array.from({ length: n }, (_, i) => many(i));
+  for (const a of sybils) {
+    w.l.contract(a, OURS, liveUntil);
+    w.l.registration(GUARD, a, liveUntil);
+  }
+  w.deps.registrations.push(...sybils.map((account) => ({ guard: GUARD, account })));
+  return { ...w, sybils };
+}
+
+test("C1: 1,000 sybil registrations at the max TTL cost the keeper nothing", async () => {
+  assert.equal(WATCHED_EXTEND_WITHIN_LEDGERS, 30 * LEDGERS_PER_DAY);
+  const { l, deps, sybils } = sybilWorld(1_000, MAX_LIVE);
+  const entries = await dependencyEntries(l.chain(), deps);
+  assert.equal(entries.filter((e) => e.group === "watched").length, 2_000, "all ours, all watched");
+  const logs: string[] = [];
+  const r = await maintainTtl(l.chain(), kp, entries, (m) => logs.push(m));
+  assert.equal(r.watchedSpent, 0n);
+  assert.equal(r.overBudget.length, 0);
+  const watchedKeys = new Set(entries.filter((e) => e.group === "watched").map((e) => b64(e.key)));
+  assert.ok(l.sent.every((s) => s.keys.every((k) => !watchedKeys.has(k))), "no transaction touches a sybil entry");
+  assert.equal(l.sent.length, 1, "only the infra extend");
+  assert.equal(l.liveUntil(instanceKey(sybils[0]!)), MAX_LIVE);
+  assert.match(logs.at(-1)!, /2000 not due/);
+
+  // Still nothing at 31 days left; at 29 days each is due.
+  const at31 = sybilWorld(3, LATEST + 31 * LEDGERS_PER_DAY);
+  const r31 = await maintainTtl(at31.l.chain(), kp, await dependencyEntries(at31.l.chain(), at31.deps), () => {});
+  assert.equal(r31.watchedSpent, 0n);
+  const at29 = sybilWorld(3, LATEST + 29 * LEDGERS_PER_DAY);
+  const r29 = await maintainTtl(at29.l.chain(), kp, await dependencyEntries(at29.l.chain(), at29.deps), () => {});
+  assert.equal(r29.extended.at(-1)!.labels.length, 6);
+});
+
+test("C1: a real user near expiry is extended first, ahead of sybils registered before it", async () => {
+  // 300 sybils at 20 days left, registered first; one real user at 2 days left, registered last.
+  const { l, deps, sybils } = sybilWorld(300, LATEST + 20 * LEDGERS_PER_DAY);
+  const user = many(9_999);
+  l.contract(user, OURS, LATEST + 2 * LEDGERS_PER_DAY);
+  l.registration(GUARD, user, LATEST + 2 * LEDGERS_PER_DAY + 10);
+  deps.registrations.push({ guard: GUARD, account: user });
+  const entries = await dependencyEntries(l.chain(), deps);
+  assert.equal(entries.at(-1)!.label.includes(user.slice(0, 8)), true, "the user is last in insertion order");
+  // Room for one watched transaction only: 1 XLM a transaction, 1.5 XLM budget.
+  l.hooks.resourceFee = () => 10_000_000n;
+  const r = await maintainTtl(l.chain(), kp, entries, () => {}, { rentBudget: 15_000_000n });
+  const watched = r.extended.filter((x) => x.labels.some((lb) => lb.startsWith("account") || lb.startsWith("registration")));
+  assert.equal(watched.length, 1);
+  assert.deepEqual(watched[0]!.labels.slice(0, 2), [`account ${user.slice(0, 8)} instance`, `registration ${user.slice(0, 8)} @ guard ${GUARD.slice(0, 8)}`]);
+  assert.equal(l.liveUntil(instanceKey(user)), MAX_LIVE);
+  assert.equal(l.liveUntil(registrationKey(GUARD, user)), MAX_LIVE);
+  // The rest of that batch are the sybils' entries, also by live_until; the others wait.
+  assert.equal(r.overBudget.length, 600 + 2 - 25);
+  assert.equal(l.liveUntil(instanceKey(sybils.at(-1)!)), LATEST + 20 * LEDGERS_PER_DAY);
 });
 
 // ---------- B7 ----------

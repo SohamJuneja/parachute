@@ -39,6 +39,7 @@
     "mainnet:rescue": "node scripts/mainnet/rescue.ts",
     "upload:wasm": "node scripts/upload-wasm.ts",
     "oracle:upgrade": "node scripts/oracle-admin.ts upgrade",
+    "oracle:set-assets": "node scripts/oracle-admin.ts set-assets",
     "oracle:force-release": "node scripts/oracle-admin.ts force-release",
     "probe:owner-auth": "node scripts/probe-owner-auth.ts",
     "web:e2e:protect": "npm run e2e:protect -w web",

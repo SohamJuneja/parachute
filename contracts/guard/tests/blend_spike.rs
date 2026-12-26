@@ -153,6 +153,7 @@ fn blend_v2_borrow_crash_liquidation_under_sdk30() {
 
     let oracle_id = env.register(DemoOracle, (Address::generate(&env),));
     let oracle = DemoOracleClient::new(&env, &oracle_id);
+    oracle.set_assets(&soroban_sdk::vec![&env, xlm.clone(), usdc.clone()]);
     oracle.set_price(&oracle.address, &xlm, &XLM_PRICE);
     oracle.set_price(&oracle.address, &usdc, &USDC_PRICE);
 

@@ -62,6 +62,7 @@ import {
   chain,
 } from "./lib/net.ts";
 import { assertGuardOracle } from "../packages/core/src/guard-config.ts";
+import { ensureOracleAssets } from "../packages/core/src/prices.ts";
 
 const t0 = Date.now();
 const FRESH = process.argv.includes("--fresh");
@@ -296,6 +297,9 @@ async function main(): Promise<void> {
     // 100k LP backed by 2,000,000 PBLND + 50,000 PUSD, as in the spike.
     await invoke(admin, comet, "set_pool", [sv.i128(100_000n * S7), sv.addr(PBLND), sv.i128(2_000_000n * S7), sv.addr(PUSD), sv.i128(50_000n * S7)]);
   });
+  // set_price takes only listed assets (UnknownAsset 406), none until the admin lists them.
+  const listed = await ensureOracleAssets(chain, st, admin);
+  if (listed) record(st, `oracle_assets_${st.wasm.demo_oracle!.slice(0, 8)}`, listed.hash);
   await step(st, "initial_prices", async () => {
     record(st, "price_xlm_initial", (await setPrice(st, admin, XLM, XLM_PRICE_0)).hash);
     record(st, "price_pusd_initial", (await setPrice(st, admin, PUSD, PUSD_PRICE)).hash);

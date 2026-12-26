@@ -24,6 +24,26 @@ export function setPrice(c: Chain, st: Deployment, signer: Keypair, asset: strin
   return invoke(c, signer, st.contracts.demo_oracle!, "set_price", [sv.addr(signer.publicKey()), sv.addr(asset), sv.i128(price)]);
 }
 
+/** The assets the demo oracle accepts in set_price: the pool's two reserves, the only assets the demo prices. */
+export function oracleAssets(st: Deployment): string[] {
+  return [st.assets.xlm!.sac, st.assets.pusd!.sac];
+}
+
+/**
+ * Makes the demo oracle's asset list (set_assets, admin only) exactly
+ * oracleAssets(st). set_price refuses any other asset with UnknownAsset 406,
+ * and every asset while no list is stored. Returns the set_assets transaction,
+ * or undefined when the list was already right.
+ */
+export async function ensureOracleAssets(c: Chain, st: Deployment, admin: Keypair): Promise<Sent | undefined> {
+  const want = oracleAssets(st);
+  const have = await read<string[]>(c, admin.publicKey(), st.contracts.demo_oracle!, "assets");
+  if (have.length === want.length && want.every((a, i) => have[i] === a)) return undefined;
+  const r = await invoke(c, admin, st.contracts.demo_oracle!, "set_assets", [sv.vec(want.map((a) => sv.addr(a)))]);
+  c.log(`demo oracle assets set to XLM and PUSD (was ${have.length ? have.join(", ") : "none"}): ${txLink(c, r.hash)}`);
+  return r;
+}
+
 /** Maximum price age before ensureFreshPrices re-stamps. */
 export const PRICE_REFRESH_AGE_S = 3_600n;
 

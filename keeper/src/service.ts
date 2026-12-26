@@ -37,6 +37,7 @@
 import { BASE_FEE, Keypair, Memo, Operation, Asset, TransactionBuilder } from "@stellar/stellar-sdk";
 import * as core from "../../packages/core/src/index.ts";
 import { type KV, poolViews, runAll, ttlDependencies } from "../../packages/core/src/keeper-run.ts";
+import { HEALTH_CHECKS_PER_RUN } from "../../packages/core/src/keeper-state.ts";
 import { loadState } from "../../scripts/lib/net.ts";
 
 const RPC_URL = process.env.STELLAR_RPC_URL ?? "https://soroban-testnet.stellar.org";
@@ -100,7 +101,13 @@ async function main(): Promise<void> {
   emit("info", "start", { keeper: me, guards: views.map((v) => ({ name: v.name, guard: v.st.contracts.guard, pool: v.st.contracts.pool })), rpc: RPC_URL, runId: deployment.runId });
 
   const kv = memoryKv();
-  const opts = { subrequestBudget: Number(process.env.SUBREQUEST_BUDGET ?? "10000"), writeMinIntervalS: 0, log: (m: string) => emit("info", m) };
+  const opts = {
+    subrequestBudget: Number(process.env.SUBREQUEST_BUDGET ?? "10000"),
+    // Least recently checked first, never-checked (new) accounts before all (core healthPick).
+    healthChecksPerRun: Number(process.env.HEALTH_CHECKS_PER_RUN ?? String(HEALTH_CHECKS_PER_RUN)),
+    writeMinIntervalS: 0,
+    log: (m: string) => emit("info", m),
+  };
   let watching = 0;
   let runFailures = 0;
   let beatFailures = 0;

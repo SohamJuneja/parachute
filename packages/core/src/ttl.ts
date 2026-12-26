@@ -41,6 +41,15 @@ export const TTL_BATCH = 25;
 export const LEDGERS_PER_DAY = 17_280;
 /** An entry within this many ledgers of the target is left alone (saves a transaction for nothing). */
 export const TTL_SLACK_LEDGERS = 720;
+/**
+ * A watched entry (a registered account's instance or Key::Account entry) is
+ * extended only when it lives less than this many ledgers past the latest
+ * ledger: 30 days. Anyone can register many accounts of our wasm, each
+ * extended to the maximum TTL (180 days on testnet and mainnet), and they cost
+ * the keeper nothing until they come within 30 days of expiry. Infra keeps
+ * the TTL_SLACK_LEDGERS rule.
+ */
+export const WATCHED_EXTEND_WITHIN_LEDGERS = 30 * LEDGERS_PER_DAY;
 /** How often keeper:service runs maintain(). */
 export const TTL_MAINTENANCE_EVERY_MS = 24 * 60 * 60 * 1000;
 
@@ -260,10 +269,15 @@ async function prepareTtlTx(c: Chain, kp: Keypair, op: xdr.Operation, data: xdr.
 
 /**
  * One TTL pass over `entries` (dependencyEntries order: infra, then watched):
- * restores every archived entry, then extends every live entry short of
- * latestLedger + extendTo by more than TTL_SLACK_LEDGERS, extendTo being the
- * network's maxEntryTtl - 1. Infra entries go first, in their own
- * transactions, so a watched account can never crowd them out.
+ * restores every archived entry, then extends to latestLedger + extendTo
+ * (extendTo being the network's maxEntryTtl - 1):
+ *   - an infra entry when it is short of that by more than TTL_SLACK_LEDGERS;
+ *   - a watched entry only when it lives less than
+ *     WATCHED_EXTEND_WITHIN_LEDGERS (30 days) past latestLedger, lowest
+ *     live_until first (not in input or registration order), so the entries
+ *     nearest expiry are served first when the budget runs out.
+ * Watched restores also go lowest live_until first. Infra entries go first, in
+ * their own transactions, so a watched account can never crowd them out.
  *
  * Each restore and each batch of TTL_BATCH extends is its own transaction in
  * its own try/catch: a failure is logged and the pass goes on. Watched entries
@@ -323,12 +337,15 @@ export async function maintainTtl(c: Chain, kp: Keypair, entries: TtlEntry[], lo
   // Infra first, all of it (restores, then extends), then the watched accounts.
   let rows = first;
   let target = first.latestLedger + extendTo;
-  const due: TtlEntry[] = [];
   const beforeExtend = new Map<string, TtlRow | undefined>();
+  let notDue = 0;
+  const until = (rs: TtlRow[], e: TtlEntry) => rowOf(rs, e)!.liveUntil ?? -1;
   for (const g of ["infra", "watched"] as const) {
     const mine = ordered.filter((e) => group(e) === g);
     const before = restored.length;
-    for (const e of mine.filter((x) => rowOf(first.rows, x)!.state !== "live")) {
+    const archived = mine.filter((x) => rowOf(first.rows, x)!.state !== "live");
+    if (g === "watched") archived.sort((a, b) => until(first.rows, a) - until(first.rows, b));
+    for (const e of archived) {
       if (g === "watched" && budgetLogged) {
         overBudget.push(e.label);
         continue;
@@ -338,11 +355,11 @@ export async function maintainTtl(c: Chain, kp: Keypair, entries: TtlEntry[], lo
     if (restored.length > before) rows = await readTtls(c, ordered);
     for (const r of restored.slice(before)) for (const l of r.labels) log(`ttl: restored ${l}: ${fmtRow(at(first.rows, l))} -> ${fmtRow(at(rows.rows, l))}, tx ${r.hash}`);
     target = rows.latestLedger + extendTo;
-    const list = mine.filter((e) => {
-      const r = rowOf(rows.rows, e)!;
-      return r.state === "live" && (r.liveUntil ?? 0) < target - TTL_SLACK_LEDGERS;
-    });
-    due.push(...list);
+    const dueBy = g === "infra" ? target - TTL_SLACK_LEDGERS : rows.latestLedger + WATCHED_EXTEND_WITHIN_LEDGERS;
+    const live = mine.filter((e) => rowOf(rows.rows, e)!.state === "live");
+    const list = live.filter((e) => until(rows.rows, e) < dueBy);
+    if (g === "watched") list.sort((a, b) => until(rows.rows, a) - until(rows.rows, b));
+    notDue += live.length - list.length;
     for (const e of list) beforeExtend.set(e.label, rowOf(rows.rows, e));
     for (let i = 0; i < list.length; i += TTL_BATCH) {
       const batch = list.slice(i, i + TTL_BATCH);
@@ -359,7 +376,7 @@ export async function maintainTtl(c: Chain, kp: Keypair, entries: TtlEntry[], lo
   log(
     `ttl: ${ordered.length} entries, ${restored.length} restored, ${extendedCount} extended in ${extended.length} tx, ` +
       `${failed.length} failed tx, ${overBudget.length} watched entries over the rent budget, ` +
-      `${ordered.length - due.length - after.rows.filter((r) => r.state !== "live").length} already within ${TTL_SLACK_LEDGERS} ledgers of ${target}; ` +
+      `${notDue} not due (infra within ${TTL_SLACK_LEDGERS} ledgers of ${target}, watched more than ${WATCHED_EXTEND_WITHIN_LEDGERS} ledgers from expiry); ` +
       `spent ${fmt7(spent)} XLM, ${fmt7(watchedSpent)} of the ${fmt7(rentBudget)} XLM watched budget (extendTo ${extendTo}, max entry TTL ${maxEntryTtl})`,
   );
   return { latestLedger: after.latestLedger, maxEntryTtl, extendTo, before: first.rows, after: after.rows, extended, restored, failed, overBudget, spent, watchedSpent, rentBudget };

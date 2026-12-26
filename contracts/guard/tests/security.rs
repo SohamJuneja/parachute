@@ -206,6 +206,7 @@ fn guard_takes_the_pools_oracle_not_another() {
     let env = &w.env;
     // A decoy oracle that says XLM crashed. A guard on this pool must ignore it.
     let decoy = env.register(DemoOracle, (Address::generate(env),));
+    DemoOracleClient::new(env, &decoy).set_assets(&soroban_sdk::vec![env, w.xlm.clone(), w.usdc.clone()]);
     DemoOracleClient::new(env, &decoy).set_price(&decoy, &w.xlm, &0_1000000);
     DemoOracleClient::new(env, &decoy).set_price(&decoy, &w.usdc, &1_0000000);
     let r = rig(&w);

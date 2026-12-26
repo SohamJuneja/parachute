@@ -37,7 +37,7 @@ const GUARD: Table = {
     322: "BelowBlendHfFloor", 323: "TriggerOutOfRange", 324: "TargetOutOfRange", 325: "CapNotPositive",
   },
 };
-const ORACLE: Table = { name: "OracleError", codes: { 401: "NonPositivePrice", 402: "LockHeld", 403: "NotHolder", 404: "BadTtl", 405: "HoldExhausted" } };
+const ORACLE: Table = { name: "OracleError", codes: { 401: "NonPositivePrice", 402: "LockHeld", 403: "NotHolder", 404: "BadTtl", 405: "HoldExhausted", 406: "UnknownAsset" } };
 const COMET: Table = { name: "CometError", codes: { 501: "BadAmount", 502: "InsufficientBalance" } };
 const POOL: Table = {
   name: "PoolError",

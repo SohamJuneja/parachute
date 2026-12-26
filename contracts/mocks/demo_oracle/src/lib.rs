@@ -1,11 +1,18 @@
 #![no_std]
 //! Demo SEP-40 price oracle. TESTNET ONLY.
 //!
-//! ANYONE CAN SET PRICES while no lock is active. `set_price` has no access
-//! control on purpose: the demo lets judges crash the XLM price themselves and
+//! ANYONE CAN SET PRICES while no lock is active, for the listed assets only.
+//! `set_price` has no access control on purpose: the demo lets judges crash the XLM price themselves and
 //! watch the protected account get rescued while its unprotected twin heads to
 //! liquidation. A permissionless oracle is a total loss of funds on any real
 //! network, so this contract must never back a pool that holds value.
+//!
+//! Asset list: `set_price` accepts only the assets the admin listed with
+//! `set_assets(assets)` (on testnet the pool's two reserves, XLM and PUSD,
+//! which are also the only assets the demo prices) and refuses any other with
+//! `UnknownAsset`. With no list stored it refuses every asset, so a fresh
+//! deploy or an upgrade prices nothing until the admin calls `set_assets`.
+//! `assets()` returns the list.
 //!
 //! Concurrent demos share this oracle, so a run can take a short lock:
 //! - `lock(holder, ttl_ledgers)` needs the holder's auth and succeeds when the
@@ -43,13 +50,16 @@
 //! `force_release()` (admin only) frees a stuck or abused lock at once. It
 //! ends the holder's hold as if its cap had been reached: the oracle is free
 //! now, and that holder gets `HoldExhausted` until `COOLDOWN_LEDGERS` have
-//! passed, so the same key cannot take it straight back. A no-op when no lock
-//! is active.
+//! passed, so the same key cannot take it straight back. The cooldown is
+//! stored as its end ledger under `Key::Cooldown(holder)`, not derived from
+//! `since`, so it holds at any ledger sequence (an earlier version set
+//! `since = seq - MAX_HOLD_LEDGERS`, which saturated to 0 below ledger 120
+//! and let the holder straight back in). A no-op when no lock is active.
 //!
 //! `upgrade(new_wasm_hash)` (admin only) swaps the code in place, so the pool,
 //! which fixes its oracle address at creation, keeps working across changes.
 
-use soroban_sdk::{contract, contracterror, contractevent, contractimpl, contracttype, Address, BytesN, Env, Symbol};
+use soroban_sdk::{contract, contracterror, contractevent, contractimpl, contracttype, Address, BytesN, Env, Symbol, Vec};
 
 pub const DECIMALS: u32 = 7;
 pub const MAX_LOCK_TTL: u32 = 60;
@@ -96,6 +106,10 @@ enum Key {
     /// (Before the hold cap the lock lived under `Lock`, without `since`; an
     /// in-place upgrade leaves that record behind, unread.)
     Hold,
+    /// The assets `set_price` accepts (`set_assets`, admin only).
+    Assets,
+    /// The first ledger at which a holder freed by `force_release` may lock again.
+    Cooldown(Address),
 }
 
 #[contracterror]
@@ -111,6 +125,8 @@ pub enum OracleError {
     BadTtl = 404,
     /// The holder used its MAX_HOLD_LEDGERS; it may lock again COOLDOWN_LEDGERS after the hold ended.
     HoldExhausted = 405,
+    /// set_price for an asset that is not in the admin's list (`set_assets`).
+    UnknownAsset = 406,
 }
 
 /// Emitted on every `set_price`, so the price history is visible on explorers.
@@ -145,8 +161,22 @@ pub struct ForceReleased {
     pub ledger: u32,
 }
 
+/// Emitted by `set_assets`.
+#[contractevent]
+pub struct AssetsSet {
+    pub assets: Vec<Address>,
+}
+
 #[contract]
 pub struct DemoOracle;
+
+fn admin(env: &Env) -> Address {
+    env.storage().instance().get(&Key::Admin).expect("admin set in the constructor")
+}
+
+fn listed(env: &Env, asset: &Address) -> bool {
+    env.storage().instance().get::<_, Vec<Address>>(&Key::Assets).is_some_and(|l| l.contains(asset))
+}
 
 fn last_lock(env: &Env) -> Option<Lock> {
     env.storage().instance().get(&Key::Hold)
@@ -181,14 +211,31 @@ impl DemoOracle {
         bump(&env);
     }
 
+    /// Admin only: the assets `set_price` accepts, replacing any earlier list.
+    pub fn set_assets(env: Env, assets: Vec<Address>) {
+        admin(&env).require_auth();
+        env.storage().instance().set(&Key::Assets, &assets);
+        bump(&env);
+        AssetsSet { assets }.publish(&env);
+    }
+
+    /// The assets `set_price` accepts (empty when the admin set none).
+    pub fn assets(env: Env) -> Vec<Address> {
+        env.storage().instance().get(&Key::Assets).unwrap_or_else(|| Vec::new(&env))
+    }
+
     /// Sets `asset`'s price (7 decimals) stamped with the current ledger time.
     /// Public while no lock is active; while one is, only its holder (with auth).
+    /// Only for an asset in the admin's list (`UnknownAsset` otherwise).
     pub fn set_price(env: Env, caller: Address, asset: Address, price: i128) -> Result<(), OracleError> {
         if let Some(lock) = active_lock(&env) {
             if caller != lock.holder {
                 return Err(OracleError::LockHeld);
             }
             caller.require_auth();
+        }
+        if !listed(&env, &asset) {
+            return Err(OracleError::UnknownAsset);
         }
         if price <= 0 {
             return Err(OracleError::NonPositivePrice);
@@ -213,6 +260,13 @@ impl DemoOracle {
             }
         }
         let seq = env.ledger().sequence();
+        let cooldown = Key::Cooldown(holder.clone());
+        if let Some(until) = env.storage().instance().get::<_, u32>(&cooldown) {
+            if seq < until {
+                return Err(OracleError::HoldExhausted);
+            }
+            env.storage().instance().remove(&cooldown);
+        }
         let since = match last_lock(&env) {
             // Active, or ended less than COOLDOWN_LEDGERS ago: the same hold.
             Some(l) if l.holder == holder && seq < l.expires_ledger.saturating_add(COOLDOWN_LEDGERS) => l.since,
@@ -252,15 +306,14 @@ impl DemoOracle {
     /// cooldown (module doc). Returns the holder it freed, or None when no
     /// lock was active.
     pub fn force_release(env: Env) -> Result<Option<Address>, OracleError> {
-        let admin: Address = env.storage().instance().get(&Key::Admin).expect("admin set in the constructor");
-        admin.require_auth();
+        admin(&env).require_auth();
         let Some(mut lock) = active_lock(&env) else { return Ok(None) };
         let seq = env.ledger().sequence();
         lock.expires_ledger = seq;
-        // The hold counts as used up: lock() by the same holder within the
-        // cooldown continues this hold, and store_lock refuses it at the cap.
-        lock.since = seq.saturating_sub(MAX_HOLD_LEDGERS);
         env.storage().instance().set(&Key::Hold, &lock);
+        // The hold counts as used up: lock() by this holder is refused until
+        // the cooldown ends, at any ledger sequence (no subtraction from seq).
+        env.storage().instance().set(&Key::Cooldown(lock.holder.clone()), &seq.saturating_add(COOLDOWN_LEDGERS));
         bump(&env);
         ForceReleased { holder: lock.holder.clone(), ledger: seq }.publish(&env);
         Ok(Some(lock.holder))
@@ -273,8 +326,7 @@ impl DemoOracle {
 
     /// Replaces this contract's code. Admin only.
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
-        let admin: Address = env.storage().instance().get(&Key::Admin).expect("admin set in the constructor");
-        admin.require_auth();
+        admin(&env).require_auth();
         // Kept as deployed on testnet: switching to `update_current_contract`
         // would change this wasm's hash.
         #[allow(deprecated)]
