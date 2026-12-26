@@ -26,8 +26,9 @@
 // --pool blend: the same on Blend's own TestnetV2 pool (deployments/testnet.json
 // blendTestnetPool), whose oracle is a fixed-price mock with admin-only setters
 // (drill-blend-pool.ts header). No lock and no price drop: the account supplies
-// 2,000 XLM and borrows USDC to HF just under 1.04, under its 1.05 trigger,
-// keeps the USDC as the reserve and registers (cap 500).
+// 1,200 XLM and borrows USDC to HF just under 1.04, under its 1.05 trigger,
+// keeps the USDC as the reserve and registers (cap 500); after the rescue it
+// repays what it can from that reserve, since its USDC is near the 95% cap.
 // --alerts-chat also drills the Telegram alerts (keeper/src/alerts-service.ts on
 // the Italy North VM): once the account is registered, and before the price
 // drop, it subscribes that chat to the drill account (deploy/azure/alerts-watch.sh,
@@ -126,10 +127,14 @@ async function main(): Promise<void> {
     const acct = dep.id;
     log(`drill account ${acct}${dep.hash ? `: ${txLink(dep.hash)}` : ""}`);
     await chain.server.fundAddress(acct);
-    const sign = () => ({ owners: { [acct]: owner.publicKey() } });
+    // the pool's emission entries read-write and an instruction margin, as in every rescue and migrate tx:
+    // on a busy pool a submit right after another one (here the clean-up repay right after the rescue) is
+    // otherwise refused outside its footprint (tx acf09178) or over its instructions (tx f98b223f)
+    const sign = () => ({ owners: { [acct]: owner.publicKey() }, readWrite: core.blendEmissionKeys(pool), cpuMarginPct: 15 });
     const self3 = [sv.addr(acct), sv.addr(acct), sv.addr(acct)];
     const sent = (label: string, r: { hash: string }) => log(`  ${label}: ${txLink(r.hash)}`);
-    const supply = (blend ? 2_000n : 10_000n) * S7;
+    // TestnetV2 is Blend's shared pool and its USDC sits near the 95% utilization cap: a small loan, repaid after the rescue
+    const supply = (blend ? 1_200n : 10_000n) * S7;
     // TestnetV2: whole USDC to HF 1.04, then one more so the HF lands just under it
     const borrow = blend ? core.borrowFor(supply, 10_400_000n, await core.readMarketView(chain, st)) + S7 : 1_710n * S7;
     sent(`supply ${core.fmt7(supply)} XLM`, await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, supply)])], sign()));
@@ -172,6 +177,11 @@ async function main(): Promise<void> {
       log(`not rescued yet (${Math.round((Date.now() - t0) / 1000)} s, HF ${hf === undefined ? "?" : core.fmt7(hf)})`);
     }
     if (!rescue) throw new Error(`no rescue of ${acct} within ${WAIT_S} s`);
+    if (blend) {
+      // give the pool its USDC back: the account repays its debt with the reserve the rescue left (Blend refunds any excess)
+      const left = BigInt(await read<bigint>(admin.publicKey(), PUSD, "balance", [sv.addr(acct)]));
+      if (left > 0n) sent(`repay ${core.fmt7(left)} ${debt} from the account (clean-up)`, await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.REPAY, PUSD, left)])], sign()));
+    }
   } finally {
     if (!blend) {
       try {

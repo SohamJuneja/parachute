@@ -34,7 +34,7 @@ import {
   TransactionBuilder,
   type xdr,
 } from "@stellar/stellar-sdk";
-import { blendEmissionKeys, type Chain, classic, fmt7, NeedsRestore, read, restoreFromPreamble, sendAndPoll, type Sent, sv, TxFailed, txLink, withFeeMargin, withReadWrite } from "./chain.ts";
+import { blendEmissionKeys, type Chain, classic, fmt7, NeedsRestore, read, restoreFromPreamble, sendAndPoll, type Sent, sv, TxFailed, txLink, withCpuMargin, withFeeMargin, withReadWrite } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors, hostMessages } from "./errors.ts";
 import { NotWorthIt, rescueWorth, type Worth } from "./economics.ts";
@@ -73,12 +73,23 @@ export type Watched = { name: string; account: string; delegate: string | null }
  * the footprint" and the rescue fails whole. In a crash the pool is busy and
  * that is the worst time to lose a rescue, so they are declared read-write
  * (chain.ts withReadWrite) and their write fee goes into the resource fee,
- * which the keeper's fee check then counts (estimatedNetworkFee). Mutates
- * `sim`; returns the unsigned transaction and how many keys moved.
+ * which the keeper's fee check then counts (estimatedNetworkFee).
+ *
+ * The same race also changes the instruction count: simulated with no time
+ * elapsed, Blend skips the emission update (pool/src/emissions/distributor.rs
+ * 160-165), which costs about 290,000 instructions in the ledger where it runs
+ * (a TestnetV2 repay: 2,592,936 simulated, refused "instructions exceeds amount
+ * specified" in tx f98b223f; 2,863,273 with the update, tx 0e1eef84). A rescue
+ * is about 17M, so RESCUE_CPU_MARGIN_PCT (3%, about 510,000) covers it, for
+ * about 153 stroops (chain.ts withCpuMargin, FEE_PER_10K_INSTRUCTIONS).
+ * Mutates `sim`; returns the unsigned transaction, how many keys moved and the
+ * instructions added.
  */
-export function assembleRescue(tx: Transaction, sim: rpc.Api.SimulateTransactionSuccessResponse, pool: string): { ready: Transaction; moved: number } {
+export const RESCUE_CPU_MARGIN_PCT = 3;
+export function assembleRescue(tx: Transaction, sim: rpc.Api.SimulateTransactionSuccessResponse, pool: string): { ready: Transaction; moved: number; cpuAdded: number } {
+  const cpuAdded = withCpuMargin(sim, RESCUE_CPU_MARGIN_PCT);
   const moved = withReadWrite(sim, blendEmissionKeys(pool));
-  return { ready: rpc.assembleTransaction(tx, withFeeMargin(sim)).build(), moved };
+  return { ready: rpc.assembleTransaction(tx, withFeeMargin(sim)).build(), moved, cpuAdded };
 }
 
 /** A rescue built and simulated in enforce mode, signed, not yet sent. */
@@ -278,8 +289,8 @@ export class Keeper {
     if (rpc.Api.isSimulationRestore(sim2)) throw new NeedsRestore("enforce simulation: needs a restore of archived entries");
     if (!rpc.Api.isSimulationSuccess(sim2)) throw new Error("enforce simulation: unexpected response");
     const before = BigInt(sim2.minResourceFee);
-    const { ready, moved } = assembleRescue(tx2, sim2, this.st.contracts.pool!);
-    log(`  footprint: ${moved} pool emission ${moved === 1 ? "entry" : "entries"} declared read-write, resource fee +${fmt7(BigInt(sim2.minResourceFee) - before)} XLM`);
+    const { ready, moved, cpuAdded } = assembleRescue(tx2, sim2, this.st.contracts.pool!);
+    log(`  footprint: ${moved} pool emission ${moved === 1 ? "entry" : "entries"} declared read-write, ${cpuAdded} instructions added (${RESCUE_CPU_MARGIN_PCT}%), resource fee +${fmt7(BigInt(sim2.minResourceFee) - before)} XLM`);
     ready.sign(this.kp);
     return { quote: q, amount, fee, partial, sim: sim2, ready };
   }

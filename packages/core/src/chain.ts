@@ -592,12 +592,30 @@ export function withFeeMargin<T extends rpc.Api.SimulateTransactionSuccessRespon
   return { ...sim, minResourceFee: bumped.toString() };
 }
 
-/** Raises the simulated instruction count by `pct` percent, capped at the network's 400M per transaction. */
-function withCpuMargin(sim: rpc.Api.SimulateTransactionSuccessResponse, pct: number): void {
+/**
+ * fee_rate_per_instructions_increment, stroops per 10,000 instructions: 3 on
+ * testnet and on mainnet (CONFIG_SETTING_CONTRACT_COMPUTE_V0 read with
+ * getLedgerEntries from soroban-testnet.stellar.org and
+ * soroban-rpc.mainnet.stellar.gateway.fm, 2026-12-27).
+ */
+export const FEE_PER_10K_INSTRUCTIONS = 3n;
+
+/**
+ * Raises the simulated instruction count by `pct` percent, capped at the
+ * network's 400M per transaction, and adds what the extra instructions cost to
+ * the resource fee (instructions are charged as declared). Returns the added
+ * instructions.
+ */
+export function withCpuMargin(sim: rpc.Api.SimulateTransactionSuccessResponse, pct: number): number {
   // SDK 17 XDR values are plain readonly properties (xdr/generated/soroban-resources.d.ts)
   const r = sim.transactionData.build().resources;
   const cpu = Math.min(Math.ceil(r.instructions * (1 + pct / 100)), 400_000_000);
+  const added = cpu - r.instructions;
   sim.transactionData.setResources(cpu, r.diskReadBytes, r.writeBytes);
+  const fee = BigInt(sim.minResourceFee) + ((BigInt(added) + 9_999n) / 10_000n) * FEE_PER_10K_INSTRUCTIONS;
+  sim.transactionData.setResourceFee(fee.toString());
+  sim.minResourceFee = fee.toString();
+  return added;
 }
 
 /** prepareOp, signed by the source, submitted and polled. */
