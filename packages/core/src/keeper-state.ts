@@ -90,6 +90,8 @@ export type State = {
   wasm?: Record<string, string | null>;
   /** account -> ms when the keeper first deferred it to the demo oracle's lock holder */
   deferred?: Record<string, number>;
+  /** paused account -> ms when the keeper last logged its "owner paused" skip (pausedSkipDue) */
+  pausedLogged?: Record<string, number>;
   writtenAt: string | null;
   status: Status;
 };
@@ -297,6 +299,31 @@ export function scanDone(o: { moved: boolean; events: number; pageSize: number; 
   if (!o.moved) return true;
   const at = cursorLedger(o.cursor);
   return o.events < o.pageSize && at !== undefined && at >= o.latestLedger;
+}
+
+/** How often the keeper logs that it skipped the same paused account. */
+export const PAUSED_LOG_EVERY_MS = 60 * 60_000;
+
+/**
+ * Whether to log (and record in recentSkips) the "owner paused" skip of
+ * `account` now: the first time, then at most once per PAUSED_LOG_EVERY_MS.
+ * Marks it logged when it returns true. A paused account stays under its
+ * trigger run after run (the /break/ target does by design), so without this
+ * every run would log the same line.
+ */
+export function pausedSkipDue(s: Pick<State, "pausedLogged">, account: string, now: number): boolean {
+  const last = s.pausedLogged?.[account];
+  if (last !== undefined && now - last < PAUSED_LOG_EVERY_MS) return false;
+  s.pausedLogged = { ...s.pausedLogged, [account]: now };
+  return true;
+}
+
+/** Forgets the account's paused-skip log time, so a later pause is logged at once. */
+export function pausedSkipClear(s: Pick<State, "pausedLogged">, account: string): boolean {
+  if (s.pausedLogged?.[account] === undefined) return false;
+  const { [account]: _, ...rest } = s.pausedLogged;
+  s.pausedLogged = rest;
+  return true;
 }
 
 export function pushRecent<T>(list: T[], item: T): T[] {

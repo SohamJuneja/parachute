@@ -37,6 +37,7 @@ import { type Chain, classic, fmt7, NeedsRestore, read, restoreFromPreamble, sen
 import type { Deployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors, hostMessages } from "./errors.ts";
 import { NotWorthIt, rescueWorth, type Worth } from "./economics.ts";
+import { pausedSkipClear, pausedSkipDue } from "./keeper-state.ts";
 import { lastPrice } from "./prices.ts";
 
 const VALID_FOR_LEDGERS = 60;
@@ -84,6 +85,8 @@ export class Keeper {
   readonly st: Deployment;
   readonly kp: Keypair;
   readonly me: string;
+  /** when each paused account's skip was last logged (keeper-state.ts pausedSkipDue) */
+  private readonly pausedLog: { pausedLogged?: Record<string, number> } = {};
 
   constructor(chain: Chain, st: Deployment, kp: Keypair) {
     this.chain = chain;
@@ -155,9 +158,12 @@ export class Keeper {
         continue;
       }
       if (await this.paused(u.account)) {
-        log(`${name}: HF ${fmt7(hf)} < trigger ${fmt7(cfg.trigger)}, but its owner paused rescues: skipped`);
+        if (pausedSkipDue(this.pausedLog, u.account, Date.now())) {
+          log(`${name}: HF ${fmt7(hf)} < trigger ${fmt7(cfg.trigger)}, but its owner paused rescues: skipped (logged at most once an hour)`);
+        }
         continue;
       }
+      pausedSkipClear(this.pausedLog, u.account);
       log(`${name}: HF ${fmt7(hf)} < trigger ${fmt7(cfg.trigger)}, rescuing`);
       try {
         done.push(await this.rescue(name, u.account, u.delegate));

@@ -35,6 +35,8 @@ import {
   addCandidates,
   adopt,
   applyRegistrations,
+  pausedSkipClear,
+  pausedSkipDue,
   pushRecent,
   recordRescue,
   STATE_KEY,
@@ -408,9 +410,11 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
       const name = `${a.slice(0, 6)}...${a.slice(-4)}`;
       budget.take();
       if (await keeper.paused(a)) {
-        skip(a, "the owner paused rescues (AccountError::Paused, 103)");
+        // Logged the first time and then at most once an hour per account.
+        if (pausedSkipDue(s, a, Date.now())) skip(a, "the owner paused rescues (AccountError::Paused, 103); logged at most once an hour");
         continue;
       }
+      if (pausedSkipClear(s, a)) changed = true;
       let p: Prepared;
       try {
         budget.take(5);

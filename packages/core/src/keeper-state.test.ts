@@ -210,3 +210,18 @@ test("pool views: the demo pool and Blend TestnetV2, each seen as the deployment
   // The demo view is untouched by the second one.
   assert.equal(demo!.st.assets.pusd!.sac, json.assets.pusd.sac);
 });
+
+test("the owner-paused skip is logged once, then at most once an hour, and again at once after a resume", async () => {
+  const { pausedSkipDue, pausedSkipClear, PAUSED_LOG_EVERY_MS } = await import("./keeper-state.ts");
+  const s: { pausedLogged?: Record<string, number> } = {};
+  const t = 1_000_000;
+  assert.equal(pausedSkipDue(s, "CA", t), true);
+  assert.equal(pausedSkipDue(s, "CA", t + 60_000), false);
+  assert.equal(pausedSkipDue(s, "CA", t + PAUSED_LOG_EVERY_MS - 1), false);
+  assert.equal(pausedSkipDue(s, "CB", t + 60_000), true, "each account has its own hour");
+  assert.equal(pausedSkipDue(s, "CA", t + PAUSED_LOG_EVERY_MS), true);
+  assert.equal(pausedSkipClear(s, "CA"), true);
+  assert.equal(pausedSkipClear(s, "CA"), false);
+  assert.equal(pausedSkipDue(s, "CA", t + PAUSED_LOG_EVERY_MS + 1), true, "a fresh pause logs at once");
+  assert.deepEqual(Object.keys(s.pausedLogged!).sort(), ["CA", "CB"]);
+});
