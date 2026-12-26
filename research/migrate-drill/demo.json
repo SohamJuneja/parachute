@@ -1,0 +1,155 @@
+{
+  "pool": "demo pool",
+  "at": "2026-12-26T16:13:46.397Z",
+  "wallet": "GCOS5A4VQVTBX6QYMYYRY2BLTUVAQ3IQ4CAUCULRP5MPAQRAVJ66UYZ6",
+  "walletLoan": {
+    "collateral": "10000.0000000",
+    "debt": "2036.0000025",
+    "hf": "1.0498526"
+  },
+  "account": "CA3BQ6KKGLNQCWVQ4QBQY2WQE3GZL3DUJ7W4W7ZYC3MUI4RQ4SIQV4V5",
+  "estimate": {
+    "txs": 5,
+    "steps": [
+      8,
+      8,
+      8,
+      2,
+      0
+    ],
+    "totalFeeXlm": "0.1519374"
+  },
+  "moves": [
+    {
+      "tx": "0b7e55e3d21963eb3db0cbdcc06fe12fe1d3723f9a7a8130fd44819437c1656b",
+      "steps": 8,
+      "kind": "chunk",
+      "walletHf": "1.0498708",
+      "accountHf": "1.0498130",
+      "fee": "0.0792951"
+    },
+    {
+      "tx": "2befe71165c57087092f883580f3ec55d174a611c72a0543d64921d3a05c45aa",
+      "steps": 8,
+      "kind": "chunk",
+      "walletHf": "1.0499203",
+      "accountHf": "1.0498128",
+      "fee": "0.0121703"
+    },
+    {
+      "tx": "5b07c917786c8eff3a8dc697795b42c8f1f51f723980a0cc9a1bda4bbe44f520",
+      "steps": 8,
+      "kind": "chunk",
+      "walletHf": "1.0505384",
+      "accountHf": "1.0498128",
+      "fee": "0.0121701"
+    },
+    {
+      "tx": "9e3ad98c60e32e8dc6b27b3876cc6b04a086ccf786d09a6269bcae8138caf3b9",
+      "steps": 2,
+      "kind": "closing",
+      "walletHf": "no debt",
+      "accountHf": "1.0498509",
+      "fee": "0.0054987"
+    },
+    {
+      "tx": "e8dc6adc9d5670d13e98ae02b12514822d7e40e68ffccca30288821cc60f507d",
+      "steps": 0,
+      "kind": "collect",
+      "walletHf": "no debt",
+      "accountHf": "1.0498509",
+      "fee": "0.0012550"
+    }
+  ],
+  "feesXlm": "0.1103892",
+  "migratorBalances": [
+    "0",
+    "0"
+  ],
+  "rescue": {
+    "tx": "f1fdaba3562fb2195562a403e2adaba5a8ff47b19c998191939acc459a889069",
+    "keeper": "GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD",
+    "keeperName": "public keeper Italy North",
+    "seconds": 12,
+    "hfBefore": "1.0199998",
+    "hfAfter": "1.1499999",
+    "fee": "2.6928383"
+  },
+  "links": [
+    {
+      "label": "wallet: merge a second friendbot account, PUSD trustline",
+      "tx": "072f5bd20166a4226ef6cc91fc4eccfd62f7dddb8d6ec61c61e5228e67c1d037",
+      "url": "https://stellar.expert/explorer/testnet/tx/072f5bd20166a4226ef6cc91fc4eccfd62f7dddb8d6ec61c61e5228e67c1d037"
+    },
+    {
+      "label": "XLM -> $0.3000000",
+      "tx": "a7eeeaf4eac56d66773a9aa355948607a097c10ff1fd6f876b699c1581bcf58a",
+      "url": "https://stellar.expert/explorer/testnet/tx/a7eeeaf4eac56d66773a9aa355948607a097c10ff1fd6f876b699c1581bcf58a"
+    },
+    {
+      "label": "wallet: supply 10000.0000000 XLM, borrow 2036.0000000 PUSD",
+      "tx": "9299f92f5ec08d6bf7474cdcdb22f961988fc5e1c9b0c3ca23d00e4d414f826f",
+      "url": "https://stellar.expert/explorer/testnet/tx/9299f92f5ec08d6bf7474cdcdb22f961988fc5e1c9b0c3ca23d00e4d414f826f"
+    },
+    {
+      "label": "wallet: spends 1731.0000000 PUSD (keeps 305.0000000 for the reserve)",
+      "tx": "cb791f5e8e3effbc72d445a14b093a8cf0fcd51e97ccabab6339f1946afa5500",
+      "url": "https://stellar.expert/explorer/testnet/tx/cb791f5e8e3effbc72d445a14b093a8cf0fcd51e97ccabab6339f1946afa5500"
+    },
+    {
+      "label": "Deploy your Parachute account",
+      "tx": "f83c14ab0feed330b01202e6802f4951b5893b523ae23931ee6fb2e2ec68d7a5",
+      "url": "https://stellar.expert/explorer/testnet/tx/f83c14ab0feed330b01202e6802f4951b5893b523ae23931ee6fb2e2ec68d7a5"
+    },
+    {
+      "label": "Move your loan: transaction 1 of 5",
+      "tx": "0b7e55e3d21963eb3db0cbdcc06fe12fe1d3723f9a7a8130fd44819437c1656b",
+      "url": "https://stellar.expert/explorer/testnet/tx/0b7e55e3d21963eb3db0cbdcc06fe12fe1d3723f9a7a8130fd44819437c1656b"
+    },
+    {
+      "label": "Move your loan: transaction 2 of 5",
+      "tx": "2befe71165c57087092f883580f3ec55d174a611c72a0543d64921d3a05c45aa",
+      "url": "https://stellar.expert/explorer/testnet/tx/2befe71165c57087092f883580f3ec55d174a611c72a0543d64921d3a05c45aa"
+    },
+    {
+      "label": "Move your loan: transaction 3 of 5",
+      "tx": "5b07c917786c8eff3a8dc697795b42c8f1f51f723980a0cc9a1bda4bbe44f520",
+      "url": "https://stellar.expert/explorer/testnet/tx/5b07c917786c8eff3a8dc697795b42c8f1f51f723980a0cc9a1bda4bbe44f520"
+    },
+    {
+      "label": "Move your loan: transaction 4 of 5",
+      "tx": "9e3ad98c60e32e8dc6b27b3876cc6b04a086ccf786d09a6269bcae8138caf3b9",
+      "url": "https://stellar.expert/explorer/testnet/tx/9e3ad98c60e32e8dc6b27b3876cc6b04a086ccf786d09a6269bcae8138caf3b9"
+    },
+    {
+      "label": "Move your loan: transaction 5 of 5, collect the dust",
+      "tx": "e8dc6adc9d5670d13e98ae02b12514822d7e40e68ffccca30288821cc60f507d",
+      "url": "https://stellar.expert/explorer/testnet/tx/e8dc6adc9d5670d13e98ae02b12514822d7e40e68ffccca30288821cc60f507d"
+    },
+    {
+      "label": "Put 305 PUSD in your reserve",
+      "tx": "b04e5da7394ad73689d76aed472a1743b32eb88db5e6f49ae7b48cfbb542f95a",
+      "url": "https://stellar.expert/explorer/testnet/tx/b04e5da7394ad73689d76aed472a1743b32eb88db5e6f49ae7b48cfbb542f95a"
+    },
+    {
+      "label": "Turn on protection",
+      "tx": "3d83c3f6c213d994b9acd1001e64c36cec4937622c1822949e08d77920cdfa86",
+      "url": "https://stellar.expert/explorer/testnet/tx/3d83c3f6c213d994b9acd1001e64c36cec4937622c1822949e08d77920cdfa86"
+    },
+    {
+      "label": "XLM -> $0.2914699",
+      "tx": "d2a69c0e8a4dec8b86fa3703ab67bb79b536e6c346697776d6f86c2440c2cc60",
+      "url": "https://stellar.expert/explorer/testnet/tx/d2a69c0e8a4dec8b86fa3703ab67bb79b536e6c346697776d6f86c2440c2cc60"
+    },
+    {
+      "label": "rescue by public keeper Italy North",
+      "tx": "f1fdaba3562fb2195562a403e2adaba5a8ff47b19c998191939acc459a889069",
+      "url": "https://stellar.expert/explorer/testnet/tx/f1fdaba3562fb2195562a403e2adaba5a8ff47b19c998191939acc459a889069"
+    },
+    {
+      "label": "XLM -> $0.3000000",
+      "tx": "338c39dd85a3f1846665c439700ebd641c362dad832aca837936cca5b0aa6f60",
+      "url": "https://stellar.expert/explorer/testnet/tx/338c39dd85a3f1846665c439700ebd641c362dad832aca837936cca5b0aa6f60"
+    }
+  ]
+}

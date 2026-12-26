@@ -57,6 +57,8 @@ export const MIGRATE_END_SLACK_BPS = 50n;
  * for the account's new pool entries, so it is simulated instead.
  */
 export const LATER_TX_FEE = { base: 40_700n, perStep: 14_900n } as const;
+/** Instruction margin for migrate and collect transactions (prepareOp cpuMarginPct). */
+export const MIGRATE_CPU_MARGIN_PCT = 25;
 /** Declared fee of the dust collect (one pool.submit, no migrator), rounded up. */
 export const COLLECT_FEE = 40_000n;
 
@@ -274,7 +276,7 @@ export function migratePlan(st: Deployment, wallet: string, account: string, t: 
         `Your wallet owes nothing on the pool now. It still holds a few stroops of ${coll} collateral there, left so the move never depended on the ledger it landed in. This withdraws them to your wallet.`,
         "Only your wallet is involved: no Parachute contract is called.",
       ],
-      build: { kind: "soroban", op: migrateOp(st, wallet, account, t) },
+      build: { kind: "soroban", op: migrateOp(st, wallet, account, t), cpuMarginPct: MIGRATE_CPU_MARGIN_PCT },
     };
   }
   const summary =
@@ -294,7 +296,7 @@ export function migratePlan(st: Deployment, wallet: string, account: string, t: 
     id: `migrate-${n}`,
     title: total === 1 ? "Move your loan into your account" : `Move your loan: transaction ${n} of ${total}`,
     summary: [...summary, `The migrator (${short(st.contracts.migrator!)}) never holds your funds: tokens go only between the pool, your wallet and your account, and it checks that before it finishes.`],
-    build: { kind: "soroban", op: migrateOp(st, wallet, account, t), owners: { [account]: wallet } },
+    build: { kind: "soroban", op: migrateOp(st, wallet, account, t), owners: { [account]: wallet }, cpuMarginPct: MIGRATE_CPU_MARGIN_PCT },
   };
 }
 
@@ -312,7 +314,7 @@ export type MigrateEstimate = {
 export async function estimateMigration(c: Chain, st: Deployment, s: MigrateState): Promise<MigrateEstimate> {
   if (s.problems.length) throw new CannotMigrate(s.problems.join("; "));
   const txs = planMigration(s.book, s.walletDebtHeld, s.market);
-  const first = await prepareOp(c, s.wallet, migrateOp(st, s.wallet, s.account, txs[0]!), "migrate (estimate)", txs[0]!.kind === "collect" ? {} : { owners: { [s.account]: s.wallet } });
+  const first = await prepareOp(c, s.wallet, migrateOp(st, s.wallet, s.account, txs[0]!), "migrate (estimate)", txs[0]!.kind === "collect" ? { cpuMarginPct: MIGRATE_CPU_MARGIN_PCT } : { owners: { [s.account]: s.wallet }, cpuMarginPct: MIGRATE_CPU_MARGIN_PCT });
   const firstFee = BigInt(first.fee);
   const laterFees = txs.slice(1).map((t) => (t.kind === "collect" ? COLLECT_FEE : LATER_TX_FEE.base + LATER_TX_FEE.perStep * BigInt(t.steps.length)));
   const totalFee = laterFees.reduce((a, b) => a + b, firstFee);

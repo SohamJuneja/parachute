@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "e2e": "node e2e/run.mjs",
     "e2e:protect": "node e2e/protect.mjs",
+    "e2e:migrate": "node e2e/migrate.mjs",
     "e2e:mobile": "node e2e/mobile.mjs",
     "e2e:break": "node e2e/break.mjs",
     "gif": "node e2e/gif.mjs"

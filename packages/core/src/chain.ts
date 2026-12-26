@@ -376,6 +376,14 @@ export type InvokeOpts = {
    * source; without it prepareOp throws NeedsRestore.
    */
   restorer?: Keypair;
+  /**
+   * Extra CPU instructions over the simulated count, in percent (default 0).
+   * On a busy pool a submit can do more work in the ledger it lands in than in
+   * simulation (emission and interest updates), and the host then refuses it
+   * with "operation instructions exceeds amount specified" (Blend TestnetV2,
+   * 2026-12-26). The resource fee margin covers the extra instructions.
+   */
+  cpuMarginPct?: number;
 };
 
 /** The simulation found archived entries and nobody was given to pay for their restore. */
@@ -504,6 +512,7 @@ export async function prepareOp(c: Chain, source: string, op: xdr.Operation, lab
     if (!rpc.Api.isSimulationSuccess(sim2)) throw new Error(`${label}: unexpected enforce-mode simulation response`);
     finalSim = sim2;
   }
+  if (opts.cpuMarginPct) withCpuMargin(finalSim, opts.cpuMarginPct);
   return rpc.assembleTransaction(finalTx, withFeeMargin(finalSim)).build();
 }
 
@@ -525,6 +534,14 @@ export function withFeeMargin<T extends rpc.Api.SimulateTransactionSuccessRespon
   const bumped = fee + (fee * RESOURCE_FEE_MARGIN_PCT + 99n) / 100n;
   sim.transactionData.setResourceFee(bumped.toString());
   return { ...sim, minResourceFee: bumped.toString() };
+}
+
+/** Raises the simulated instruction count by `pct` percent, capped at the network's 400M per transaction. */
+function withCpuMargin(sim: rpc.Api.SimulateTransactionSuccessResponse, pct: number): void {
+  // SDK 17 XDR values are plain readonly properties (xdr/generated/soroban-resources.d.ts)
+  const r = sim.transactionData.build().resources;
+  const cpu = Math.min(Math.ceil(r.instructions * (1 + pct / 100)), 400_000_000);
+  sim.transactionData.setResources(cpu, r.diskReadBytes, r.writeBytes);
 }
 
 /** prepareOp, signed by the source, submitted and polled. */

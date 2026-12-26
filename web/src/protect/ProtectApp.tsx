@@ -8,6 +8,8 @@ import {
   keeperLabel,
   LIMITS,
   type Loan,
+  type MigrateState,
+  planMigration,
   parseAmount,
   publicKeepers,
   type Settings,
@@ -76,7 +78,7 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
         </div>
       </header>
 
-      <Progress stage={stage} />
+      <Progress stage={stage} move={s.moving || (s.walletLoan !== null && !s.ignoreWalletLoan)} />
 
       {s.busy && (
         <p className="caption" data-testid="busy">
@@ -96,6 +98,9 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
         {stage === "deploy" && s.ownerFunded && <Deploy s={s} session={session} />}
         {stage === "fund" && <Fund s={s} session={session} />}
         {stage === "open" && s.loan && <OpenLoan loan={s.loan} session={session} busy={s.busy !== null} />}
+        {(stage === "deploy" || stage === "fund" || stage === "open") && s.ownerFunded && <WalletLoanOffer s={s} session={session} />}
+        {stage === "migrate" && <MoveLoan s={s} session={session} />}
+        {stage === "reserve" && s.loan && <Reserve s={s} loan={s.loan} session={session} />}
         {stage === "protect" && s.loan && (
           <Panel title="Set protection" testid="step-protect">
             <SettingsWithStress loan={s.loan} busy={s.busy !== null} onSubmit={(v) => void session.register(v)} submitLabel="Review: turn on protection" />
@@ -170,12 +175,22 @@ const STAGES: { id: string; label: string }[] = [
   { id: "protect", label: "Set protection" },
   { id: "dashboard", label: "Dashboard" },
 ];
+/** The steps when the loan comes from the wallet instead of being opened in the account. */
+const MOVE_STAGES: { id: string; label: string }[] = [
+  { id: "connect", label: "Connect" },
+  { id: "deploy", label: "Deploy account" },
+  { id: "migrate", label: "Move my loan" },
+  { id: "reserve", label: "Reserve" },
+  { id: "protect", label: "Set protection" },
+  { id: "dashboard", label: "Dashboard" },
+];
 
-function Progress({ stage }: { stage: string }) {
-  const at = STAGES.findIndex((x) => x.id === stage);
+function Progress({ stage, move }: { stage: string; move: boolean }) {
+  const list = move ? MOVE_STAGES : STAGES;
+  const at = list.findIndex((x) => x.id === stage);
   return (
     <ol className="strip steps6" aria-label="Steps">
-      {STAGES.map((x, i) => (
+      {list.map((x, i) => (
         <li key={x.id} className={i < at ? "done" : i === at ? "current active" : "todo"}>
           <span className="price">{i + 1}</span>
           <span className="label">{x.label}</span>
@@ -301,6 +316,124 @@ function OpenLoan({ loan, session, busy }: { loan: Loan; session: ProtectSession
       <button className="primary" disabled={busy || problems.length > 0} onClick={() => c && b && void session.open(c, b, hf)} data-testid="open">
         Review: supply and borrow
       </button>
+    </Panel>
+  );
+}
+
+function WalletLoanLine({ w }: { w: MigrateState }) {
+  return (
+    <p data-testid="wallet-loan">
+      Your wallet has a Blend loan on this pool: {fmtAmount(w.book.wc)} XLM collateral, {fmtAmount(w.book.wd)} PUSD debt, HF {fmtHf(w.walletHf)}.
+    </p>
+  );
+}
+
+/** Before the account holds a loan: point at the wallet's loan, or (test key) offer to make one to move. */
+function WalletLoanOffer({ s, session }: { s: ProtectState; session: ProtectSession }) {
+  const busy = s.busy !== null;
+  if (s.walletLoan && !s.ignoreWalletLoan) {
+    return (
+      <Panel title="Already have a Blend loan?" testid="wallet-loan-found">
+        <WalletLoanLine w={s.walletLoan} />
+        <p className="muted">Deploy your account first. The next step moves this loan into it, so a keeper can protect it.</p>
+      </Panel>
+    );
+  }
+  if (s.signer?.kind !== "testkey" || s.walletLoan) return null;
+  return (
+    <Panel title="Or try moving an existing loan" testid="test-wallet-loan">
+      <p>
+        Most Blend loans today sit in a plain wallet, where nothing can rescue them. This opens one from your test key (5,000 XLM at HF 1.10) so you can try the move: 12 steps in 2
+        transactions, then a third that collects a few stroops of dust back to your wallet.
+      </p>
+      <button disabled={busy} onClick={() => void session.makeTestWalletLoan()} data-testid="make-test-wallet-loan">
+        Make a test wallet loan
+      </button>
+    </Panel>
+  );
+}
+
+function MoveLoan({ s, session }: { s: ProtectState; session: ProtectSession }) {
+  const busy = s.busy !== null;
+  const w = s.walletLoan;
+  const needEstimate = w !== null && s.account !== null && s.estimate === null && s.moveN === 1 && w.problems.length === 0;
+  useEffect(() => {
+    if (needEstimate && !busy && !s.error) void session.estimateMove();
+  }, [needEstimate, busy, s.error, session]);
+  if (!w) return null;
+  let total: number | null = null;
+  let collect = false;
+  let planError: string | null = null;
+  try {
+    const plan = planMigration(w.book, s.moveN === 1 ? w.walletDebtHeld : 0n, w.market);
+    total = s.moveN - 1 + plan.length;
+    collect = plan[0]!.kind === "collect";
+  } catch (e) {
+    planError = e instanceof Error ? e.message : String(e);
+  }
+  const moved = s.loan && s.loan.debtPusd > 0n;
+  return (
+    <Panel title="Move my existing loan" testid="step-migrate">
+      <WalletLoanLine w={w} />
+      {moved && (
+        <p data-testid="moved-so-far">
+          In your account so far: {fmtAmount(s.loan!.collateralXlm)} XLM collateral, {fmtAmount(s.loan!.debtPusd)} PUSD debt, HF {fmtHf(s.loan!.hf)}.
+        </p>
+      )}
+      <p>
+        The Parachute migrator moves it in a loop: your account supplies the XLM your wallet withdrew and borrows PUSD, and your wallet repays with it. Each transaction runs up to 8 of these steps,
+        and every step keeps both loans at HF 1.01 or above. If any step fails, the whole transaction does nothing. The last transaction is your wallet alone collecting the few stroops of collateral the move leaves, so no amount the account approves can change between the moment you sign and the ledger it lands in.
+      </p>
+      {w.problems.map((p) => (
+        <p className="warn-line" key={p}>
+          This loan cannot be moved as it is: {p}.
+        </p>
+      ))}
+      {planError && <p className="warn-line">{planError}</p>}
+      {s.estimate && s.moveN === 1 && (
+        <p className="reserve-line" data-testid="move-estimate">
+          {s.estimate.text}
+        </p>
+      )}
+      <div className="row">
+        <button className="primary" disabled={busy || w.problems.length > 0 || planError !== null || (s.moveN === 1 && !s.estimate && !s.error)} onClick={() => void session.moveNext()} data-testid="move-next">
+          {collect ? `Review: collect the dust (transaction ${s.moveN} of ${total ?? "?"})` : total === 1 ? "Review: move my loan" : `Review: transaction ${s.moveN} of ${total ?? "?"}`}
+        </button>
+        {s.moveN === 1 && (
+          <button disabled={busy} onClick={() => session.skipTheMove()} data-testid="skip-move">
+            Open a new loan instead
+          </button>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+function Reserve({ s, loan, session }: { s: ProtectState; loan: Loan; session: ProtectSession }) {
+  const held = loan.ownerPusd ?? 0n;
+  const suggest = (loan.debtPusd * 15n) / 100n < held ? (loan.debtPusd * 15n) / 100n : held;
+  const [amount, setAmount] = useState(() => fmtAmount(suggest, 0).replace(/,/g, ""));
+  const v = parseAmount(amount);
+  const bad = v === null || v <= 0n ? "Enter an amount of PUSD." : v > held ? `Your wallet holds ${fmtAmount(held)} PUSD.` : null;
+  return (
+    <Panel title="Put a PUSD reserve in your account" testid="step-reserve">
+      <p>
+        Rescues repay your debt from PUSD held in your Parachute account, and the keeper's fee comes out of it too. Your account holds {fmtAmount(loan.reservePusd, 4)} PUSD: the PUSD you borrowed is in your wallet ({fmtAmount(held)}{" "}
+        PUSD).
+      </p>
+      <label className="field">
+        <span>PUSD to put in the reserve</span>
+        <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" data-testid="reserve-amount" />
+      </label>
+      {bad && <p className="warn-line">{bad}</p>}
+      <div className="row">
+        <button className="primary" disabled={s.busy !== null || bad !== null} onClick={() => v && void session.reserve(v)} data-testid="reserve">
+          Review: put it in the reserve
+        </button>
+        <button disabled={s.busy !== null} onClick={() => session.skipTheReserve()} data-testid="skip-reserve">
+          Skip for now
+        </button>
+      </div>
     </Panel>
   );
 }

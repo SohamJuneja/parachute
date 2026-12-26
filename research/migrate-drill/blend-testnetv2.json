@@ -1,0 +1,168 @@
+{
+  "pool": "Blend TestnetV2",
+  "at": "2026-12-26T16:21:41.787Z",
+  "wallet": "GAY7NX2HCJYKEX7MOG24E2AB7YDHIWM75CGYRPWHHRODBSPH4WSMNMMS",
+  "walletLoan": {
+    "collateral": "2000.0005779",
+    "debt": "691.0000380",
+    "hf": "1.0393634"
+  },
+  "account": "CD63RKZQVEJLC3ZXVNNUNX3SY3L74EX5J57TR6LKWPAS3O42ELDYTRYG",
+  "estimate": {
+    "txs": 6,
+    "steps": [
+      8,
+      8,
+      8,
+      8,
+      3,
+      0
+    ],
+    "totalFeeXlm": "0.2300996"
+  },
+  "moves": [
+    {
+      "tx": "842c3d6e6b7aa44f15ec677a360d5ca0ddb8d489feec5fc1f6200ed1ba32559c",
+      "steps": 8,
+      "kind": "chunk",
+      "walletHf": "1.0393731",
+      "accountHf": "1.0393345",
+      "fee": "0.1239962"
+    },
+    {
+      "tx": "94c6a682c7cc72b43624f1ebc08e239ae907e4c9951bb316ce5c0f78ccc5d8eb",
+      "steps": 8,
+      "kind": "chunk",
+      "walletHf": "1.0393903",
+      "accountHf": "1.0393356",
+      "fee": "0.0136589"
+    },
+    {
+      "tx": "769e0e6f0bdf2b990520a89172db4009f410082e5d4a95930cbc7744e31396f1",
+      "steps": 8,
+      "kind": "chunk",
+      "walletHf": "1.0394330",
+      "accountHf": "1.0393359",
+      "fee": "0.0134040"
+    },
+    {
+      "tx": "da5169777fa146e149a97418b591ba38740970e8bc15a9cf8a5610cdd1cec67c",
+      "steps": 8,
+      "kind": "chunk",
+      "walletHf": "1.0397491",
+      "accountHf": "1.0393369",
+      "fee": "0.0136586"
+    },
+    {
+      "tx": "0edb6070813877c37f2fd6905e8ee65d0583759a97d542b2ac39f12c6ec490fc",
+      "steps": 3,
+      "kind": "closing",
+      "walletHf": "no debt",
+      "accountHf": "1.0393656",
+      "fee": "0.0074248"
+    },
+    {
+      "tx": "63d809ff82e37f8009c8574a2e81853ea7e8bac5b05e2c11f7f3d1c77b3cc8e5",
+      "steps": 0,
+      "kind": "collect",
+      "walletHf": "no debt",
+      "accountHf": "1.0393661",
+      "fee": "0.0012697"
+    }
+  ],
+  "retries": [
+    {
+      "n": 2,
+      "error": "Move your loan: transaction 2 of 6: tx 09c2ab8b912c58e1a1635cb96d12975063acbd52dcef7d20880d14a1f0f03d58 FAILED: txFailed (invokeHostFunction: invokeHostFunctionTrapped): host: trying to access contract data key outside of the footprint / contract call failed"
+    },
+    {
+      "n": 4,
+      "error": "Move your loan: transaction 4 of 6: tx 97449f4f084271b81cc1d633a2dc275e8c251785a2ccd25a57e52023daf848a8 FAILED: txFailed (invokeHostFunction: invokeHostFunctionTrapped): host: trying to access contract data key outside of the footprint / contract call failed"
+    },
+    {
+      "n": 5,
+      "error": "Move your loan: transaction 5 of 6: tx 301ff4a6f90fb532c12f690a75604ce34035a83e7804deaea81671b755d383f5 FAILED: txFailed (invokeHostFunction: invokeHostFunctionTrapped): host: trying to access contract data key outside of the footprint / contract call failed"
+    }
+  ],
+  "feesXlm": "0.1734122",
+  "migratorBalances": [
+    "0",
+    "0"
+  ],
+  "rescue": {
+    "tx": "9ac36b22abdb6f2c200dc33a34f456ecdfc844de1e9acc22e1a23d799baef957",
+    "keeper": "GCGSAFWZ5N62GIIHIHICZQO663LPRSXDPMXAMN2KS4ONMXUYPIBWUTZY",
+    "keeperName": "public keeper Malaysia West",
+    "seconds": 12,
+    "hfBefore": "1.0393673",
+    "hfAfter": "1.1500002",
+    "fee": "0.3709365"
+  },
+  "links": [
+    {
+      "label": "wallet: merge a second friendbot account, USDC trustline",
+      "tx": "2231d293bdf2b1c564fecc7e8560bcebf761d41a95171c87653baa0d6d807f00",
+      "url": "https://stellar.expert/explorer/testnet/tx/2231d293bdf2b1c564fecc7e8560bcebf761d41a95171c87653baa0d6d807f00"
+    },
+    {
+      "label": "wallet: supply 2000.0000000 XLM, borrow 691.0000000 USDC",
+      "tx": "e8f4ba4cc797ece128c7288d48c63af7cbad85404ec154e290cb7f38b98245e8",
+      "url": "https://stellar.expert/explorer/testnet/tx/e8f4ba4cc797ece128c7288d48c63af7cbad85404ec154e290cb7f38b98245e8"
+    },
+    {
+      "label": "wallet: spends 588.0000000 USDC (keeps 103.0000000 for the reserve)",
+      "tx": "4c028984faaba35b155043b942e5e52301813061ed974f2bc1008d63063e4317",
+      "url": "https://stellar.expert/explorer/testnet/tx/4c028984faaba35b155043b942e5e52301813061ed974f2bc1008d63063e4317"
+    },
+    {
+      "label": "Deploy your Parachute account",
+      "tx": "be16188f0385b128a4801095f9551cc98f68e0eb22d458476cb7f63226b8c10a",
+      "url": "https://stellar.expert/explorer/testnet/tx/be16188f0385b128a4801095f9551cc98f68e0eb22d458476cb7f63226b8c10a"
+    },
+    {
+      "label": "Move your loan: transaction 1 of 6",
+      "tx": "842c3d6e6b7aa44f15ec677a360d5ca0ddb8d489feec5fc1f6200ed1ba32559c",
+      "url": "https://stellar.expert/explorer/testnet/tx/842c3d6e6b7aa44f15ec677a360d5ca0ddb8d489feec5fc1f6200ed1ba32559c"
+    },
+    {
+      "label": "Move your loan: transaction 2 of 6",
+      "tx": "94c6a682c7cc72b43624f1ebc08e239ae907e4c9951bb316ce5c0f78ccc5d8eb",
+      "url": "https://stellar.expert/explorer/testnet/tx/94c6a682c7cc72b43624f1ebc08e239ae907e4c9951bb316ce5c0f78ccc5d8eb"
+    },
+    {
+      "label": "Move your loan: transaction 3 of 6",
+      "tx": "769e0e6f0bdf2b990520a89172db4009f410082e5d4a95930cbc7744e31396f1",
+      "url": "https://stellar.expert/explorer/testnet/tx/769e0e6f0bdf2b990520a89172db4009f410082e5d4a95930cbc7744e31396f1"
+    },
+    {
+      "label": "Move your loan: transaction 4 of 6",
+      "tx": "da5169777fa146e149a97418b591ba38740970e8bc15a9cf8a5610cdd1cec67c",
+      "url": "https://stellar.expert/explorer/testnet/tx/da5169777fa146e149a97418b591ba38740970e8bc15a9cf8a5610cdd1cec67c"
+    },
+    {
+      "label": "Move your loan: transaction 5 of 6",
+      "tx": "0edb6070813877c37f2fd6905e8ee65d0583759a97d542b2ac39f12c6ec490fc",
+      "url": "https://stellar.expert/explorer/testnet/tx/0edb6070813877c37f2fd6905e8ee65d0583759a97d542b2ac39f12c6ec490fc"
+    },
+    {
+      "label": "Move your loan: transaction 6 of 6, collect the dust",
+      "tx": "63d809ff82e37f8009c8574a2e81853ea7e8bac5b05e2c11f7f3d1c77b3cc8e5",
+      "url": "https://stellar.expert/explorer/testnet/tx/63d809ff82e37f8009c8574a2e81853ea7e8bac5b05e2c11f7f3d1c77b3cc8e5"
+    },
+    {
+      "label": "Put 103 USDC in your reserve",
+      "tx": "5475d3a8e5e63907ab31c132582634a04424d5756f3f7d668e9110e176441bfa",
+      "url": "https://stellar.expert/explorer/testnet/tx/5475d3a8e5e63907ab31c132582634a04424d5756f3f7d668e9110e176441bfa"
+    },
+    {
+      "label": "Turn on protection",
+      "tx": "4f9ee0a98d9b6f25c87573308e0f62fe6c1f112068e6e3c6fe51c0e1dd624def",
+      "url": "https://stellar.expert/explorer/testnet/tx/4f9ee0a98d9b6f25c87573308e0f62fe6c1f112068e6e3c6fe51c0e1dd624def"
+    },
+    {
+      "label": "rescue by public keeper Malaysia West",
+      "tx": "9ac36b22abdb6f2c200dc33a34f456ecdfc844de1e9acc22e1a23d799baef957",
+      "url": "https://stellar.expert/explorer/testnet/tx/9ac36b22abdb6f2c200dc33a34f456ecdfc844de1e9acc22e1a23d799baef957"
+    }
+  ]
+}

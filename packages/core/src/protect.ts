@@ -105,7 +105,7 @@ export type Plan = {
   /** what the action does, in plain words, shown before the readback of the transaction itself */
   summary: string[];
   build:
-    | { kind: "soroban"; op: xdr.Operation; owners?: Record<string, string> }
+    | { kind: "soroban"; op: xdr.Operation; owners?: Record<string, string>; cpuMarginPct?: number }
     | { kind: "classic"; ops: xdr.Operation[] };
 };
 

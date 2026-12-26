@@ -32,6 +32,7 @@
     "drill:auction": "node scripts/drill-auction.ts",
     "drill:blend-pool": "node scripts/drill-blend-pool.ts",
     "drill:keeper": "node scripts/drill-keeper.ts",
+    "drill:migrate": "node scripts/drill-migrate.ts",
     "setup:break": "node scripts/setup-break.ts",
     "break": "node scripts/break.ts",
     "ttl": "node scripts/ttl.ts",
@@ -46,6 +47,7 @@
     "oracle:force-release": "node scripts/oracle-admin.ts force-release",
     "probe:owner-auth": "node scripts/probe-owner-auth.ts",
     "web:e2e:protect": "npm run e2e:protect -w web",
+    "web:e2e:migrate": "npm run e2e:migrate -w web",
     "web:e2e:mobile": "npm run e2e:mobile -w web",
     "web:gif": "npm run gif -w web",
     "keeper:worker:dev": "npm run dev -w keeper-worker"

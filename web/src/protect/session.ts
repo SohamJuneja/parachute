@@ -8,11 +8,20 @@
 // deployments/testnet.json at build time.
 
 import {
+  borrowFor,
   type Chain,
   crashDrill,
   deployPlan,
   describeError,
   ensureFreshPrices,
+  estimateMigration,
+  type MigrateEstimate,
+  type MigrateState,
+  nextMigrateTx,
+  readMigrateState,
+  reservePlan,
+  S7,
+  walletLoanPlan,
   ErrorNamer,
   findProtectAccounts,
   fundPlan,
@@ -29,6 +38,7 @@ import {
   type Readback,
   readback,
   readLoan,
+  readMarketView,
   registerPlan,
   repayPlan,
   type RescueLine,
@@ -47,7 +57,7 @@ import { connectWallet, type Signer, testKey, testKeySigner, walletError } from 
 export const st = mergeDeployment(deploymentJson as StaticDeployment);
 export const EXPLORER = "https://stellar.expert/explorer/testnet";
 
-export type Stage = "connect" | "deploy" | "fund" | "open" | "protect" | "dashboard";
+export type Stage = "connect" | "deploy" | "fund" | "open" | "migrate" | "reserve" | "protect" | "dashboard";
 export type LogKind = "tx" | "info" | "warn" | "error";
 export type LogEntry = { id: number; at: number; kind: LogKind; text: string; hash?: string };
 export type Pending = { plan: Plan; tx: Transaction; rb: Readback; preparedAt: number };
@@ -67,6 +77,18 @@ export type ProtectState = {
   log: LogEntry[];
   error: string | null;
   drill: boolean;
+  /** a Blend loan held by the wallet itself on this pool, to move into the account; null when there is none */
+  walletLoan: MigrateState | null;
+  /** what moving it takes, read before the first signature */
+  estimate: MigrateEstimate | null;
+  /** the next migrate transaction's number (1 based) */
+  moveN: number;
+  /** this session moved a wallet loan (the step strip shows the move path) */
+  moving: boolean;
+  /** the visitor chose to turn protection on without putting a reserve in first */
+  skipReserve: boolean;
+  /** the visitor chose to open a new loan instead of moving the wallet's */
+  ignoreWalletLoan: boolean;
 };
 
 const initial = (): ProtectState => ({
@@ -83,6 +105,12 @@ const initial = (): ProtectState => ({
   log: [],
   error: null,
   drill: false,
+  walletLoan: null,
+  estimate: null,
+  moveN: 1,
+  moving: false,
+  skipReserve: false,
+  ignoreWalletLoan: false,
 });
 
 /** The stage the visitor is at, from what is on chain. */
@@ -91,8 +119,13 @@ export function stageOf(s: ProtectState): Stage {
   if (!s.account) return "deploy";
   const l = s.loan;
   if (!l) return "deploy";
-  if (l.collateralXlm === 0n && l.debtPusd === 0n && !l.config) return l.accountXlm > 0n ? "open" : "fund";
-  if (!l.config) return "protect";
+  if (l.collateralXlm === 0n && l.debtPusd === 0n && !l.config) {
+    if (s.walletLoan && !s.ignoreWalletLoan) return "migrate";
+    return l.accountXlm > 0n ? "open" : "fund";
+  }
+  if (s.walletLoan && !s.ignoreWalletLoan && !l.config) return "migrate"; // between the transactions of a move
+  // A moved loan's reserve is only the borrow margin Blend refunded (a few stroops): ask for one while the wallet holds PUSD.
+  if (!l.config) return l.reservePusd < l.debtPusd / 100n && (l.ownerPusd ?? 0n) > 0n && !s.skipReserve ? "reserve" : "protect";
   return "dashboard";
 }
 
@@ -207,7 +240,8 @@ export class ProtectSession {
     this.push("info", `${s.kind === "testkey" ? "Using a test key" : `Connected ${s.label}`}: ${short(s.address)}.`);
     const accounts = exists ? await findProtectAccounts(this.chain, s.address) : [];
     const last = accounts.at(-1);
-    this.set({ accounts, slot: last ? last.index : 0, account: last ? last.id : null, loan: null, history: [], historyState: "idle" });
+    this.set({ accounts, slot: last ? last.index : 0, account: last ? last.id : null, loan: null, history: [], historyState: "idle", walletLoan: null, estimate: null, moveN: 1, moving: false, skipReserve: false });
+    if (exists) await this.refreshWalletLoan();
     if (last) {
       this.push("info", `Found your Parachute account ${short(last.id)} (slot ${last.index}).`);
       this.namer.addAccount(last.id, "your account");
@@ -219,7 +253,8 @@ export class ProtectSession {
   /** Start over in the next slot: a new account and a new loan, the old one stays as it is. */
   openAnother(): void {
     this.historyFrom = null;
-    this.set({ slot: this.state.accounts.length, account: null, loan: null, history: [], historyState: "idle" });
+    this.set({ slot: this.state.accounts.length, account: null, loan: null, history: [], historyState: "idle", estimate: null, moveN: 1, moving: false, skipReserve: false });
+    void this.refreshWalletLoan();
   }
 
   // ---------- reads ----------
@@ -261,6 +296,71 @@ export class ProtectSession {
     }
   }
 
+  /** Is there a loan in the wallet itself on this pool? Read against the account (or the slot's address before deploy). */
+  async refreshWalletLoan(): Promise<void> {
+    const s = this.state.signer;
+    if (!s) return;
+    const account = this.state.account ?? protectAccountId(this.chain, s.address, this.state.slot);
+    try {
+      const m = await readMigrateState(this.chain, st, s.address, account);
+      const has = m.book.wc > 0n || m.book.wd > 0n;
+      if (this.state.signer?.address === s.address) this.set({ walletLoan: has ? m : null, ...(has ? {} : { estimate: null }) });
+    } catch (e) {
+      console.warn("[protect] wallet loan", e);
+    }
+  }
+
+  /** The whole move, before the first signature: transaction count and fees (simulates the first one). */
+  estimateMove(): Promise<void> {
+    return this.guarded("Planning the move from chain state...", async () => {
+      await this.refreshWalletLoan();
+      const w = this.state.walletLoan;
+      if (!w || !this.state.account) return;
+      this.set({ estimate: await estimateMigration(this.chain, st, w) });
+    });
+  }
+
+  /** The next migrate transaction, planned from chain state read now, then the usual readback and one signature. */
+  moveNext(): Promise<void> {
+    return this.guarded("Planning the next transaction from chain state...", async () => {
+      await this.freshPrices();
+      const r = await nextMigrateTx(this.chain, st, this.owner(), this.acct(), this.state.moveN);
+      if (!r) {
+        this.set({ walletLoan: null });
+        await this.refreshLoan();
+        return;
+      }
+      this.set({ walletLoan: r.state, moving: true });
+      await this.prepare(r.plan);
+    });
+  }
+
+  /** Test key only: open a plain loan from the test key itself (trustline first), so there is a wallet loan to move. */
+  makeTestWalletLoan(): Promise<void> {
+    return this.guarded("Opening a test loan from your test key...", async () => {
+      await this.freshPrices();
+      const owner = this.owner();
+      // changeTrust on an existing trustline only sets its limit again, so it is safe to send every time.
+      const tl = trustlinePlan(st).build;
+      if (tl.kind === "classic") {
+        const sent = await sendAndPoll(this.chain, await this.signer!.signTx(await prepareClassic(this.chain, owner, tl.ops)), "trustline");
+        this.push("tx", "Added a PUSD trustline to your test key.", sent.hash);
+      }
+      const market = await readMarketView(this.chain, st);
+      const borrow = borrowFor(TEST_LOAN_XLM, TEST_LOAN_HF, market) + S7; // one more PUSD so the HF lands just under 1.10
+      await this.prepare(walletLoanPlan(st, owner, TEST_LOAN_XLM, borrow, TEST_LOAN_HF));
+    });
+  }
+
+  /** Go to protection without a reserve (rescues need one, so the settings step warns). */
+  skipTheReserve(): void {
+    this.set({ skipReserve: true });
+  }
+  /** Leave the wallet's loan where it is and open a new one in the account. */
+  skipTheMove(): void {
+    this.set({ ignoreWalletLoan: true });
+  }
+
   // ---------- actions: prepare, read back, sign once ----------
 
   private owner(): string {
@@ -271,17 +371,21 @@ export class ProtectSession {
   }
 
   propose(plan: Plan): Promise<void> {
-    return this.guarded("Preparing the transaction...", async () => {
+    return this.guarded("Preparing the transaction...", () => this.prepare(plan));
+  }
+
+  private async prepare(plan: Plan): Promise<void> {
+    {
       if (plan.id === "open") await this.freshPrices();
       const tx =
         plan.build.kind === "soroban"
-          ? await prepareOp(this.chain, this.owner(), plan.build.op, plan.title, { owners: plan.build.owners })
+          ? await prepareOp(this.chain, this.owner(), plan.build.op, plan.title, { owners: plan.build.owners, cpuMarginPct: plan.build.cpuMarginPct })
           : await prepareClassic(this.chain, this.owner(), plan.build.ops);
       const names = namesFor(st, { [this.owner()]: `your ${this.state.signer!.kind === "testkey" ? "test key" : "wallet"} (${short(this.owner())})` });
       const acct = this.state.account ?? (plan.id === "deploy" ? protectAccountId(this.chain, this.owner(), this.state.slot) : null);
       if (acct) names[acct] = `your Parachute account (${short(acct)})`;
       this.set({ pending: { plan, tx, rb: readback(tx, st, names), preparedAt: Date.now() } });
-    });
+    }
   }
 
   cancel(): void {
@@ -294,12 +398,21 @@ export class ProtectSession {
     if (Date.now() - p.preparedAt > MAX_PENDING_AGE_MS) {
       this.push("info", "That transaction was prepared over 4 minutes ago: rebuilt it. Check the readback again and sign.");
       this.set({ pending: null });
-      return this.propose(p.plan);
+      return p.plan.id.startsWith("migrate-") ? this.moveNext() : this.propose(p.plan);
     }
     return this.guarded(`Waiting for your ${this.state.signer!.label} signature...`, async () => {
       const signed = await this.signer!.signTx(p.tx);
       this.set({ busy: "Submitting and waiting for the ledger..." });
-      const sent = await sendAndPoll(this.chain, signed, p.plan.title);
+      let sent: Awaited<ReturnType<typeof sendAndPoll>>;
+      try {
+        sent = await sendAndPoll(this.chain, signed, p.plan.title);
+      } catch (e) {
+        if (!p.plan.id.startsWith("migrate-")) throw e;
+        // A busy pool can change between simulation and the ledger. The whole transaction reverts,
+        // so the next review plans it again from fresh chain state.
+        this.set({ pending: null });
+        throw new Error(`${this.describe(e)} Nothing moved: the transaction reverted whole. Review it again to plan it from fresh chain state.`);
+      }
       this.set({ pending: null });
       this.push("tx", `${p.plan.title}: done.`, sent.hash);
       await this.after(p.plan, sent.ledger);
@@ -315,7 +428,14 @@ export class ProtectSession {
       this.set({ account: id, accounts: [...this.state.accounts, { index: this.state.slot, id }], historyState: "ready", history: [] });
     }
     await this.refreshLoan();
-    if (plan.id === "deploy" && this.state.signer?.kind === "testkey") {
+    if (plan.id.startsWith("migrate-") || plan.id === "wallet-loan" || plan.id === "deploy") {
+      await this.refreshWalletLoan();
+      if (plan.id.startsWith("migrate-")) {
+        this.set({ moveN: this.state.moveN + 1 });
+        if (!this.state.walletLoan) this.push("info", "Your wallet's loan is now in your Parachute account: the wallet owes nothing and holds no collateral on the pool.");
+      }
+    }
+    if (plan.id === "deploy" && this.state.signer?.kind === "testkey" && !this.state.walletLoan) {
       this.set({ busy: "Funding your account with friendbot..." });
       await this.fundAccountFromFriendbot();
     }
@@ -339,6 +459,7 @@ export class ProtectSession {
   withdraw = (amount: bigint): Promise<void> => this.propose(withdrawPlan(st, this.owner(), this.acct(), amount));
   repay = (amount: bigint): Promise<void> => this.propose(repayPlan(st, this.owner(), this.acct(), amount));
   trustline = (): Promise<void> => this.propose(trustlinePlan(st));
+  reserve = (amount: bigint): Promise<void> => this.propose(reservePlan(st, this.owner(), this.acct(), amount));
 
   // ---------- helper key: prices and the crash drill (no wallet signature) ----------
 
@@ -385,5 +506,9 @@ export class ProtectSession {
     });
   }
 }
+
+/** The test wallet loan: 5,000 XLM at HF 1.10, so its move takes 12 steps in 2 transactions. */
+const TEST_LOAN_XLM = 5_000n * S7;
+const TEST_LOAN_HF = 11_000_000n;
 
 export const short = (a: string): string => (a.length > 14 ? `${a.slice(0, 5)}...${a.slice(-4)}` : a);
