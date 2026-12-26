@@ -99,26 +99,26 @@ Three contracts, plus the Blend v2.0.0 pool, unmodified. One rescue, in order:
 
 ```mermaid
 sequenceDiagram
-    participant K as Keeper
-    participant G as Guard
-    participant P as Blend pool
-    participant O as Pool's oracle
-    participant A as Your account
-    participant D as Rescue delegate
-    K->>G: rescue(account, keeper, amount, fee)
-    G->>P: read your positions
-    G->>O: read prices
-    Note over G: HF under your trigger?<br/>amount and fee within bounds?
-    G->>D: arm(account, amount, fee, keeper)
-    G->>P: submit(from = to = spender = account, [Repay])
-    P->>A: require_auth, so __check_auth runs
-    A->>D: delegated check (CAP-71)
-    D-->>A: approve: a repay of your own debt, as armed
-    P-->>G: done
-    G->>P: read your positions again
-    Note over G: post-check: HF went up, and reached<br/>the trigger or used the max allowed
-    G->>A: fee transfer to the keeper (also approved by the delegate)
-    Note over G: emit rescue event, or revert everything
+    participant Keeper
+    participant Guard
+    participant Pool as Blend pool
+    participant Oracle as Pool oracle
+    participant Account as Your account
+    participant Delegate as Rescue delegate
+    Keeper->>Guard: rescue(account, keeper, amount, fee)
+    Guard->>Pool: read your positions
+    Guard->>Oracle: read prices
+    Note over Guard: HF under your trigger, amount and fee within bounds
+    Guard->>Delegate: arm(account, amount, fee, keeper)
+    Guard->>Pool: submit a Repay, from, spender and to all your account
+    Pool->>Account: require_auth runs check_auth
+    Account->>Delegate: delegated check, CAP-71
+    Delegate-->>Account: approve the repay that was armed
+    Pool-->>Guard: done
+    Guard->>Pool: read your positions again
+    Note over Guard: post-check, HF went up and reached the trigger or used the max
+    Guard->>Account: fee transfer to the keeper, also approved by the delegate
+    Note over Guard: emit the rescue event, or revert everything
 ```
 
 **1. Your account** ([contracts/account](contracts/account)). A small contract account that holds your Blend position and your reserve. You sign everything with a normal wallet (Varial or anything Stellar Wallets Kit supports): the account stores your wallet's address and calls `owner.require_auth_for_args` inside `__check_auth`, so each action is one ordinary wallet approval. It has one extra signer, the rescue delegate, attached through Protocol 27 delegated authentication (CAP-71). You can pause protection at any time.
