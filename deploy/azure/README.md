@@ -16,7 +16,7 @@ Every script takes `KEEPER=1` or `KEEPER=2` from the environment; the settings f
 | `status.sh [lines] [text]` | Service state and the latest JSON log lines, e.g. `status.sh 5 '"msg":"rescue"'`. `UNIT=parachute-alerts` for the alerts service. |
 | `update.sh` | Moves the VM to the latest commit of `BRANCH`, runs `npm ci`, restarts the keeper, and the alerts service where it is installed (its unit file refreshed). |
 | `service.sh stop\|start\|restart\|status` | Stops, starts or restarts the keeper's unit, or prints its state. |
-| `drill-failover.sh [1\|2]` | Stops that keeper, runs `npm run drill:keeper -- --keeper <the other one>` (a fresh protected loan, a price drop, and the rescue must come from the keeper still running), then starts the stopped keeper again, also when the drill fails. |
+| `drill-failover.sh [1\|2] [--pool blend]` | Stops that keeper, runs `npm run drill:keeper -- --keeper <the other one>` (a fresh protected loan, a price drop, and the rescue must come from the keeper still running), then starts the stopped keeper again, also when the drill fails. `--pool blend` runs it on Blend's TestnetV2 pool instead (no lock, no price drop: the loan opens under its trigger). |
 | `set-alerts-secret.sh` | Keeper 1 only. Reads the Telegram bot token from a hidden prompt, checks it with the Bot API's `getMe`, writes it to `/etc/parachute/alerts.env` (root only, 0600) through a managed run command with a protected parameter, installs `parachute-alerts.service` from the checkout and starts it. Prints the bot's username for `deployments/alerts.json`. |
 | `alerts-watch.sh <chat id> <account>\|list` | Subscribes a chat to an account on the alerts service, as `/watch` from that chat would (the chat is told), or lists the subscriptions. `npm run drill:keeper -- --alerts-chat <id>` uses it. |
 | `teardown.sh` | Deletes the resource group and everything in it. |
@@ -30,6 +30,7 @@ KEEPER=2 deploy/azure/set-secret.sh          # .keys/public_keeper_2.json
 KEEPER=2 deploy/azure/status.sh
 npm run drill:keeper                         # a fresh protected loan, a price drop, and a public keeper's rescue
 deploy/azure/drill-failover.sh 1             # keeper 1 stopped: keeper 2 must rescue
+npm run drill:keeper -- --pool blend         # the same on Blend's TestnetV2 pool (the oracle lock is often busy on the demo pool)
 deploy/azure/status.sh 3 '"msg":"rescue"'
 ```
 

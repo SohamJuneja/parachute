@@ -223,7 +223,7 @@ On Windows the same commands work in PowerShell, with one catch: Windows PowerSh
 | `npm run demo:full` | Same, with a real liquidation fill, about 17 minutes |
 | `npm run keeper -- --watch` | Run your own keeper against every protected loan, on both guards |
 | `npm run keeper:service` | The same keeper as a service: JSON logs, a heartbeat memo, exits on fatal errors |
-| `npm run drill:keeper` | Open a protected loan, drop the price, and check a public keeper rescues it (`deploy/azure/drill-failover.sh` stops one keeper first) |
+| `npm run drill:keeper` | Open a protected loan, drop the price, and check a public keeper rescues it (`-- --pool blend` for Blend's TestnetV2 pool; `deploy/azure/drill-failover.sh` stops one keeper first) |
 | `npm run drill:auction` | Rescue a loan during a live liquidation auction |
 | `npm run drill:migrate` | Move a plain wallet's Blend loan into a Parachute account and wait for a public keeper to rescue it (`-- --pool blend` for Blend's TestnetV2 pool) |
 | `npm run break` | The twelve attacks from [/break](https://sohamjuneja.github.io/parachute/break/), simulated from the command line |
