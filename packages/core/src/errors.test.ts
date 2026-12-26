@@ -97,3 +97,14 @@ test("the demo oracle's UnknownAsset (406) is named", () => {
   const e = new SimFailed(`set_price@CAAAAA: simulation failed\n${text}`, text, []);
   assert.match(describeError(e, namer), /OracleError::UnknownAsset/);
 });
+
+test("the migrator's errors (601-607) are named, on both pools", () => {
+  const mig = "C" + "B".repeat(55);
+  const mig2 = "C" + "D".repeat(55);
+  const namer = new ErrorNamer({ contracts: { migrator: mig }, users: {}, assets: {}, blendTestnetPool: { migrator: mig2 } } as never);
+  for (const [code, name] of [[601, "NotOwner"], [604, "BalanceChanged"], [606, "EndHfTooLow"]] as const) {
+    const text = `HostError: Error(Contract, #${code})\n\nEvent log (newest first):\n   0: [Diagnostic Event] contract:${mig}, topics:[error, Error(Contract, #${code})], data:"escalating error to panic"`;
+    assert.match(describeError(new SimFailed(`migrate@CBBBBB: simulation failed\n${text}`, text, []), namer), new RegExp(`MigrateError::${name}`));
+  }
+  assert.equal(namer.name(mig2, 605).name, "MigrateError::TooManySteps");
+});

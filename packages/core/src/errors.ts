@@ -2,7 +2,7 @@
 // instead of a bare `Error(Contract, #316)`.
 //
 // Sources:
-// - our contracts: contracts/{account,rescue_delegate,guard,mocks/*}/src/lib.rs
+// - our contracts: contracts/{account,rescue_delegate,guard,migrator,mocks/*}/src/lib.rs
 // - Blend pool: PoolError in the spec of vendor/blend/v2.0.0/pool_v2.0.0.wasm
 //   (`stellar contract info interface --wasm ...`)
 // - Stellar Asset Contract: ContractError in soroban-env-host 30.0.1
@@ -38,6 +38,10 @@ const GUARD: Table = {
   },
 };
 const ORACLE: Table = { name: "OracleError", codes: { 401: "NonPositivePrice", 402: "LockHeld", 403: "NotHolder", 404: "BadTtl", 405: "HoldExhausted", 406: "UnknownAsset" } };
+const MIGRATOR: Table = {
+  name: "MigrateError",
+  codes: { 601: "NotOwner", 602: "BadAmount", 603: "WalletNotEmpty", 604: "BalanceChanged", 605: "TooManySteps", 606: "EndHfTooLow", 607: "SameAddress" },
+};
 const COMET: Table = { name: "CometError", codes: { 501: "BadAmount", 502: "InsufficientBalance" } };
 const POOL: Table = {
   name: "PoolError",
@@ -76,6 +80,12 @@ export class ErrorNamer {
     add(c.pool, "pool", POOL);
     add(c.demo_oracle, "demo_oracle", ORACLE);
     add(c.mock_comet, "mock_comet", COMET);
+    add(c.migrator, "migrator", MIGRATOR);
+    const bp = st.blendTestnetPool;
+    add(bp?.migrator, "migrator (Blend TestnetV2)", MIGRATOR);
+    add(bp?.guard, "guard (Blend TestnetV2)", GUARD);
+    add(bp?.rescue_delegate, "rescue_delegate (Blend TestnetV2)", RESCUE);
+    add(bp?.pool, "pool (Blend TestnetV2)", POOL);
     for (const [name, u] of Object.entries(st.users)) add(u.account, `${name} account`, ACCOUNT);
     for (const [name, u] of Object.entries(st.demo?.users ?? {})) add(u.account, `demo ${name} account`, ACCOUNT);
     for (const [name, a] of Object.entries(st.assets)) add(a.sac, `${name} SAC`, SAC);

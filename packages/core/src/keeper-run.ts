@@ -87,7 +87,7 @@ export function poolViews(st0: StaticDeployment | Deployment): PoolView[] {
       deferToLock: false,
       st: {
         ...st,
-        contracts: { ...st.contracts, pool: b.pool, guard: b.guard, rescue_delegate: b.rescue_delegate, demo_oracle: b.oracle },
+        contracts: { ...st.contracts, pool: b.pool, guard: b.guard, rescue_delegate: b.rescue_delegate, demo_oracle: b.oracle, migrator: b.migrator ?? "" },
         assets: { ...st.assets, xlm: { code: "XLM", sac: b.assets.XLM }, pusd: { code: "USDC", issuer: b.usdcIssuer, sac: b.assets.USDC } },
       },
     });
@@ -123,6 +123,7 @@ export function ttlDependencies(runs: { view: PoolView; state?: State }[]): Depe
     const add = (label: string, id: string | undefined) => id && contracts.push({ label: `${view.name} ${label}`, id });
     add("guard", k.guard);
     add("rescue_delegate", k.rescue_delegate);
+    add("migrator", k.migrator);
     add("pool", k.pool);
     add("oracle", k.demo_oracle);
     add(`${a.xlm?.code ?? "collateral"} SAC`, a.xlm?.sac);

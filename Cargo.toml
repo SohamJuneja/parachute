@@ -4,6 +4,7 @@ members = [
     "contracts/account",
     "contracts/guard",
     "contracts/rescue_delegate",
+    "contracts/migrator",
     "contracts/mocks/*",
 ]
 

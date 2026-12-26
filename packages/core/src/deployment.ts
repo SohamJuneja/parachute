@@ -40,7 +40,9 @@ export type BlendTestnetPool = {
   usdcIssuer: string;
   guard: string;
   rescue_delegate: string;
-  deployedWasm: { guard: string; rescue_delegate: string };
+  /** the migrator bound to this pool's guard (npm run deploy:migrator) */
+  migrator?: string;
+  deployedWasm: { guard: string; rescue_delegate: string; migrator?: string };
   txs: Record<string, string>;
   /** the latest drill:blend-pool run */
   drill?: { at: string; account: string; rescue: string; hfBefore: string; hfAfter: string; repaid: string; fee: string; feeBps: string };
@@ -52,7 +54,7 @@ export type BlendTestnetPool = {
 // deployments/.demo-state.json (gitignored) holds everything a run creates.
 
 /** Contracts that are infra: everything else (user and demo accounts) is local state. */
-export const STATIC_CONTRACTS = ["mock_comet", "demo_oracle", "backstop", "pool_factory", "pool", "rescue_delegate", "guard"] as const;
+export const STATIC_CONTRACTS = ["mock_comet", "demo_oracle", "backstop", "pool_factory", "pool", "rescue_delegate", "guard", "migrator"] as const;
 /** Infra roles whose public keys are committed: the pool admin, the PUSD issuer and the lender. */
 export const STATIC_ACCOUNTS = ["admin", "issuer", "lender"] as const;
 

@@ -30,7 +30,7 @@ const OUT = "target/wasm32v1-none/release";
 const PINNED = { rustc: "1.100.1", stellar: "30.0.1" };
 
 /** Our contracts: crate name -> built file. */
-const OURS = ["account", "demo_oracle", "guard", "mock_comet", "rescue_delegate"] as const;
+const OURS = ["account", "demo_oracle", "guard", "migrator", "mock_comet", "rescue_delegate"] as const;
 /** Blend release wasms deployed unmodified (vendor/blend/SOURCES.md). */
 const VENDORED: Record<string, string> = {
   backstop: "vendor/blend/v2.0.0/backstop_v2.0.0.wasm",
@@ -112,7 +112,8 @@ type Static = {
   network: { rpc: string; passphrase: string };
   contracts: Record<string, string>;
   /** Second guard and delegate on Blend's own TestnetV2 pool (npm run drill:blend-pool). */
-  blendTestnetPool?: { pool: string; guard: string; rescue_delegate: string; drill?: { account: string } };
+  blendTestnetPool?: { pool: string; guard: string; rescue_delegate: string; migrator?: string; assets?: { USDC: string }; drill?: { account: string } };
+  assets?: Record<string, { sac: string }>;
 };
 type Local = {
   /** The current protected and twin accounts (setup:testnet writes them). */
@@ -133,6 +134,7 @@ const bp = st.blendTestnetPool;
 if (bp) {
   targets.push(["guard (Blend TestnetV2)", bp.guard, built.guard!, "local build"]);
   targets.push(["rescue_delegate (Blend TestnetV2)", bp.rescue_delegate, built.rescue_delegate!, "local build"]);
+  if (bp.migrator) targets.push(["migrator (Blend TestnetV2)", bp.migrator, built.migrator!, "local build"]);
   if (bp.drill) targets.push(["account (Blend TestnetV2 drill)", bp.drill.account, built.account!, "local build"]);
 }
 for (const [name, path] of Object.entries(VENDORED)) {
@@ -196,6 +198,31 @@ for (const [label, id, pool] of guards) {
 }
 console.log("\nguard oracle vs pool oracle (pool.get_config)");
 table(orows);
+
+// ---------- 5. migrator bound to the right guard ----------
+// Each migrator reads its pool and debt asset from its guard at construction
+// (contracts/migrator/src/lib.rs __constructor): check it names the guard,
+// pool and debt asset this file lists next to it.
+const { view } = await import("../packages/core/src/chain.ts");
+const migrators: [string, string | undefined, string | undefined, string | undefined, string | undefined][] = [
+  ["migrator", st.contracts.migrator, st.contracts.guard, st.contracts.pool, st.assets?.pusd?.sac],
+];
+if (bp) migrators.push(["migrator (Blend TestnetV2)", bp.migrator, bp.guard, bp.pool, bp.assets?.USDC]);
+const mrows: string[][] = [["migrator", "id", "guard", "pool", "debt asset", "result"]];
+for (const [label, id, guard, pool, debt] of migrators) {
+  if (!id) continue;
+  try {
+    const cfg = await view<{ guard: string; pool: string; debt_asset: string }>(chain, id, "config");
+    const ok = cfg.guard === guard && cfg.pool === pool && cfg.debt_asset === debt;
+    if (!ok) failed = true;
+    mrows.push([label, short(id), short(cfg.guard), short(cfg.pool), short(cfg.debt_asset), ok ? "match" : "MISMATCH"]);
+  } catch (e) {
+    failed = true;
+    mrows.push([label, short(id), "(read failed)", "", "", e instanceof Error ? e.message : String(e)]);
+  }
+}
+console.log("\nmigrator config vs its guard, pool and debt asset");
+table(mrows);
 finish();
 
 function finish(): never {

@@ -1,0 +1,29 @@
+[package]
+name = "migrator"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib"]
+doctest = false
+
+[features]
+# Lets the shared guard test harness switch to the mainnet Blend wasm.
+blend-mainnet = []
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+# The guard's test harness (contracts/guard/tests/common) needs these.
+guard = { path = "../guard" }
+account = { path = "../account" }
+rescue_delegate = { path = "../rescue_delegate" }
+demo_oracle = { path = "../mocks/demo_oracle" }
+mock_comet = { path = "../mocks/mock_comet" }
+ed25519-dalek = "2.2.0"
+
+[lints]
+workspace = true

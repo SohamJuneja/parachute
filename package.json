@@ -38,6 +38,7 @@
     "mainnet:key": "node scripts/mainnet/key.ts",
     "mainnet:rescue": "node scripts/mainnet/rescue.ts",
     "upload:wasm": "node scripts/upload-wasm.ts",
+    "deploy:migrator": "node scripts/deploy-migrator.ts",
     "oracle:upgrade": "node scripts/oracle-admin.ts upgrade",
     "oracle:set-assets": "node scripts/oracle-admin.ts set-assets",
     "oracle:force-release": "node scripts/oracle-admin.ts force-release",
