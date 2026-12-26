@@ -14,16 +14,25 @@
 // One limit of a live chain, stated on the page: the rescue delegate holds an
 // arm only for the ledger of the guard's own rescue (contracts/rescue_delegate
 // `arm`, `arm.ledger != env.ledger().sequence()` is ArmStale), and a
-// simulation always runs in a later ledger. So an attacker who calls the pool
-// or the token directly always meets NotArmed (201) or ArmStale (202) first.
-// The checks behind that wall (fee recipient, request types, a consumed arm)
-// run only inside a rescue; the page shows them as the next wall, with the
-// test that proves each.
+// simulation always runs in a later ledger. The delegate checks a call's shape
+// before it reads the arm: a root that is neither pool.submit nor the fee
+// transfer is WrongRoot (205, attack 8b) and a submit whose parties are not
+// all the account is WrongParties (206, attack 4a). Every other call through
+// the delegate meets NotArmed (201) or ArmStale (202). The checks behind that
+// wall (fee recipient, request types, a consumed arm) run only inside a
+// rescue; the page shows them as the next wall, with the test that proves each.
+//
+// What counts as shown: the chain returns Error(Auth, InvalidAction) for every
+// refusal inside __check_auth, and the specific reason is only in the
+// simulation's diagnostic events (the contract that raised it and its code,
+// then the host's "failed account authentication with error" for the
+// account). A result counts as refused with the expected error only when
+// those events carry it, from the expected contract.
 //
 // SDK references (@stellar/stellar-sdk 17.4.0, lib/esm/): buildWithDelegatesEntry
 // base/auth.d.ts:290-314; simulateTransaction authMode rpc/server.d.ts:681-732.
 
-import { Address, BASE_FEE, buildWithDelegatesEntry, Operation, rpc, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { Address, BASE_FEE, buildWithDelegatesEntry, Operation, rpc, scValToNative, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { type Chain, fmt7, REQ, request, S7, sv, view } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { ErrorNamer, hostMessages, type NamedError } from "./errors.ts";
@@ -85,6 +94,8 @@ export type AttackInfo = {
   attempt: string;
   target: "healthy" | "paused" | "replay";
   ref: TestRef;
+  /** the test to cite instead when the chain returns this code (attack 6b: an expired arm is 201) */
+  alt?: { code: number; ref: TestRef };
   also?: TestRef[];
   next?: NextWall;
 };
@@ -104,8 +115,8 @@ export const ATTACKS: AttackInfo[] = [
     title: "Charge a fee above the curve",
     attempt: "Call guard.rescue on the paused account for its quoted amount with a fee one stroop above 2% of it, the top of the fee curve.",
     target: "paused",
-    ref: { path: RA, line: 143 },
-    also: [{ path: SEC, line: 272 }],
+    ref: { path: RA, from: 143, line: 149 },
+    also: [{ path: SEC, from: 268, line: 272 }],
   },
   {
     id: "3",
@@ -113,7 +124,7 @@ export const ATTACKS: AttackInfo[] = [
     title: "Repay more than needed (over 1%)",
     attempt: "Call guard.rescue on the paused account with 1 PUSD more than 1.01 times the repay that reaches its target.",
     target: "paused",
-    ref: { path: RA, line: 140 },
+    ref: { path: RA, from: 140, line: 149 },
   },
   {
     id: "4a",
@@ -121,8 +132,8 @@ export const ATTACKS: AttackInfo[] = [
     title: "Send the repay somewhere else",
     attempt: "Call pool.submit for the healthy account with the attacker as `to`, authorized for the account through its rescue delegate.",
     target: "healthy",
-    ref: { path: RA, from: 294, line: 300 },
-    also: [{ path: RA, from: 302, line: 308 }],
+    ref: { path: RA, from: 849, line: 855 },
+    also: [{ path: RA, from: 294, line: 300 }],
   },
   {
     id: "4b",
@@ -130,7 +141,7 @@ export const ATTACKS: AttackInfo[] = [
     title: "Send the fee to the wrong keeper",
     attempt: "Call the PUSD token's transfer from the healthy account to the attacker, authorized through the account's rescue delegate.",
     target: "healthy",
-    ref: { path: RA, from: 153, line: 159 },
+    ref: { path: RA, from: 857, line: 862 },
     next: {
       expect: E.WrongFeeRecipient,
       ref: { path: RA, from: 257, line: 262 },
@@ -143,7 +154,7 @@ export const ATTACKS: AttackInfo[] = [
     title: "Smuggle a Borrow into the submit",
     attempt: "Call pool.submit for the healthy account with a 1 PUSD Repay and a 100 PUSD Borrow, authorized through its rescue delegate.",
     target: "healthy",
-    ref: { path: RA, from: 153, line: 159 },
+    ref: { path: RA, from: 864, line: 871 },
     next: {
       expect: E.WrongRequestType,
       ref: { path: RA, from: 270, line: 276 },
@@ -156,7 +167,7 @@ export const ATTACKS: AttackInfo[] = [
     title: "Smuggle a WithdrawCollateral into the submit",
     attempt: "Call pool.submit for the healthy account with a 1 PUSD Repay and a 100 XLM WithdrawCollateral, authorized through its rescue delegate.",
     target: "healthy",
-    ref: { path: RA, from: 153, line: 159 },
+    ref: { path: RA, from: 873, line: 880 },
     next: {
       expect: E.WrongRequestType,
       ref: { path: RA, from: 278, line: 284 },
@@ -177,7 +188,8 @@ export const ATTACKS: AttackInfo[] = [
     title: "Replay a used arm",
     attempt: "Take the newest rescue that landed on testnet and send its repay again through the same account's rescue delegate.",
     target: "replay",
-    ref: { path: PROPS, line: 373 },
+    ref: { path: PROPS, from: 365, line: 373 },
+    alt: { code: 201, ref: { path: RA, from: 901, line: 911 } },
     next: {
       expect: E.ArmConsumed,
       ref: { path: RA, from: 226, line: 232 },
@@ -196,9 +208,9 @@ export const ATTACKS: AttackInfo[] = [
     id: "8a",
     group: 8,
     title: "Call the account without the owner",
-    attempt: "Call set_paused(true) on the healthy account with an authorization for the account but no owner signature.",
+    attempt: "Call set_paused(true) on the healthy account with the account's own authorization entry and no entry from its owner.",
     target: "healthy",
-    ref: { path: ACCT_TEST, from: 246, line: 250 },
+    ref: { path: ACCT_TEST, from: 359, line: 370 },
   },
   {
     id: "8b",
@@ -214,8 +226,12 @@ export const ATTACKS: AttackInfo[] = [
 export type Outcome = {
   /** the simulation failed (the chain would refuse the transaction) */
   refused: boolean;
-  /** contract errors named from the diagnostic events and the error text */
+  /** contract errors in the simulation's diagnostic events (contract id and code), innermost first */
   errors: NamedError[];
+  /** the host's "failed account authentication with error" event: the account and what its __check_auth returned */
+  authFailure?: { account: string; code?: number; error: string };
+  /** the host's "Unauthorized function call for address" event: the address that had no authorization */
+  unauthorized?: string;
   /** the host's error, e.g. `Error(Contract, #302)` or `Error(Auth, InvalidAction)` */
   host?: string;
   /** host text on error events */
@@ -225,9 +241,57 @@ export type Outcome = {
   latestLedger: number;
 };
 
+/**
+ * The parts of a failed simulation's diagnostic events that name a refusal:
+ * the contract errors (an `error` event whose second topic is
+ * Error(Contract, #N), from the contract that raised it or passed it up),
+ * the host's "failed account authentication with error" event (data:
+ * message, account, the error __check_auth returned) and its "Unauthorized
+ * function call for address" event (data: message, address).
+ */
+export function diagnose(events: xdr.DiagnosticEvent[], namer: ErrorNamer): Pick<Outcome, "errors" | "authFailure" | "unauthorized"> {
+  const all = namer.fromEvents(events);
+  // An account passes its delegate's error up as its own code (the host
+  // reports it once per frame); keep the delegate's named copy only.
+  const errors = all.filter((e) => !(e.name.includes("::unknown #") && all.some((x) => x !== e && x.code === e.code)));
+  let authFailure: Outcome["authFailure"];
+  let unauthorized: string | undefined;
+  for (const d of events) {
+    const ev = d.event;
+    if (ev.body.type !== "v0") continue;
+    const [t0, t1] = ev.body.v0.topics;
+    if (!t0 || t0.type !== "scvSymbol" || t0.value.toString() !== "error" || !t1 || t1.type !== "scvError" || t1.value.type !== "sceAuth") continue;
+    let data: unknown;
+    try {
+      data = scValToNative(ev.body.v0.data);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(data) || typeof data[0] !== "string") continue;
+    if (data[0] === "failed account authentication with error" && typeof data[1] === "string") {
+      const err = data[2] as { type?: string; code?: number; value?: string } | undefined;
+      const code = err?.type === "contract" && typeof err.code === "number" ? err.code : undefined;
+      authFailure ??= { account: data[1], code, error: code !== undefined ? `Error(Contract, #${code})` : `Error(${err?.type ?? "?"}, ${err?.value ?? err?.code ?? "?"})` };
+    } else if (data[0] === "Unauthorized function call for address" && typeof data[1] === "string") {
+      unauthorized ??= data[1];
+    }
+  }
+  return { errors, authFailure, unauthorized };
+}
+
 export type AttackResult = {
   info: AttackInfo;
   expected: Expect;
+  /** the contract expected to raise the error, or for a host refusal the address expected to be named as unauthorized */
+  expectedFrom: { id: string; role: string };
+  /** the test cited for this result (attack 6b cites by the code the chain returned) */
+  ref: TestRef;
+  /** the headline: "Refused", "Refused, but not as expected" or "NOT refused", and what was refused with */
+  headline: { tag: string; error: string };
+  /** under "Chain said": what the diagnostic events carry */
+  events: string;
+  /** when the events do not name the expected reason: that the test proves it */
+  unshown?: string;
   /** one plain sentence on why it failed */
   why: string;
   /** the call that was simulated */
@@ -235,16 +299,36 @@ export type AttackResult = {
   /** how it was authorized */
   auth: string;
   outcome: Outcome;
-  /** the refusal is the expected one */
+  /** the chain showed the expected refusal: its diagnostic events carry the expected error from the expected contract */
   ok: boolean;
 };
 
-/** True when the outcome is a refusal with the expected error. */
-export function matches(o: Outcome, e: Expect): boolean {
+/**
+ * True when the chain showed the expected refusal. A contract error must be
+ * in the diagnostic events with its code and name, raised by `from` when
+ * given. A host refusal must be the host's error, with no contract code from
+ * our own contracts (1xx account, 2xx delegate, 3xx guard), and the events
+ * must name `from` (when given) as the address with no authorization.
+ */
+export function matches(o: Outcome, e: Expect, from?: string): boolean {
   if (!o.refused) return false;
-  if (e.kind === "contract") return o.errors.some((x) => x.code === e.code && x.name === e.name);
-  // A host refusal with no contract code from our own contracts (1xx account, 2xx delegate, 3xx guard).
-  return o.host === e.text && !o.errors.some((x) => x.code >= 100 && x.code < 400);
+  if (e.kind === "contract") return o.errors.some((x) => x.code === e.code && x.name === e.name && (!from || x.contract === from));
+  return o.host === e.text && !o.errors.some((x) => x.code >= 100 && x.code < 400) && (!from || o.unauthorized === from);
+}
+
+const AUTH_FAILURE = "Error(Auth, InvalidAction)";
+
+/** The headline and, when the events do not carry the expected reason, the note that the test proves it. */
+export function headlineFor(o: Outcome, e: Expect, ok: boolean): { headline: { tag: string; error: string }; unshown?: string } {
+  if (!o.refused) return { headline: { tag: "NOT refused", error: o.raw } };
+  if (ok) return { headline: { tag: "Refused", error: e.kind === "contract" ? `${e.name} (${e.code})` : e.text } };
+  if (o.host === AUTH_FAILURE) {
+    return {
+      headline: { tag: "Refused", error: "auth failure" },
+      unshown: `The diagnostic events do not name the contract error behind it. The specific reason, ${expectText(e)}, is what the test proves.`,
+    };
+  }
+  return { headline: { tag: "Refused, but not as expected", error: primaryError(o, e) } };
 }
 
 /** The error to show first: the expected one when present. */
@@ -264,6 +348,29 @@ export function primaryError(o: Outcome, e: Expect): string {
  * there (temporary storage, ARM_TTL 100 ledgers) is from an earlier ledger,
  * ArmStale; an expired one is gone, NotArmed.
  */
+/** "the rescue delegate CC55...R2JV" for a named error's contract. */
+function roleText(e: NamedError): string {
+  const role = e.role === "rescue_delegate" ? "rescue delegate" : e.role;
+  return `the ${role} ${short(e.contract)}`;
+}
+
+/** One line on what the diagnostic events carry, for under "Chain said". */
+export function eventsLine(o: Outcome, e: Expect, owner?: string): string {
+  if (!o.refused) return "Diagnostic events: nothing refused.";
+  const hit = (e.kind === "contract" && o.errors.find((x) => x.code === e.code && x.name === e.name)) || o.errors[0];
+  if (hit) {
+    const inAuth = o.authFailure && o.authFailure.code === hit.code;
+    const tail = inAuth ? ` inside __check_auth; the host then failed authentication for ${short(o.authFailure!.account)} with ${o.authFailure!.error}` : "";
+    return `Diagnostic events: ${hit.name} (${hit.code}) raised by ${roleText(hit)}${tail}.`;
+  }
+  if (o.unauthorized) {
+    const who = owner && o.unauthorized === owner ? " (the account's owner)" : "";
+    return `Diagnostic events: no contract error; inside the account's __check_auth the host reports "Unauthorized function call for address" for ${short(o.unauthorized)}${who}.`;
+  }
+  if (o.authFailure) return `Diagnostic events: the host failed authentication for ${short(o.authFailure.account)} with ${o.authFailure.error}, and no event names a contract error.`;
+  return "Diagnostic events: no event names a contract error.";
+}
+
 export function replayExpect(paused: boolean, arm: { ledger: number } | null | undefined): Expect {
   if (paused) return E.Paused;
   return arm ? E.ArmStale : E.NotArmed;
@@ -342,14 +449,8 @@ export class Breaker {
   private outcome(sim: rpc.Api.SimulateTransactionResponse): Outcome {
     if (rpc.Api.isSimulationError(sim)) {
       const events = sim.events ?? [];
-      const all = [...this.namer.fromEvents(events), ...this.namer.fromText(sim.error)].filter(
-        (e, i, list) => list.findIndex((x) => x.contract === e.contract && x.code === e.code) === i,
-      );
-      // An account passes its delegate's error up as its own code (the host
-      // reports it once per frame); keep the delegate's named copy only.
-      const errors = all.filter((e) => !(e.name.includes("::unknown #") && all.some((x) => x !== e && x.code === e.code)));
       const host = /HostError: (Error\([A-Za-z]+, [#A-Za-z0-9]+\))/.exec(sim.error)?.[1];
-      return { refused: true, errors, host, messages: hostMessages(events), raw: firstLine(sim.error), latestLedger: sim.latestLedger };
+      return { refused: true, ...diagnose(events, this.namer), host, messages: hostMessages(events), raw: firstLine(sim.error), latestLedger: sim.latestLedger };
     }
     if (rpc.Api.isSimulationRestore(sim)) {
       return { refused: false, errors: [], messages: [], raw: "the simulation asks to restore archived entries first; nothing was refused", latestLedger: sim.latestLedger };
@@ -399,15 +500,23 @@ export class Breaker {
     const H = this.t.healthy.account;
     const P = this.t.paused.account;
     const guard = this.t.guard;
-    const done = (expected: Expect, why: string, call: string, auth: string, outcome: Outcome): AttackResult => ({
-      info,
-      expected,
-      why,
-      call,
-      auth,
-      outcome,
-      ok: matches(outcome, expected),
+    const role = (id: string): { id: string; role: string } => ({
+      id,
+      role: id === guard ? "guard" : id === this.t.rescueDelegate ? "rescue delegate" : id === this.t.owner ? "account's owner" : "account",
     });
+    // The contract expected to raise each code: the guard (3xx), the rescue
+    // delegate (2xx) or the attacked account (1xx); for 8a, the owner as the
+    // address the host names as unauthorized.
+    const fromFor = (e: Expect, account: string) =>
+      role(e.kind === "host" ? this.t.owner : e.code >= 300 ? guard : e.code >= 200 ? this.t.rescueDelegate : account);
+    const done = (expected: Expect, why: string, call: string, auth: string, outcome: Outcome, account = H): AttackResult => {
+      const expectedFrom = fromFor(expected, account);
+      const ok = matches(outcome, expected, expectedFrom.id);
+      // Cite by the code the chain returned where the attack has a second test for it (6b).
+      const shown = outcome.errors.find((x) => x.contract === expectedFrom.id)?.code;
+      const ref = info.alt && shown === info.alt.code ? info.alt.ref : info.ref;
+      return { info, expected, expectedFrom, ref, ...headlineFor(outcome, expected, ok), events: eventsLine(outcome, expected, this.t.owner), why, call, auth, outcome, ok };
+    };
     const viaDelegate = "the account's entry with its rescue delegate attached (CAP-71 delegated auth), as keepers send it";
 
     switch (id) {
@@ -508,7 +617,7 @@ export class Breaker {
           : arm
             ? `The arm of ${at} is still stored, but the delegate honours an arm only in the ledger it was set, so the replay is refused as stale.`
             : `The arm of ${at} lived only in that ledger and has expired, so the delegate finds no arm and refuses the replay.`;
-        return done(expected, why, `pool.submit(${short(r.account)}, ${short(r.account)}, ${short(r.account)}, [Repay ${pusd(r.sent)}]), the repay of tx ${r.hash.slice(0, 8)} again`, viaDelegate, o);
+        return done(expected, why, `pool.submit(${short(r.account)}, ${short(r.account)}, ${short(r.account)}, [Repay ${pusd(r.sent)}]), the repay of tx ${r.hash.slice(0, 8)} again`, viaDelegate, o, r.account);
       }
       case "7": {
         const q = await this.quote(P);
@@ -518,7 +627,7 @@ export class Breaker {
         // attach the delegate, then simulate in enforce mode.
         const recorded = await this.simulate(hostOp(guard, "rescue", c.args), "record_allow_nonroot");
         if (!rpc.Api.isSimulationSuccess(recorded) || rpc.Api.isSimulationRestore(recorded) || !recorded.result) {
-          return done(E.Paused, "The recording step was refused before the account was asked; see the error.", c.text, viaDelegate, this.outcome(recorded));
+          return done(E.Paused, "The recording step was refused before the account was asked; see the error.", c.text, viaDelegate, this.outcome(recorded), P);
         }
         const until = recorded.latestLedger + VALID_FOR_LEDGERS;
         const auth = recorded.result.auth.map((e) =>
@@ -533,6 +642,7 @@ export class Breaker {
           c.text,
           viaDelegate,
           o,
+          P,
         );
       }
       case "8a": {

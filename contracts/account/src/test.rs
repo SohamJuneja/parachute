@@ -349,3 +349,25 @@ fn account_without_delegate_refuses_any_delegate() {
     w.env.set_auths(&owner_auth(&w, &twin, root));
     assert!(TargetClient::new(&w.env, &w.target).try_act(&twin).is_ok());
 }
+
+/// The /break/ page's attack 8a: `set_paused(true)` with the account's own
+/// entry and no owner entry. The owner's `require_auth_for_args` inside
+/// `__check_auth` finds nothing, so the call fails with the host's
+/// Error(Auth, InvalidAction), no contract error code, and the diagnostic
+/// events name the owner as the address with no authorization.
+#[test]
+fn set_paused_with_the_account_entry_alone_is_an_auth_error() {
+    let w = world();
+    let (a, _) = account_entry(&w, &w.account, pause_root(&w, true));
+    w.env.set_auths(&[a]);
+    let got = AccountClient::new(&w.env, &w.account).try_set_paused(&true);
+    assert!(got.is_err());
+    // The host raises Error(Auth, InvalidAction) in the account's frame, as
+    // testnet returns it (the testutils caller sees it rewrapped as a Context error).
+    let events = diag(&w.env);
+    let owner = std::format!("{:?}", w.owner);
+    let hit = events.iter().find(|e| e.contains("Error(Auth, InvalidAction)") && e.contains("Unauthorized function call for address"));
+    assert!(hit.is_some_and(|e| e.contains(owner.trim_start_matches("Contract(").trim_end_matches(')'))), "events:\n{}", events.join("\n"));
+    assert!(!events.iter().any(|e| e.contains("Error(Contract,")), "no contract error code expected:\n{}", events.join("\n"));
+    assert!(!AccountClient::new(&w.env, &w.account).paused());
+}

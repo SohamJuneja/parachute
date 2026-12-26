@@ -6,7 +6,8 @@
 // Serves web/dist (or E2E_URL). Checks the landing page and /protect/ link to
 // /break/, then on /break/: the honest line, makes the attacker key
 // (friendbot), runs every attack and checks each one is refused with the
-// error the contract tests prove, and that the result names that test by
+// error the contract tests prove, that the simulation's diagnostic events
+// show it from the expected contract, and that the result names that test by
 // file:line. Exits non-zero on any miss or console error. Saves
 // docs/screenshot-break.png (E2E_SCREENSHOT). E2E_PORT, CHROME_PATH as in run.mjs.
 
@@ -27,21 +28,25 @@ const fromCaller = (p) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
 const SCREENSHOT = process.env.E2E_SCREENSHOT ? fromCaller(process.env.E2E_SCREENSHOT) : join(ROOT, "docs", WIDTH ? "screenshot-break-phone.png" : "screenshot-break.png");
 const HONEST = "These are simulations against the live contracts, so nothing is spent and every refusal is what the chain would return.";
 
-// What each attack must show, from the tests (packages/core/src/attacks.ts cites the lines).
+// What each attack must show, from the tests (packages/core/src/attacks.ts
+// cites the lines): the headline error, the diagnostic-events line under
+// "Chain said" (the contract that raised it and its code), and the test.
+const GUARD = /raised by the guard CA6P\.\.\.3KDK\.$/;
+const DELEGATE = (n) => new RegExp(`\\(${n}\\) raised by the rescue delegate CC55\\.\\.\\.R2JV inside __check_auth; the host then failed authentication for C[A-Z2-7]{3}\\.\\.\\.[A-Z2-7]{4} with Error\\(Contract, #${n}\\)\\.$`);
 const EXPECT = {
-  1: [/^GuardError::HfAboveTrigger \(302\)$/, "rescue_auth.rs:123"],
-  2: [/^GuardError::FeeAboveBound \(316\)$/, "rescue_auth.rs:143"],
-  3: [/^GuardError::AboveNeeded \(312\)$/, "rescue_auth.rs:140"],
-  "4a": [/^RescueError::WrongParties \(206\)$/, "rescue_auth.rs:294-300"],
-  "4b": [/^RescueError::NotArmed \(201\)$/, "rescue_auth.rs:153-159"],
-  "5a": [/^RescueError::NotArmed \(201\)$/, "rescue_auth.rs:153-159"],
-  "5b": [/^RescueError::NotArmed \(201\)$/, "rescue_auth.rs:153-159"],
-  "6a": [/^RescueError::NotArmed \(201\)$/, "rescue_auth.rs:153-159"],
-  // a replay of the newest rescue: stale while its arm is still stored, else no arm
-  "6b": [/^RescueError::(ArmStale \(202\)|NotArmed \(201\))$/, "properties.rs:373"],
-  7: [/^AccountError::Paused \(103\)$/, "rescue_auth.rs:702-718"],
-  "8a": [/^Error\(Auth, InvalidAction\)$/, "account/src/test.rs:246-250"],
-  "8b": [/^RescueError::WrongRoot \(205\)$/, "rescue_auth.rs:732-752"],
+  1: [/^GuardError::HfAboveTrigger \(302\)$/, GUARD, ["rescue_auth.rs:123"]],
+  2: [/^GuardError::FeeAboveBound \(316\)$/, GUARD, ["rescue_auth.rs:143-149"]],
+  3: [/^GuardError::AboveNeeded \(312\)$/, GUARD, ["rescue_auth.rs:140-149"]],
+  "4a": [/^RescueError::WrongParties \(206\)$/, DELEGATE(206), ["rescue_auth.rs:849-855"]],
+  "4b": [/^RescueError::NotArmed \(201\)$/, DELEGATE(201), ["rescue_auth.rs:857-862"]],
+  "5a": [/^RescueError::NotArmed \(201\)$/, DELEGATE(201), ["rescue_auth.rs:864-871"]],
+  "5b": [/^RescueError::NotArmed \(201\)$/, DELEGATE(201), ["rescue_auth.rs:873-880"]],
+  "6a": [/^RescueError::NotArmed \(201\)$/, DELEGATE(201), ["rescue_auth.rs:153-159"]],
+  // a replay of the newest rescue: stale while its arm is still stored (properties.rs), else no arm (the expired-arm test)
+  "6b": [/^RescueError::(ArmStale \(202\)|NotArmed \(201\))$/, /\((202|201)\) raised by the rescue delegate CC55\.\.\.R2JV inside __check_auth/, ["properties.rs:365-373", "rescue_auth.rs:901-911"]],
+  7: [/^AccountError::Paused \(103\)$/, /AccountError::Paused \(103\) raised by the paused target account CACX\.\.\.AQXF inside __check_auth/, ["rescue_auth.rs:702-718"]],
+  "8a": [/^Error\(Auth, InvalidAction\)$/, /no contract error; inside the account's __check_auth the host reports "Unauthorized function call for address" for GBEV\.\.\.FPA2 \(the account's owner\)\.$/, ["account/src/test.rs:359-370"]],
+  "8b": [/^RescueError::WrongRoot \(205\)$/, DELEGATE(205), ["rescue_auth.rs:732-752"]],
 };
 
 const server = process.env.E2E_URL ? null : await preview({ root: WEB, preview: { port: PORT, strictPort: true } });
@@ -110,19 +115,24 @@ try {
   console.log(`[${secs()}] all ${ids.length} attacks ran`);
 
   for (const id of ids) {
-    const [want, ref] = EXPECT[id];
+    const [want, events, refs] = EXPECT[id];
     const r = await page.$eval(`[data-testid="result-${id}"]`, (el) => ({
       ok: el.getAttribute("data-ok"),
+      tag: el.querySelector(`[data-testid^="tag-"]`)?.textContent.trim() ?? "",
       got: el.querySelector(`[data-testid^="got-"]`)?.textContent.trim() ?? "",
+      events: el.querySelector(`[data-testid^="events-"]`)?.textContent.trim() ?? "",
       text: el.innerText,
     }));
-    const good = r.ok === "true" && want.test(r.got) && r.text.includes(ref);
-    console.log(`  ${good ? "ok  " : "MISS"} ${id.padEnd(3)} ${r.got}  (${ref})`);
-    if (!good) fail(`attack ${id}: data-ok ${r.ok}, got "${r.got}", wanted ${want} and ${ref}\n${r.text}`);
+    const ref = refs.find((x) => r.text.includes(x));
+    // 6b: 202 must cite the stale-arm test, 201 the expired-arm test
+    const refOk = id !== "6b" ? !!ref : (/202/.test(r.got) ? ref === refs[0] : ref === refs[1]);
+    const good = r.ok === "true" && r.tag === "Refused" && want.test(r.got) && events.test(r.events) && refOk;
+    console.log(`  ${good ? "ok  " : "MISS"} ${id.padEnd(3)} ${r.got}  (${ref ?? "no ref"})\n       ${r.events}`);
+    if (!good) fail(`attack ${id}: data-ok ${r.ok}, tag "${r.tag}", got "${r.got}", events "${r.events}", wanted ${want}, ${events} and ${refs}\n${r.text}`);
   }
   const tally = await page.$eval('[data-testid="tally"]', (el) => el.textContent.trim());
   console.log(`  tally: ${tally}`);
-  if (tally !== `${ids.length} of ${ids.length} refused with the expected error`) fail(`tally "${tally}"`);
+  if (tally !== `${ids.length} of ${ids.length} refused with the expected error shown by the chain`) fail(`tally "${tally}"`);
   await checkWidth("/break/ with every result");
 
   mkdirSync(dirname(SCREENSHOT), { recursive: true });

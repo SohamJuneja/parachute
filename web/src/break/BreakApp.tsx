@@ -15,7 +15,6 @@ import {
   expectText,
   makeChain,
   mergeDeployment,
-  primaryError,
   refText,
   refUrl,
   type StaticDeployment,
@@ -195,7 +194,7 @@ export function BreakApp() {
             </button>
             {done.length > 0 && (
               <span className="tally" data-testid="tally">
-                {refused} of {done.length} refused with the expected error
+                {refused} of {done.length} refused with the expected error shown by the chain
               </span>
             )}
           </div>
@@ -205,8 +204,14 @@ export function BreakApp() {
             </p>
           )}
           <p className="note muted">
-            One limit of a live chain: the rescue delegate holds an arm only for the ledger of the guard&apos;s own rescue, and a simulation always runs in a later ledger. So a direct call
-            through the delegate meets NotArmed (201) or ArmStale (202) first. Where a test proves a further wall behind that one, it is shown as the next wall.
+            One limit of a live chain: the rescue delegate holds an arm only for the ledger of the guard&apos;s own rescue, and a simulation always runs in a later ledger. The delegate
+            checks a call&apos;s shape before it reads the arm, so a submit that pays out to someone else (4a) or a call that is neither pool.submit nor the fee transfer (8b) is refused
+            first. Every other call through the delegate meets NotArmed (201) or ArmStale (202). Where a test proves a further wall behind that one, it is shown as the next wall.
+          </p>
+          <p className="note muted">
+            For a refusal inside an account&apos;s authorization the chain itself returns only Error(Auth, InvalidAction). The specific reason is read from the simulation&apos;s
+            diagnostic events (the contract that raised it and its code) and shown under &quot;Chain said&quot;. The count above includes only attacks whose events carry the
+            expected error from the expected contract.
           </p>
         </section>
 
@@ -252,25 +257,34 @@ function Attack({ a, solo, e, canRun, onRun }: { a: AttackInfo; solo: boolean; e
       {r && (
         <div className={`brk-result ${r.ok ? "ok" : "unexpected"}`} data-testid={`result-${a.id}`} data-ok={String(r.ok)}>
           <p className="verdict">
-            <span className="brk-tag">{r.ok ? "Refused" : r.outcome.refused ? "Refused, but not as expected" : "NOT refused"}</span>{" "}
+            <span className="brk-tag" data-testid={`tag-${a.id}`}>
+              {r.headline.tag}
+            </span>{" "}
             <span className="mono" data-testid={`got-${a.id}`}>
-              {primaryError(r.outcome, r.expected)}
+              {r.headline.error}
             </span>
           </p>
-          <p className="brk-why">{r.why}</p>
+          <p className="brk-why">
+            {r.why}
+            {r.unshown && <> {r.unshown}</>}
+          </p>
           <dl>
             <dt>Simulated</dt>
             <dd className="mono">{r.call}</dd>
             <dt>Auth</dt>
             <dd>{r.auth}</dd>
             <dt>Chain said</dt>
-            <dd className="mono">{r.outcome.raw}</dd>
+            <dd>
+              <span className="mono">{r.outcome.raw}</span>
+              <br />
+              <span data-testid={`events-${a.id}`}>{r.events}</span>
+            </dd>
             <dt>Expected</dt>
             <dd>
               <span className="mono" data-testid={`expected-${a.id}`}>
                 {expectText(r.expected)}
               </span>
-              , proven by <Ref r={a.ref} />
+              {r.expected.kind === "host" ? ", naming the account's owner as unauthorized" : `, from the ${r.expectedFrom.role}`}, proven by <Ref r={r.ref} />
               {a.also?.map((x) => (
                 <span key={refText(x)}>
                   {" and "}

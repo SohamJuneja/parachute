@@ -830,3 +830,83 @@ fn stress_model_matches_guard_and_blend() {
     let pct = liquidate(&account, 1_839_856).expect("Blend accepts a liquidation at the predicted price");
     println!("[stress] Blend liquidation first possible at $0.1839856 (auction at {pct}%)");
 }
+
+/// The calls the /break/ page (web/break/, packages/core/src/attacks.ts) makes
+/// on testnet, here with no rescue in progress, so the delegate holds no arm:
+/// - 4a: a Repay with `to` set to the attacker is refused with WrongParties
+///   (206), which the delegate checks before it reads the arm;
+/// - 4b: a fee transfer to the attacker is refused with NotArmed (201);
+/// - 5a, 5b: a Repay with a Borrow, or with a WithdrawCollateral, is refused
+///   with NotArmed (201) before the request types are looked at.
+#[test]
+fn break_page_calls_through_an_unarmed_delegate() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = rig(&w);
+    let attacker = Address::generate(env);
+    assert!(RescueDelegateClient::new(env, &r.delegate).get_arm(&r.account).is_none());
+
+    // 4a. Repay with the attacker as `to`.
+    let reqs = req(env, REPAY, &w.usdc, 10 * S7);
+    let root = submit_invocation(&w, &r.account, &r.account, &attacker, &reqs, Some((&w.usdc, 10 * S7)));
+    env.set_auths(&[delegated_entry(&w, &r.account, &[&r.delegate], root)]);
+    let (res, ev) = expect_fail(env, "4a to=attacker, no arm", || w.pool().try_submit(&r.account, &r.account, &attacker, &reqs));
+    assert!(res.is_err());
+    assert_code(&ev, 206, "4a to=attacker, no arm");
+
+    // 4b. The fee transfer to the attacker.
+    let fee_root = fee_invocation(&w, &r.account, &attacker, S7);
+    env.set_auths(&[delegated_entry(&w, &r.account, &[&r.delegate], fee_root)]);
+    let (res, ev) = expect_fail(env, "4b fee to attacker, no arm", || TokenClient::new(env, &w.usdc).try_transfer(&r.account, &attacker, &S7));
+    assert!(res.is_err());
+    assert_code(&ev, 201, "4b fee to attacker, no arm");
+
+    // 5a. Repay 1 with a Borrow of 100.
+    let mut reqs = req(env, REPAY, &w.usdc, S7);
+    reqs.push_back(pool::Request { request_type: BORROW, address: w.usdc.clone(), amount: 100 * S7 });
+    let root = submit_invocation(&w, &r.account, &r.account, &r.account, &reqs, Some((&w.usdc, S7)));
+    env.set_auths(&[delegated_entry(&w, &r.account, &[&r.delegate], root)]);
+    let (res, ev) = expect_fail(env, "5a repay + borrow, no arm", || w.pool().try_submit(&r.account, &r.account, &r.account, &reqs));
+    assert!(res.is_err());
+    assert_code(&ev, 201, "5a repay + borrow, no arm");
+
+    // 5b. Repay 1 with a WithdrawCollateral of 100 XLM.
+    let mut reqs = req(env, REPAY, &w.usdc, S7);
+    reqs.push_back(pool::Request { request_type: WITHDRAW_COLLATERAL, address: w.xlm.clone(), amount: 100 * S7 });
+    let root = submit_invocation(&w, &r.account, &r.account, &r.account, &reqs, Some((&w.usdc, S7)));
+    env.set_auths(&[delegated_entry(&w, &r.account, &[&r.delegate], root)]);
+    let (res, ev) = expect_fail(env, "5b repay + withdraw, no arm", || w.pool().try_submit(&r.account, &r.account, &r.account, &reqs));
+    assert!(res.is_err());
+    assert_code(&ev, 201, "5b repay + withdraw, no arm");
+    assert_eq!(RescueDelegateClient::new(env, &r.delegate).get_arm(&r.account), None);
+}
+
+/// The /break/ page's replay (attack 6b) once the arm has expired: a rescue
+/// lands, the arm's temporary entry (ARM_TTL 100 ledgers) runs out, and the
+/// same repay sent again through the delegate is refused with NotArmed (201).
+/// While the entry still exists the replay is ArmStale (202): properties.rs.
+#[test]
+fn replay_after_the_arm_expired_is_not_armed() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = rig(&w);
+    let guard = GuardClient::new(env, &r.guard);
+    let keeper = Address::generate(env);
+    w.set_xlm(0_2450000);
+    let q = guard.quote(&r.account);
+    env.set_auths(&rescue_entries(&w, &r, &keeper, q.amount, q.suggested_fee));
+    guard.rescue(&r.account, &keeper, &q.amount, &q.suggested_fee);
+    assert!(RescueDelegateClient::new(env, &r.delegate).get_arm(&r.account).is_some());
+
+    env.ledger().with_mut(|l| {
+        l.sequence_number += 101;
+        l.timestamp += 101 * 5;
+    });
+    assert!(RescueDelegateClient::new(env, &r.delegate).get_arm(&r.account).is_none());
+    let reqs = req(env, REPAY, &w.usdc, q.amount);
+    let root = submit_invocation(&w, &r.account, &r.account, &r.account, &reqs, Some((&w.usdc, q.amount)));
+    env.set_auths(&[delegated_entry(&w, &r.account, &[&r.delegate], root)]);
+    let (res, ev) = expect_fail(env, "replay after the arm expired", || w.pool().try_submit(&r.account, &r.account, &r.account, &reqs));
+    assert!(res.is_err());
+    assert_code(&ev, 201, "replay after the arm expired");
+}
