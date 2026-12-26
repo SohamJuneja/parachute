@@ -397,6 +397,8 @@ export type ReadWriteRule = { contract: string; symbols: string[] };
  * footprint, written or not.
  */
 export const RW_FEE_PER_KEY = 4_000n;
+/** A Blend pool's emission entries (pool/src/storage.rs PoolDataKey::EmisData(u32), UserEmis(UserReserveKey)), which any submit may write. */
+export const blendEmissionKeys = (pool: string): ReadWriteRule[] => [{ contract: pool, symbols: ["EmisData", "UserEmis"] }];
 export const RW_BYTES_PER_KEY = 512;
 
 /**

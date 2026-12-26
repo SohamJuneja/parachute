@@ -39,7 +39,7 @@
 
 import { Operation, type xdr } from "@stellar/stellar-sdk";
 import { mulCeil, mulFloor, SCALAR_12, SCALAR_7 } from "./auction.ts";
-import { type Chain, fmt7, type InvokeOpts, prepareOp, type ReadWriteRule, REQ, request, sv, view } from "./chain.ts";
+import { blendEmissionKeys, type Chain, fmt7, type InvokeOpts, prepareOp, type ReadWriteRule, REQ, request, sv, view } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { HF_NO_DEBT } from "./market.ts";
 import { fmtAmount, fmtHf, hfFrom, type LoanMarket, type Plan, planOpts, protectAccountId, protectSalt, readMarketView, short } from "./protect.ts";
@@ -70,7 +70,7 @@ export const MAX_ACCOUNT_SLOTS = 32;
  * transaction (chain.ts withReadWrite): Blend v2.0.0 PoolDataKey EmisData(u32)
  * and UserEmis(UserReserveKey) (pool/src/storage.rs:134-138).
  */
-export const poolEmissionKeys = (st: Deployment): ReadWriteRule[] => [{ contract: st.contracts.pool!, symbols: ["EmisData", "UserEmis"] }];
+export const poolEmissionKeys = (st: Deployment): ReadWriteRule[] => blendEmissionKeys(st.contracts.pool!);
 
 export type MigrateStep = { withdraw: bigint; borrow: bigint };
 /** Underlying amounts: wallet collateral / debt, account collateral / debt. */

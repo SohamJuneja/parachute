@@ -4,7 +4,7 @@
 # loan, a price drop, and the guard's rescue event must name that keeper),
 # then starts the stopped keeper again, also when the drill fails.
 #
-# Usage: deploy/azure/drill-failover.sh [keeper to stop: 1 or 2, default 1]
+# Usage: deploy/azure/drill-failover.sh [keeper to stop: 1 or 2, default 1] [drill:keeper args, e.g. --pool blend]
 # Keeper N is entry N of deployments/public-keeper.json and KEEPER=N in
 # config.sh.
 set -euo pipefail
@@ -21,4 +21,4 @@ trap 'say "starting keeper $stop again"; KEEPER=$stop "$here/service.sh" start' 
 say "keeper $other ($other_key) stays on:"
 KEEPER=$other "$here/service.sh" status
 cd "$root"
-npm run drill:keeper -- --keeper "$other_key"
+npm run drill:keeper -- --keeper "$other_key" "${@:2}"

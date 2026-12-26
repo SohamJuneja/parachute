@@ -28,12 +28,13 @@ import {
   Contract,
   type Keypair,
   Operation,
+  type Transaction,
   rpc,
   scValToNative,
   TransactionBuilder,
   type xdr,
 } from "@stellar/stellar-sdk";
-import { type Chain, classic, fmt7, NeedsRestore, read, restoreFromPreamble, sendAndPoll, type Sent, sv, TxFailed, txLink, withFeeMargin } from "./chain.ts";
+import { blendEmissionKeys, type Chain, classic, fmt7, NeedsRestore, read, restoreFromPreamble, sendAndPoll, type Sent, sv, TxFailed, txLink, withFeeMargin, withReadWrite } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors, hostMessages } from "./errors.ts";
 import { NotWorthIt, rescueWorth, type Worth } from "./economics.ts";
@@ -63,6 +64,22 @@ export type Quote = {
 export type Report = { hf_before: bigint; hf_after: bigint; repaid: bigint; fee_bps: bigint; fee: bigint };
 
 export type Watched = { name: string; account: string; delegate: string | null };
+
+/**
+ * The enforce-mode simulation of a rescue, assembled for sending. The guard's
+ * pool.submit may write the pool's emission entries (EmisData, UserEmis) in
+ * the ledger it lands in even where simulation, one ledger earlier, only read
+ * them: then the host refuses "trying to access contract data key outside of
+ * the footprint" and the rescue fails whole. In a crash the pool is busy and
+ * that is the worst time to lose a rescue, so they are declared read-write
+ * (chain.ts withReadWrite) and their write fee goes into the resource fee,
+ * which the keeper's fee check then counts (estimatedNetworkFee). Mutates
+ * `sim`; returns the unsigned transaction and how many keys moved.
+ */
+export function assembleRescue(tx: Transaction, sim: rpc.Api.SimulateTransactionSuccessResponse, pool: string): { ready: Transaction; moved: number } {
+  const moved = withReadWrite(sim, blendEmissionKeys(pool));
+  return { ready: rpc.assembleTransaction(tx, withFeeMargin(sim)).build(), moved };
+}
 
 /** A rescue built and simulated in enforce mode, signed, not yet sent. */
 export type Prepared = {
@@ -260,7 +277,9 @@ export class Keeper {
     if (rpc.Api.isSimulationError(sim2)) throw this.simFailure("enforce simulation", sim2);
     if (rpc.Api.isSimulationRestore(sim2)) throw new NeedsRestore("enforce simulation: needs a restore of archived entries");
     if (!rpc.Api.isSimulationSuccess(sim2)) throw new Error("enforce simulation: unexpected response");
-    const ready = rpc.assembleTransaction(tx2, withFeeMargin(sim2)).build();
+    const before = BigInt(sim2.minResourceFee);
+    const { ready, moved } = assembleRescue(tx2, sim2, this.st.contracts.pool!);
+    log(`  footprint: ${moved} pool emission ${moved === 1 ? "entry" : "entries"} declared read-write, resource fee +${fmt7(BigInt(sim2.minResourceFee) - before)} XLM`);
     ready.sign(this.kp);
     return { quote: q, amount, fee, partial, sim: sim2, ready };
   }

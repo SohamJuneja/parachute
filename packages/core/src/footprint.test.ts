@@ -1,4 +1,5 @@
-// npm test: the footprint every migrate transaction is assembled with (no network).
+// npm test: the footprint every migrate transaction and every keeper rescue is
+// assembled with (no network).
 // Blend's emission entries must be read-write even where simulation only read
 // them (chain.ts withReadWrite; TestnetV2 tx 5c76dd85 failed on EmisData(6)).
 import assert from "node:assert/strict";
@@ -6,6 +7,7 @@ import { test } from "node:test";
 import { Account, Address, Keypair, Networks, Operation, rpc, SorobanDataBuilder, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { RW_BYTES_PER_KEY, RW_FEE_PER_KEY, withFeeMargin, withReadWrite } from "./chain.ts";
 import { poolEmissionKeys } from "./migrate.ts";
+import { assembleRescue } from "./rescuer.ts";
 import type { Deployment } from "./deployment.ts";
 
 const pool = Address.contract(Buffer.alloc(32, 1)).toString();
@@ -30,6 +32,7 @@ const elsewhere = key(other, "EmisData", xdr.ScVal.scvU32(6));
 const positions = key(pool, "Positions", new Address(user).toScVal());
 
 const b64 = (k: xdr.LedgerKey) => k.toXDR("base64");
+type Wire = { v1: { tx: { ext: { sorobanData: { resourceFee: bigint; resources: { writeBytes: number; footprint: { readOnly: xdr.LedgerKey[]; readWrite: xdr.LedgerKey[] } } } } } } };
 
 test("a migrate transaction declares the pool's EmisData and UserEmis read-write, and pays for them", () => {
   const st = { contracts: { pool } } as unknown as Deployment;
@@ -59,4 +62,41 @@ test("nothing moves when no key matches", () => {
   const sim = { transactionData: data, minResourceFee: "10" } as unknown as rpc.Api.SimulateTransactionSuccessResponse;
   assert.equal(withReadWrite(sim, [{ contract: pool, symbols: ["EmisData"] }]), 0);
   assert.equal(sim.minResourceFee, "10");
+});
+
+test("a keeper rescue declares the pool's EmisData and UserEmis read-write, and pays for them", () => {
+  const guard = Address.contract(Buffer.alloc(32, 3)).toString();
+  const account = Address.contract(Buffer.alloc(32, 4)).toString();
+  const guardCfg = key(guard, "Account", new Address(account).toScVal());
+  // what an enforce-mode simulation of guard.rescue returns on a pool whose emissions another submit just updated
+  const data = new SorobanDataBuilder().setFootprint([emis, userEmis, resConfig, elsewhere, guardCfg], [positions]).setResources(16_000_000, 40_000, 6_000).setResourceFee(300_000);
+  const sim = { id: "1", latestLedger: 1, events: [], _parsed: true, transactionData: data, minResourceFee: "300000", result: { auth: [], retval: xdr.ScVal.scvVoid() } } as unknown as rpc.Api.SimulateTransactionSuccessResponse;
+  const keeper = Keypair.random().publicKey();
+  const tx = new TransactionBuilder(new Account(keeper, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+    .addOperation(Operation.invokeContractFunction({ contract: guard, function: "rescue", args: [new Address(account).toScVal(), new Address(keeper).toScVal()] }))
+    .setTimeout(30)
+    .build();
+  const { ready, moved } = assembleRescue(tx, sim, pool);
+  assert.equal(moved, 2);
+  assert.equal(sim.minResourceFee, String(300_000n + 2n * RW_FEE_PER_KEY), "the keeper's fee check (estimatedNetworkFee) sees the write fee");
+  const sd = (ready.toEnvelope() as unknown as Wire).v1.tx.ext.sorobanData;
+  assert.deepEqual(new Set(sd.resources.footprint.readWrite.map(b64)), new Set([positions, emis, userEmis].map(b64)));
+  assert.deepEqual(new Set(sd.resources.footprint.readOnly.map(b64)), new Set([resConfig, elsewhere, guardCfg].map(b64)), "the guard's own keys and other pools' emissions stay read-only");
+  assert.equal(sd.resources.writeBytes, 6_000 + 2 * RW_BYTES_PER_KEY);
+  const fee = 300_000n + 2n * RW_FEE_PER_KEY;
+  assert.equal(BigInt(sd.resourceFee), fee + (fee * 20n + 99n) / 100n);
+  assert.ok(BigInt(ready.fee) >= BigInt(sd.resourceFee));
+});
+
+test("a rescue on a pool with no emission keys in its footprint is assembled unchanged", () => {
+  const data = new SorobanDataBuilder().setFootprint([resConfig], [positions]).setResources(1_000, 100, 100).setResourceFee(1_000);
+  const sim = { id: "1", latestLedger: 1, events: [], _parsed: true, transactionData: data, minResourceFee: "1000", result: { auth: [], retval: xdr.ScVal.scvVoid() } } as unknown as rpc.Api.SimulateTransactionSuccessResponse;
+  const tx = new TransactionBuilder(new Account(user, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+    .addOperation(Operation.invokeContractFunction({ contract: pool, function: "submit", args: [] }))
+    .setTimeout(30)
+    .build();
+  const { ready, moved } = assembleRescue(tx, sim, pool);
+  assert.equal(moved, 0);
+  assert.equal(sim.minResourceFee, "1000");
+  assert.deepEqual((ready.toEnvelope() as unknown as Wire).v1.tx.ext.sorobanData.resources.footprint.readWrite.map(b64), [b64(positions)]);
 });
