@@ -12,7 +12,7 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 
 > **For judges**
 >
-> - **Try it:** the [live demo](https://sohamjuneja.github.io/parachute/) (no wallet, about 2.5 minutes) and [protect a loan of your own](https://sohamjuneja.github.io/parachute/protect/) with a testnet wallet.
+> - **Try it:** the [live demo](https://sohamjuneja.github.io/parachute/) (no wallet, about 2.5 minutes), [protect a loan of your own](https://sohamjuneja.github.io/parachute/protect/) with a testnet wallet, and [try to break it](https://sohamjuneja.github.io/parachute/break/): twelve attacks on the live contracts, simulated, so nothing is spent.
 > - **Real:** Blend v2.0.0's own contracts, unmodified; every rescue, auction and fill is a testnet transaction you can open; the mainnet numbers come from Stellar's public data. Parachute also rescued a loan on **Blend's own TestnetV2 pool**, HF 1.0399 to 1.1500 ([54d68981](https://stellar.expert/explorer/testnet/tx/54d68981626bf63ff1b69896e1c5c53b444b4b3bed5c970134b8ce323f8c09cb)).
 > - **Mocked:** the demo pool is our own deployment of Blend's contracts, its oracle is a demo oracle we can crash, PUSD stands in for USDC, and the web demo projects the unprotected loan's fill instead of waiting 15 minutes for one (a full run did wait, see [below](#what-it-looks-like)).
 > - **Run it:** `npm ci`, then `npm run demo` (about 2.5 minutes on testnet), `npm test` (about 15 seconds) and `cargo test` (about 9 minutes from a cold build). No keys or accounts needed.
@@ -142,6 +142,20 @@ Then it arms the delegate, calls Blend, and checks the result. HF must end highe
 
 **A second chance during a live auction.** If an auction has already started, the guard repays and deletes the auction in one `submit`, as long as the loan ends above Blend's floor. Mainnet data says liquidators wait a median of 182 ledgers, about 15 minutes. Parachute can use that window. In our testnet drill the rescue landed at k = 51, took HF from 0.9375 to the target and cancelled the auction ([e9037900](https://stellar.expert/explorer/testnet/tx/e9037900a6ebe9ce8355883e81c2e897fb14ecc17e242064201d5848ee78e372)).
 
+## Try to break it
+
+[Try to break it](https://sohamjuneja.github.io/parachute/break/) runs twelve attacks against the deployed testnet contracts. Each one builds the real transaction an attacker would send, with a throwaway friendbot key as the source, and simulates it. Nothing is signed or submitted, so nothing is spent, and every refusal is what the chain would return. Each result shows the decoded error, one sentence on why it failed, and the contract test that proves it, by file and line.
+
+The attacks: rescue while HF is above the trigger (`HfAboveTrigger` 302); a fee above the curve (`FeeAboveBound` 316); repay more than 1% over what is needed (`AboveNeeded` 312); send the repay somewhere else (`WrongParties` 206) or the fee to the wrong keeper; smuggle a Borrow or WithdrawCollateral into the submit; use the rescue delegate without arming it (`NotArmed` 201) and replay a used arm (`ArmStale` 202); rescue a paused account (`Paused` 103); call the account without its owner (host `Error(Auth, InvalidAction)`) or through the delegate (`WrongRoot` 205).
+
+One limit of a live chain: the rescue delegate holds an arm only for the ledger of the guard's own rescue, and a simulation always runs in a later ledger. So a direct call through the delegate meets `NotArmed` or `ArmStale` first. The page shows the check behind that one (`WrongFeeRecipient` 215, `WrongRequestType` 207, `ArmConsumed` 203) with the test that proves it.
+
+The targets are two live accounts made by `npm run setup:break` ([deployments/break-targets.json](deployments/break-targets.json)). `npm run break` runs the same attacks from the command line; `npm run e2e:break -w web` checks the page at desktop and phone width.
+
+<a href="docs/screenshot-break.png"><img src="docs/screenshot-break-top.png" alt="Try to break it: the page after Run all 12 attacks, 12 of 12 refused with the expected error" width="720"></a>
+
+<sub>The top of the page after "Run all 12 attacks". Click it for all twelve.</sub>
+
 ## Design choices
 
 **Your account, not a vault.** The position never leaves the borrower's own contract account. The delegate can only approve a repay into it and a capped fee.
@@ -207,6 +221,8 @@ On Windows the same commands work in PowerShell, with one catch: Windows PowerSh
 | `npm run drill:keeper` | Open a protected loan, drop the price, and check a public keeper rescues it (`deploy/azure/drill-failover.sh` stops one keeper first) |
 | `npm run drill:auction` | Rescue a loan during a live liquidation auction |
 | `npm run drill:migrate` | Move a plain wallet's Blend loan into a Parachute account and wait for a public keeper to rescue it (`-- --pool blend` for Blend's TestnetV2 pool) |
+| `npm run break` | The twelve attacks from [/break](https://sohamjuneja.github.io/parachute/break/), simulated from the command line |
+| `npm run setup:break` | Make the two target accounts the attacks aim at ([deployments/break-targets.json](deployments/break-targets.json)) |
 | `npm run measure:rescue` | Simulate both rescue types and print resources against network limits (the CPU numbers in [SECURITY.md](SECURITY.md#resource-use)) |
 | `npm run web:dev` | The web app locally |
 | `npm run web:e2e:mobile` | Check both pages at 390 px for anything that overflows (after `npm run web:build`) |
