@@ -202,7 +202,7 @@ export async function dependencyEntries(c: Chain, d: Dependencies, o: Dependency
   return out;
 }
 
-/** Default most one maintenance pass spends, in stroops (5 XLM). keeper:service and npm run ttl read TTL_RENT_BUDGET_XLM. */
+/** Default most one maintenance pass spends on watched accounts, in stroops (5 XLM). keeper:service and npm run ttl read TTL_RENT_BUDGET_XLM. */
 export const DEFAULT_TTL_RENT_BUDGET = 50_000_000n;
 
 /** A rent budget in XLM (up to 7 decimals) as stroops; empty or undefined gives the default. */
@@ -223,13 +223,15 @@ export type TtlReport = {
   failed: { labels: string[]; error: string }[];
   /** watched entries left for a later pass because the rent budget was reached */
   overBudget: string[];
-  /** fees charged in this pass, stroops */
+  /** fees charged in this pass, stroops, infra included */
   spent: bigint;
+  /** the part of `spent` that went to watched entries: what the rent budget limits */
+  watchedSpent: bigint;
   rentBudget: bigint;
 };
 
 export type MaintainOptions = {
-  /** Most this pass spends, in stroops; infra entries are always kept alive, watched ones stop at it. Default DEFAULT_TTL_RENT_BUDGET. */
+  /** Most this pass spends on watched entries, in stroops. Infra is ours and always kept alive, outside the budget. Default DEFAULT_TTL_RENT_BUDGET. */
   rentBudget?: bigint;
 };
 
@@ -266,8 +268,10 @@ async function prepareTtlTx(c: Chain, kp: Keypair, op: xdr.Operation, data: xdr.
  * Each restore and each batch of TTL_BATCH extends is its own transaction in
  * its own try/catch: a failure is logged and the pass goes on. Watched entries
  * stop at the rent budget: a watched transaction is sent only while the fees
- * already charged in this pass (infra included) plus its declared fee stay
- * within it; the rest are logged and wait for a later pass.
+ * already charged for watched entries in this pass plus its declared fee stay
+ * within it; the rest are logged and wait for a later pass. Infra fees do not
+ * count against it, so a costly day for our own entries (a fresh code upload
+ * extended to the maximum, say) does not starve the accounts.
  *
  * An entry getLedgerEntries does not return is tried with a restore (an
  * archived entry may not be served); if that fails it is reported as missing.
@@ -286,6 +290,7 @@ export async function maintainTtl(c: Chain, kp: Keypair, entries: TtlEntry[], lo
   const failed: TtlReport["failed"] = [];
   const overBudget: string[] = [];
   let spent = 0n;
+  let watchedSpent = 0n;
   let budgetLogged = false;
 
   /** Sends one transaction, unless it is a watched one that would go over the budget. */
@@ -294,17 +299,19 @@ export async function maintainTtl(c: Chain, kp: Keypair, entries: TtlEntry[], lo
     const what = kind === "restore" ? `restore ${labels[0]}` : `extend ${batch.length} ${group(batch[0]!)} entries`;
     try {
       const p = await prepareTtlTx(c, kp, op, data, what);
-      if (group(batch[0]!) === "watched" && spent + p.maxFee > rentBudget) {
+      const watched = group(batch[0]!) === "watched";
+      if (watched && watchedSpent + p.maxFee > rentBudget) {
         overBudget.push(...labels);
         if (!budgetLogged) {
           budgetLogged = true;
-          log(`ttl: rent budget reached: spent ${fmt7(spent)} of ${fmt7(rentBudget)} XLM this pass and the next watched transaction may cost ${fmt7(p.maxFee)}; no more watched entries are extended or restored this pass`);
+          log(`ttl: rent budget reached: spent ${fmt7(watchedSpent)} of ${fmt7(rentBudget)} XLM on watched accounts this pass and the next watched transaction may cost ${fmt7(p.maxFee)}; no more watched entries are extended or restored this pass`);
         }
         return;
       }
       const sent = await sendAndPoll(c, p.tx, what);
       const fee = BigInt(sent.feeCharged);
       spent += fee;
+      if (watched) watchedSpent += fee;
       into.push({ hash: sent.hash, labels, fee });
     } catch (err) {
       const error = (err as Error).message.split("\n")[0]!;
@@ -353,7 +360,7 @@ export async function maintainTtl(c: Chain, kp: Keypair, entries: TtlEntry[], lo
     `ttl: ${ordered.length} entries, ${restored.length} restored, ${extendedCount} extended in ${extended.length} tx, ` +
       `${failed.length} failed tx, ${overBudget.length} watched entries over the rent budget, ` +
       `${ordered.length - due.length - after.rows.filter((r) => r.state !== "live").length} already within ${TTL_SLACK_LEDGERS} ledgers of ${target}; ` +
-      `spent ${fmt7(spent)} of ${fmt7(rentBudget)} XLM (extendTo ${extendTo}, max entry TTL ${maxEntryTtl})`,
+      `spent ${fmt7(spent)} XLM, ${fmt7(watchedSpent)} of the ${fmt7(rentBudget)} XLM watched budget (extendTo ${extendTo}, max entry TTL ${maxEntryTtl})`,
   );
-  return { latestLedger: after.latestLedger, maxEntryTtl, extendTo, before: first.rows, after: after.rows, extended, restored, failed, overBudget, spent, rentBudget };
+  return { latestLedger: after.latestLedger, maxEntryTtl, extendTo, before: first.rows, after: after.rows, extended, restored, failed, overBudget, spent, watchedSpent, rentBudget };
 }

@@ -147,7 +147,7 @@ test("B1c: a batch whose simulation fails does not stop later batches", async ()
   assert.equal(r.extended.length, 5);
 });
 
-test("B1d: the rent budget stops spending on watched accounts, never on infra", async () => {
+test("B1d: the rent budget stops spending on watched accounts; infra is outside it", async () => {
   const { l, deps } = world(100, 0);
   const entries = await dependencyEntries(l.chain(), deps);
   // Each extend costs 1 XLM of resource fee (+20% margin declared, +100 stroops inclusion).
@@ -157,11 +157,12 @@ test("B1d: the rent budget stops spending on watched accounts, never on infra", 
   const logs: string[] = [];
   const r = await maintainTtl(l.chain(), kp, entries, (m) => logs.push(m), { rentBudget: budget });
   const declared = 12_000_100n;
-  assert.ok(r.spent <= budget, `spent ${r.spent} <= budget ${budget}`);
-  // infra (1 tx) + 3 watched tx = 4 x 12,000,100 = 4.8 XLM; a 5th would pass 5 XLM.
-  assert.equal(r.extended.length, 4);
-  assert.equal(r.spent, 4n * declared);
-  assert.equal(r.overBudget.length, 200 - 75);
+  assert.ok(r.watchedSpent <= budget, `watched spent ${r.watchedSpent} <= budget ${budget}`);
+  // infra (1 tx, outside the budget), then 4 watched tx = 4.8 XLM; a 5th would pass 5 XLM.
+  assert.equal(r.extended.length, 5);
+  assert.equal(r.watchedSpent, 4n * declared);
+  assert.equal(r.spent, 5n * declared);
+  assert.equal(r.overBudget.length, 200 - 100);
   assert.equal(logs.filter((m) => m.startsWith("ttl: rent budget reached")).length, 1);
   const groupOf = new Map(entries.map((e) => [e.label, e.group]));
   assert.ok(r.extended[0]!.labels.every((x) => groupOf.get(x) === "infra"));
@@ -181,13 +182,13 @@ test("B1d: an archived watched entry is not restored past the budget", async () 
   for (const a of goods) l.put(registrationKey(GUARD, a), {}, LATEST - 1); // archived
   l.hooks.resourceFee = () => 30_000_000n;
   const entries = await dependencyEntries(l.chain(), deps);
-  const r = await maintainTtl(l.chain(), kp, entries, () => {}, { rentBudget: 80_000_000n });
-  // Infra goes first (one extend, 3.6 XLM declared); then one restore fits (7.2 XLM in all); a second would pass 8 XLM.
+  const r = await maintainTtl(l.chain(), kp, entries, () => {}, { rentBudget: 50_000_000n });
+  // Infra goes first (one extend, outside the budget); then one restore fits (3.6 XLM declared); a second would pass 5 XLM.
   assert.equal(l.sent[0]!.kind, "extend");
   assert.equal(r.restored.length, 1);
   // The two not restored, and the restored one, whose extend is the next watched tx.
   assert.equal(r.overBudget.filter((x) => x.startsWith("registration")).length, 3);
-  assert.ok(r.spent <= 80_000_000n);
+  assert.ok(r.watchedSpent <= 50_000_000n);
 });
 
 // ---------- B7 ----------

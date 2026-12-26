@@ -24,7 +24,7 @@
 //     RestoreFootprint first for any archived one. Our own entries and the
 //     shared contracts go first; watched accounts count only when their
 //     instance runs our account wasm, and stop at a rent budget per pass
-//     (TTL_RENT_BUDGET_XLM, default 5). Each transaction has its own
+//     on watched accounts (TTL_RENT_BUDGET_XLM, default 5). Each transaction has its own
 //     try/catch, so one failure does not stop the rest. One "ttl" line per
 //     extend and restore, and a "ttl done" line with every entry's live_until.
 //   - Logs one JSON object per line on stdout (journald keeps them).
@@ -167,6 +167,7 @@ async function main(): Promise<void> {
         failed: r.failed,
         overBudget: r.overBudget.length,
         spentXlm: core.fmt7(r.spent),
+        watchedSpentXlm: core.fmt7(r.watchedSpent),
         rentBudgetXlm: core.fmt7(r.rentBudget),
         liveUntil: Object.fromEntries(r.after.map((row) => [row.label, row.state === "live" ? row.liveUntil : row.state])),
       });
