@@ -296,3 +296,7 @@
     padding: 14px;
   }
 }
+
+.chip .tag {
+  white-space: nowrap;
+}

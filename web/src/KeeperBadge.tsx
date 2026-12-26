@@ -22,7 +22,7 @@
 //     testnet), whichever is later.
 
 import { Contract, Networks } from "@stellar/stellar-sdk";
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { allRescues, fmt7, type KeeperBeat, keepersLine, makeChain, mergeDeployment, parseHeartbeat, publicKeepers, type StaticDeployment } from "@parachute/core";
 import deploymentJson from "../../deployments/testnet.json";
 import keeperConfig from "../../deployments/public-keeper.json";
@@ -134,31 +134,38 @@ export function KeeperBadge() {
 
   if (!keepers.length) return null;
   const { tone, text } = keepersLine(beats, now);
-  let done: string | null = null;
+  const link = (k: (typeof keepers)[number]) => (
+    <a href={`${EXPLORER}/account/${k.keeper}`} target="_blank" rel="noreferrer" title={`${k.name}: ${k.keeper}${k.host ? ` (${k.host})` : ""}`}>
+      {k.name}
+    </a>
+  );
+  // "8 rescues (Italy North 7, Malaysia West 1), 16.46 PUSD in fees": each keeper's name links to its account.
+  let done: ReactNode = null;
   if (rescues) {
     const total = rescues.perKeeper.reduce((n, k) => n + k.count, 0);
-    const split = total > 0 && keepers.length > 1 ? ` (${rescues.perKeeper.map((k) => `${k.name} ${k.count}`).join(", ")})` : "";
     const fees = rescues.fees.length ? rescues.fees.map((f) => `${fmt7(f.amount)} ${f.code}`).join(" + ") : "0";
-    done = `${total} rescue${total === 1 ? "" : "s"}${split}, ${fees} in fees${rescues.partial ? " (last 7 days)" : ""}`;
+    done = (
+      <>
+        {total} rescue{total === 1 ? "" : "s"} (
+        {keepers.map((k, i) => (
+          <span key={k.keeper}>
+            {i > 0 ? ", " : ""}
+            {link(k)} {rescues.perKeeper[i]!.count}
+          </span>
+        ))}
+        ), {fees} in fees{rescues.partial ? " (last 7 days)" : ""}
+      </>
+    );
   }
   return (
     <div className={`keeper-badge ${tone}`} data-testid="keeper-badge" data-tone={tone} title="The public keepers. Anyone can run a keeper.">
       <span className="dot" aria-hidden="true" />
-      <span data-testid="keeper-line">{text}</span>
+      <span className="keeper-line" data-testid="keeper-line">{text}</span>
       {done && (
         <span className="keeper-rescues" data-testid="keeper-rescues">
           {done}
         </span>
       )}
-      <span className="keeper-links">
-        accounts:{" "}
-        {keepers.map((k, i) => (
-          <a key={k.keeper} href={`${EXPLORER}/account/${k.keeper}`} target="_blank" rel="noreferrer" title={`${k.name}: ${k.keeper}${k.host ? ` (${k.host})` : ""}`}>
-            {k.name}
-            {i < keepers.length - 1 ? "," : ""}
-          </a>
-        ))}
-      </span>
     </div>
   );
 }
