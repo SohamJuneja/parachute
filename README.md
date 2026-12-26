@@ -73,7 +73,7 @@ You keep a small reserve of the debt asset next to your loan. You pick three num
 
 When your health factor falls below the trigger, **any keeper** can call `rescue`. The contract checks the chain itself, repays just enough of your debt from your reserve to bring you back to the target, and pays the keeper a small fee. If the keeper tries anything else, the transaction fails.
 
-Nobody gets your keys. Anyone can run a keeper, and the fee goes to whoever lands the rescue first; today we run one, the public keeper described [below](#the-public-keeper). If it stops, anyone can run the same code and get paid.
+Nobody gets your keys. Anyone can run a keeper, and the fee goes to whoever lands the rescue first; today we run two, in different Azure regions, described [below](#the-public-keepers). If both stop, anyone can run the same code and get paid.
 
 **Why a reserve instead of repaying now.** You could repay part of the loan today and sleep better, but then you carry a smaller loan all the time, crash or no crash. With a reserve you keep your loan size and only deleverage when the market forces it. The reserve can be borrowed from the same loan (the demo borrows 1,710 PUSD and keeps 400 of it as the reserve), so while nothing happens it costs only the interest on that part. Against a liquidation discount of several percent (a median of 2.9% of the debt repaid on mainnet, 7.9% in the February crash), that is cheap insurance.
 
@@ -138,7 +138,7 @@ Each approval is usable once and only in the ledger the guard armed it; in pract
 
 Then it arms the delegate, calls Blend, and checks the result. HF must end higher than it started, and must reach the trigger unless the rescue used everything it was allowed to use (to within 0.1%, see [SECURITY.md](SECURITY.md)). Otherwise the whole thing reverts. Every rescue emits a `rescue` event with the amount, fee, HF before and after, and whether it cancelled an auction.
 
-**The fee is a reverse Dutch auction.** It rises linearly from 25 bps of the amount at your trigger to 200 bps at Blend's HF floor. The first rational keeper rescues you as early as it pays to, and you pay a fraction of what a liquidation would take. Keepers name their own fee under the bound, so a keeper that bids lower survives a small price uptick between quote and inclusion. With more than one keeper running, the lower bid tends to land first; today we run one, so that competition is still to come. Our keeper bids 90% of the bound and skips any rescue whose fee would not cover 1.5 times its network fee.
+**The fee is a reverse Dutch auction.** It rises linearly from 25 bps of the amount at your trigger to 200 bps at Blend's HF floor. The first rational keeper rescues you as early as it pays to, and you pay a fraction of what a liquidation would take. Keepers name their own fee under the bound, so a keeper that bids lower survives a small price uptick between quote and inclusion. With more than one keeper running, the lower bid tends to land first; today we run two, but they run the same code and bid the same way, so price competition needs keepers run by others. Our keepers bid 90% of the bound and skip any rescue whose fee would not cover 1.5 times their network fee.
 
 **A second chance during a live auction.** If an auction has already started, the guard repays and deletes the auction in one `submit`, as long as the loan ends above Blend's floor. Mainnet data says liquidators wait a median of 182 ledgers, about 15 minutes. Parachute can use that window. In our testnet drill the rescue landed at k = 51, took HF from 0.9375 to the target and cancelled the auction ([e9037900](https://stellar.expert/explorer/testnet/tx/e9037900a6ebe9ce8355883e81c2e897fb14ecc17e242064201d5848ee78e372)).
 
@@ -154,7 +154,7 @@ Then it arms the delegate, calls Blend, and checks the result. HF must end highe
 
 - **Blend borrowers** who do not want to watch a health factor at 3 a.m. and do not want to hand a bot their keys.
 - **Wallets and apps that embed Blend.** A "protect this loan" toggle is a reserve, three numbers and one registration.
-- **Keepers.** Anyone with a funded key can run `npm run keeper -- --watch` and earn the fee. Today we run one: it checks every ledger from a small Azure VM, and the badge on both pages shows its heartbeat ([keeper account](https://stellar.expert/explorer/testnet/account/GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD)). See [Run your own keeper](#run-your-own-keeper).
+- **Keepers.** Anyone with a funded key can run `npm run keeper -- --watch` and earn the fee. Today we run two, each checking every ledger from a small Azure VM in a different region (Italy North and Malaysia West), and the badge on both pages shows both heartbeats and each one's rescues ([Italy North](https://stellar.expert/explorer/testnet/account/GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD), [Malaysia West](https://stellar.expert/explorer/testnet/account/GCGSAFWZ5N62GIIHIHICZQO663LPRSXDPMXAMN2KS4ONMXUYPIBWUTZY)). See [Run your own keeper](#run-your-own-keeper).
 
 ## Add Parachute to your app
 
@@ -183,7 +183,7 @@ On Windows the same commands work in PowerShell, with one catch: Windows PowerSh
 | `npm run demo:full` | Same, with a real liquidation fill, about 17 minutes |
 | `npm run keeper -- --watch` | Run your own keeper against every protected loan, on both guards |
 | `npm run keeper:service` | The same keeper as a service: JSON logs, a heartbeat memo, exits on fatal errors |
-| `npm run drill:keeper` | Open a protected loan, drop the price, and check the public keeper rescues it |
+| `npm run drill:keeper` | Open a protected loan, drop the price, and check a public keeper rescues it (`deploy/azure/drill-failover.sh` stops one keeper first) |
 | `npm run drill:auction` | Rescue a loan during a live liquidation auction |
 | `npm run measure:rescue` | Simulate both rescue types and print resources against network limits (the CPU numbers in [SECURITY.md](SECURITY.md#resource-use)) |
 | `npm run web:dev` | The web app locally |
@@ -199,7 +199,7 @@ The demo moves a shared oracle, so a run holds an on-chain lock on it for about 
 
 ## Run your own keeper
 
-The guard pays whichever keeper lands a rescue first, from the rescued account's own reserve, and only when its own health check says the loan is under its trigger. A keeper needs no permission and no registration, only a funded key. Today the public keeper is the only one we run, but nothing makes it special: if it stops, every protected loan can still be rescued by anyone running the same code.
+The guard pays whichever keeper lands a rescue first, from the rescued account's own reserve, and only when its own health check says the loan is under its trigger. A keeper needs no permission and no registration, only a funded key. Today we run two public keepers, but nothing makes them special: if both stop, every protected loan can still be rescued by anyone running the same code.
 
 ```sh
 npm ci
@@ -216,16 +216,16 @@ On every new ledger a run (`packages/core/src/keeper-run.ts`) covers both guards
 
 Stellar RPC keeps about 7 days of events (testnet's `getHealth` reports a `ledgerRetentionWindow` of 120,960 ledgers). `npm run keeper` keeps what it found in `.keeper/state.json` (gitignored); `--once` does a single run.
 
-### The public keeper
+### The public keepers
 
-`npm run keeper:service` runs the same code as a service, the way the public keeper runs it:
+`npm run keeper:service` runs the same code as a service, the way both public keepers run it:
 
 - it keeps its state in memory only. After a restart it rebuilds it from chain data, scanning events again from each guard's deploy ledger;
-- every 2 minutes it pays itself 1 stroop of XLM with the text memo `parachute: watching N`, N counted over both guards (a text memo holds at most 28 bytes). The badge on the demo page and on `/protect` reads the keeper's latest transaction from Horizon and turns red when the newest heartbeat is over 6 minutes old. Its rescue count and fees come from both guards' `rescue` events whose keeper topic is this keeper;
+- every 2 minutes each keeper pays itself 1 stroop of XLM with the text memo `parachute: watching N`, N counted over both guards (a text memo holds at most 28 bytes). The badge on the demo page and on `/protect` reads each keeper's latest transactions from Horizon: green when both heartbeats are under 6 minutes old, amber when one is, red when neither is. It counts rescues from both guards' `rescue` events under the keeper named in each event;
 - 5 minutes after it starts and then once a day it extends the ledger entries it depends on to the network's max TTL with `ExtendFootprintTTL`, restoring any archived one with `RestoreFootprint` first (`packages/core/src/ttl.ts`), and logs each entry's `live_until`. Our own and shared entries (both guards and delegates, their code, the oracles, the SACs, the pools, the demo backstop) are kept near the maximum; a watched account's instance and registration are extended once they are within 30 days of expiry, within a 5 XLM budget per pass ([SECURITY.md](SECURITY.md#keeping-entries-alive));
 - it logs one JSON object per line, and exits non-zero on a fatal error (bad key, 60 failed runs in a row, 3 failed heartbeats in a row) so systemd restarts it.
 
-It runs on an Azure for Students `Standard_B1s` VM with no inbound ports: [deploy/azure/](deploy/azure/README.md) has the scripts, from `create.sh` to `teardown.sh`. The key reaches the VM only through `az vm run-command` as a protected parameter, into a root-only file. In the drill on the current deployment (2026-12-24, `npm run drill:keeper`) it rescued a fresh protected loan 12 seconds after XLM dropped to $0.245, HF 1.0208 to 1.1500, fee 2.1953 PUSD ([df36d7bd](https://stellar.expert/explorer/testnet/tx/df36d7bd895e5242189f73c0e69b6a78ccb7d16f7af110697a528876a002f456)). Its first TTL pass after the update extended 12 entries in one transaction ([a6620121](https://stellar.expert/explorer/testnet/tx/a6620121a8f76bc896e0e3bfc413b33f860aaf4f0e1968744efacda448645f0f)); the other 28 were already at the maximum, extended by the contracts themselves. [keeper-worker/](keeper-worker/README.md) is an optional Cloudflare Workers alternative with a one-minute cron; it is not deployed and watches only the demo pool's guard.
+They run on two Azure for Students `Standard_B1s` VMs, in italynorth and malaysiawest, each with its own key and no inbound ports: [deploy/azure/](deploy/azure/README.md) has the scripts, from `create.sh` to `teardown.sh`, with `KEEPER=1` or `KEEPER=2`. Each key reaches its VM only through `az vm run-command` as a protected parameter, into a root-only file. Both watch every loan, the first to send a rescue lands it, and the guard refuses the other's. In the failover drill (2026-12-26, `deploy/azure/drill-failover.sh`) Italy North was stopped and Malaysia West rescued a fresh protected loan 12 seconds after XLM dropped to $0.245, HF 1.0208 to 1.1500, fee 2.1953 PUSD ([fd6b3762](https://stellar.expert/explorer/testnet/tx/fd6b37623bdb164cb83771e41c58f93799651e721ef7acb5455d7ada8cf96a0b)); the reverse drill had Italy North rescue in 12 seconds ([248c64ce](https://stellar.expert/explorer/testnet/tx/248c64ce47d5bf2bae18d4acea9000252dff47613e477f07dc360a76aa110980)). Together they cost about $21 a month from the student credit ([deploy/azure/README.md](deploy/azure/README.md#cost)). Italy North's first TTL pass after the update extended 12 entries in one transaction ([a6620121](https://stellar.expert/explorer/testnet/tx/a6620121a8f76bc896e0e3bfc413b33f860aaf4f0e1968744efacda448645f0f)); the other 28 were already at the maximum, extended by the contracts themselves. [keeper-worker/](keeper-worker/README.md) is an optional Cloudflare Workers alternative with a one-minute cron; it is not deployed and watches only the demo pool's guard.
 
 ## Security notes
 
@@ -289,7 +289,7 @@ A dry run on mainnet simulates the three uploads at about 60.5 XLM and projects 
 | `contracts/` | account, guard, rescue_delegate, and the demo oracle and comet mocks, in Rust |
 | `packages/core/` | Health and auction math, the rescue builder, the keeper, shared by the CLI and the web app |
 | `keeper/`, `scripts/` | CLI keeper, liquidator, setup and demo |
-| `deploy/azure/` | The public keeper's VM: create, set the key, status, update, teardown |
+| `deploy/azure/` | The two public keepers' VMs (`KEEPER=1` or `2`): create, set the key, status, stop and start, failover drill, update, teardown |
 | `keeper-worker/` | An optional Cloudflare Workers alternative for the keeper (not deployed) |
 | `web/` | The web app (Vite and React) |
 | `research/` | Blend mainnet liquidation data and how it was pulled |
