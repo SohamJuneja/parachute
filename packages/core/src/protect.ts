@@ -477,6 +477,8 @@ export type RescueLine = {
   hash: string;
   ledger: number;
   closedAt: string;
+  /** the rescued account (the event's second topic) */
+  account: string;
   keeper: string;
   /**
    * The amount the keeper sent (RescueEvent.amount): what it asked the guard
@@ -577,6 +579,7 @@ async function rescueEvents(c: Chain, st: Deployment, by: { account?: string; ke
         hash: e.txHash,
         ledger: e.ledger,
         closedAt: e.ledgerClosedAt,
+        account: String(scValToNative(e.topic[1]!)),
         keeper: String(scValToNative(e.topic[2]!)),
         sent: BigInt(d.amount),
         fee: BigInt(d.fee),

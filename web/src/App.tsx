@@ -63,6 +63,9 @@ export function App() {
           </p>
           <a className="protect-link" href={`${import.meta.env.BASE_URL}protect/`} data-testid="protect-link">
             Protect a loan of your own
+          </a>{" "}
+          <a className="protect-link break-link" href={`${import.meta.env.BASE_URL}break/`} data-testid="break-link">
+            Try to break it
           </a>
           <KeeperBadge />
         </div>

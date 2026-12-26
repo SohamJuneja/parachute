@@ -22,8 +22,9 @@ function research(): Plugin {
 
 // GitHub Pages serves the repo at /<repo>/ (github.com/SohamJuneja/parachute).
 // BASE_PATH overrides it, e.g. BASE_PATH=/ for a custom domain.
-// Two pages: the crash demo (index.html) and /protect/ (protect/index.html),
-// a real directory so GitHub Pages serves /protect/ without SPA routing.
+// Three pages: the crash demo (index.html), /protect/ (protect/index.html) and
+// /break/ (break/index.html), real directories so GitHub Pages serves them
+// without SPA routing.
 export default defineConfig({
   base: process.env.BASE_PATH ?? "/parachute/",
   plugins: [react(), research()],
@@ -36,6 +37,7 @@ export default defineConfig({
       input: {
         main: resolve(import.meta.dirname, "index.html"),
         protect: resolve(import.meta.dirname, "protect/index.html"),
+        break: resolve(import.meta.dirname, "break/index.html"),
       },
     },
   },

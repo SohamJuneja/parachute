@@ -69,6 +69,9 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
           <a className="back" href={DEMO_URL}>
             Back to the crash demo
           </a>
+          <a className="back" href={`${DEMO_URL}break/`} data-testid="break-link">
+            Try to break it
+          </a>
           {s.signer && <SignerChip s={s} session={session} />}
         </div>
       </header>

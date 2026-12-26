@@ -1,0 +1,137 @@
+/* /break/: builds on ../styles.css and ../protect/protect.css (panel, row, chip, back). */
+
+.break .honest {
+  display: inline-block;
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--green) 45%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--green) 8%, transparent);
+  max-width: 78ch;
+}
+
+.break .targets {
+  margin: 8px 0;
+  padding-left: 18px;
+}
+.break .targets li {
+  margin: 3px 0;
+  overflow-wrap: anywhere;
+}
+.break .note {
+  font-size: 13px;
+}
+.break .tally {
+  align-self: center;
+  color: var(--green);
+  font-weight: 600;
+}
+.break .bad {
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+
+.break .group h2 .num {
+  display: inline-block;
+  min-width: 22px;
+  color: var(--muted);
+}
+
+.attack {
+  border-top: 1px solid var(--line);
+  padding: 12px 0 10px;
+}
+.attack:first-of-type {
+  border-top: 0;
+  padding-top: 4px;
+}
+.attack-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+}
+.attack-head > button {
+  flex: none;
+}
+.attack h3 {
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+.attack h3 .id {
+  color: var(--accent);
+  margin-right: 4px;
+}
+.attack .attempt {
+  margin: 0;
+  color: var(--muted);
+  max-width: 90ch;
+}
+
+.brk-result {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 60%, var(--panel));
+}
+.brk-result.ok {
+  border-color: color-mix(in srgb, var(--green) 40%, transparent);
+}
+.brk-result.unexpected {
+  border-color: var(--red);
+}
+.brk-result .verdict {
+  margin: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.brk-result .brk-tag {
+  font-weight: 600;
+  color: var(--green);
+}
+.brk-result.unexpected .brk-tag {
+  color: var(--red);
+}
+.brk-result .brk-why {
+  margin: 6px 0 8px;
+  max-width: 90ch;
+}
+.brk-result dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+.brk-result dt {
+  color: var(--muted);
+}
+.brk-result dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ref {
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .attack-head {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .brk-result dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .brk-result dd {
+    margin-bottom: 6px;
+  }
+  .ref {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .break .controls {
+    align-items: flex-start;
+  }
+}

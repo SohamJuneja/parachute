@@ -712,3 +712,12 @@ button.primary:disabled {
     max-height: none;
   }
 }
+
+.break-link {
+  margin-left: 6px;
+  border-color: color-mix(in srgb, var(--amber) 55%, transparent);
+  color: var(--amber);
+}
+.break-link:hover {
+  background: color-mix(in srgb, var(--amber) 12%, transparent);
+}

@@ -1,0 +1,43 @@
+{
+  "note": "Live accounts attacked (in simulation only) by web/break/. Made by npm run setup:break.",
+  "owner": "GBEVFWS7P37PRPJTWYIBLQTVLXVCN6PKKA32TP4WCBUBHEN3O7GHFPA2",
+  "guard": "CA6PJV54ER3EERAHDHTHTM73XEGNVQ5XVOWY3DRTRC34BNA53Y5A3KDK",
+  "pool": "CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA",
+  "rescueDelegate": "CC5575PKPDBHD36V3VI5EAOYEHCIG67WEMOVR3W3L6QNZZZRN5SHR2JV",
+  "createdAt": "2026-12-26T15:44:31.545Z",
+  "healthy": {
+    "account": "CBSLMZKLT2KO6HGDTTGMLVWTDIODAV5VQ5EYFSCT34DGD4CRVLNRS7QO",
+    "trigger": "1.0500000",
+    "target": "1.1500000",
+    "cap": "500.0000000",
+    "borrowed": "500.0000000",
+    "paused": false,
+    "txs": {
+      "deploy": "cf208e5f7d570984e6abc231ab20a44084a70390d58b889c8bace89466167148",
+      "supply": "318f8972c72a009ef35c1a9982efc76ff87aa2eb66c6cefe0a6d5b8d4d11e37f",
+      "borrow": "45e48ec5fd3a64ea9587474096bdaa85de3408890b8da9fb23e02227539e64cc",
+      "register": "8fc7329a2fea7d27e7f3271649cddef8e9c674c8d4fd9b13cbd8f3d79fe868c3"
+    }
+  },
+  "paused": {
+    "account": "CACX33G6Y2BX2AJ24Z3DJO6NK5GC26H6MGXCLNF7QU4R4H2RARVKAQXF",
+    "trigger": "1.5000000",
+    "target": "2.0000000",
+    "cap": "1000.0000000",
+    "borrowed": "1500.0000000",
+    "paused": true,
+    "txs": {
+      "deploy": "9722b6c001484411e65a90166d6bb86306d545c7e0d1ef3bea824c8a95c8da2f",
+      "supply": "57f695d8ae128263fcbb97eab250427f6e559da2246afb873335743d7b5ce889",
+      "borrow": "450f044c3f0e9b66042d7d64143b74a1881f8f1e0623f02555f887ffa25672f2",
+      "pause": "a19b8e209c9c1fd2ddeabf7f90aec59c96bae010d1053471b6a620b348a9a094",
+      "register": "3fcb490d669bd9fda6b12f5d636e6f9ac408ab474adca3555fdbe7529544766a"
+    }
+  },
+  "replay": {
+    "account": "CDNOPID233PCUJ25BNTDJWH6JAG5PXKRQ5HQJMPPA34V6LLTGPBMALK3",
+    "hash": "bc492af6d5e77e4a905f9b828430a96677f035ae4949ed26d04c7c0a394c5c5f",
+    "ledger": 6455237,
+    "sent": "4312500020"
+  }
+}

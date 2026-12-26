@@ -1,0 +1,142 @@
+// End-to-end check of /break/ ("Try to break it") against testnet, in the local Chrome.
+//
+//   npm run build -w web && npm run e2e:break -w web
+//   E2E_WIDTH=390 npm run e2e:break -w web      (phone width, also fails on sideways overflow)
+//
+// Serves web/dist (or E2E_URL). Checks the landing page and /protect/ link to
+// /break/, then on /break/: the honest line, makes the attacker key
+// (friendbot), runs every attack and checks each one is refused with the
+// error the contract tests prove, and that the result names that test by
+// file:line. Exits non-zero on any miss or console error. Saves
+// docs/screenshot-break.png (E2E_SCREENSHOT). E2E_PORT, CHROME_PATH as in run.mjs.
+
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import puppeteer from "puppeteer-core";
+import { preview } from "vite";
+import { overflowReport } from "./overflow.mjs";
+
+const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT = resolve(WEB, "..");
+const CHROME = process.env.CHROME_PATH ?? "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const PORT = Number(process.env.E2E_PORT ?? 4175);
+const WIDTH = process.env.E2E_WIDTH ? Number(process.env.E2E_WIDTH) : null;
+const fromCaller = (p) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
+const SCREENSHOT = process.env.E2E_SCREENSHOT ? fromCaller(process.env.E2E_SCREENSHOT) : join(ROOT, "docs", WIDTH ? "screenshot-break-phone.png" : "screenshot-break.png");
+const HONEST = "These are simulations against the live contracts, so nothing is spent and every refusal is what the chain would return.";
+
+// What each attack must show, from the tests (packages/core/src/attacks.ts cites the lines).
+const EXPECT = {
+  1: [/^GuardError::HfAboveTrigger \(302\)$/, "rescue_auth.rs:123"],
+  2: [/^GuardError::FeeAboveBound \(316\)$/, "rescue_auth.rs:143"],
+  3: [/^GuardError::AboveNeeded \(312\)$/, "rescue_auth.rs:140"],
+  "4a": [/^RescueError::WrongParties \(206\)$/, "rescue_auth.rs:294-300"],
+  "4b": [/^RescueError::NotArmed \(201\)$/, "rescue_auth.rs:153-159"],
+  "5a": [/^RescueError::NotArmed \(201\)$/, "rescue_auth.rs:153-159"],
+  "5b": [/^RescueError::NotArmed \(201\)$/, "rescue_auth.rs:153-159"],
+  "6a": [/^RescueError::NotArmed \(201\)$/, "rescue_auth.rs:153-159"],
+  // a replay of the newest rescue: stale while its arm is still stored, else no arm
+  "6b": [/^RescueError::(ArmStale \(202\)|NotArmed \(201\))$/, "properties.rs:373"],
+  7: [/^AccountError::Paused \(103\)$/, "rescue_auth.rs:702-718"],
+  "8a": [/^Error\(Auth, InvalidAction\)$/, "account/src/test.rs:246-250"],
+  "8b": [/^RescueError::WrongRoot \(205\)$/, "rescue_auth.rs:732-752"],
+};
+
+const server = process.env.E2E_URL ? null : await preview({ root: WEB, preview: { port: PORT, strictPort: true } });
+const base = process.env.E2E_URL ?? server.resolvedUrls.local[0];
+console.log(server ? `serving ${base}` : `testing deployed site ${base}`);
+
+const profile = mkdtempSync(join(tmpdir(), `parachute-break-e2e-${PORT}-`));
+const browser = await puppeteer.launch({
+  executablePath: CHROME,
+  headless: true,
+  userDataDir: profile,
+  defaultViewport: WIDTH ? { width: WIDTH, height: 844, isMobile: true, hasTouch: true } : { width: 1366, height: 900 },
+});
+const t0 = Date.now();
+const secs = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
+const consoleErrors = [];
+const overflow = [];
+let failed = false;
+const fail = (m) => {
+  failed = true;
+  console.error(`FAIL: ${m}`);
+};
+
+const page = await browser.newPage();
+page.on("console", (m) => {
+  if (m.type() === "error") consoleErrors.push(m.text());
+  else if (m.text().startsWith("[break]")) console.log(`  page: ${m.text()}`);
+});
+page.on("pageerror", (e) => consoleErrors.push(`pageerror: ${e.message}`));
+
+async function checkWidth(where) {
+  if (!WIDTH) return;
+  const r = await overflowReport(page);
+  if (r.offenders.length || r.scrollWidth > WIDTH) {
+    overflow.push({ where, ...r });
+    fail(`overflow at ${WIDTH} px on ${where}: scrollWidth ${r.scrollWidth}\n  ${r.offenders.join("\n  ")}`);
+  }
+}
+
+try {
+  const breakUrl = new URL("break/", base).href;
+  for (const [where, url] of [["landing", base], ["/protect/", new URL("protect/", base).href]]) {
+    await page.goto(url, { waitUntil: "networkidle0" });
+    const href = await page.$eval('[data-testid="break-link"]', (a) => a.href).catch(() => null);
+    if (href !== breakUrl) fail(`${where} links to ${href}, not ${breakUrl}`);
+    else console.log(`[${secs()}] ${where} links to /break/`);
+    await checkWidth(where);
+  }
+
+  await page.goto(breakUrl, { waitUntil: "networkidle0" });
+  const honest = await page.$eval('[data-testid="honest"]', (el) => el.textContent.trim());
+  if (honest !== HONEST) fail(`honest line is "${honest}"`);
+  await checkWidth("/break/ before running");
+
+  await page.click('[data-testid="make-attacker"]');
+  await page.waitForSelector('[data-testid="attacker"]', { timeout: 60_000 });
+  console.log(`[${secs()}] attacker: ${await page.$eval('[data-testid="attacker"] a', (a) => a.href)}`);
+
+  await page.click('[data-testid="run-all"]');
+  const ids = ["1", "2", "3", "4a", "4b", "5a", "5b", "6a", "6b", "7", "8a", "8b"];
+  await page.waitForFunction(
+    (n) => document.querySelectorAll('[data-testid^="result-"]').length === n && !document.querySelector('[data-testid="run-all"]').disabled,
+    { timeout: 5 * 60_000, polling: 500 },
+    ids.length,
+  );
+  console.log(`[${secs()}] all ${ids.length} attacks ran`);
+
+  for (const id of ids) {
+    const [want, ref] = EXPECT[id];
+    const r = await page.$eval(`[data-testid="result-${id}"]`, (el) => ({
+      ok: el.getAttribute("data-ok"),
+      got: el.querySelector(`[data-testid^="got-"]`)?.textContent.trim() ?? "",
+      text: el.innerText,
+    }));
+    const good = r.ok === "true" && want.test(r.got) && r.text.includes(ref);
+    console.log(`  ${good ? "ok  " : "MISS"} ${id.padEnd(3)} ${r.got}  (${ref})`);
+    if (!good) fail(`attack ${id}: data-ok ${r.ok}, got "${r.got}", wanted ${want} and ${ref}\n${r.text}`);
+  }
+  const tally = await page.$eval('[data-testid="tally"]', (el) => el.textContent.trim());
+  console.log(`  tally: ${tally}`);
+  if (tally !== `${ids.length} of ${ids.length} refused with the expected error`) fail(`tally "${tally}"`);
+  await checkWidth("/break/ with every result");
+
+  mkdirSync(dirname(SCREENSHOT), { recursive: true });
+  await page.screenshot({ path: SCREENSHOT, fullPage: true });
+  console.log(`screenshot: ${SCREENSHOT}`);
+} catch (e) {
+  fail(`at ${secs()}: ${e?.message ?? e}`);
+  await page.screenshot({ path: join(ROOT, "docs", "screenshot-break-failed.png"), fullPage: true }).catch(() => undefined);
+} finally {
+  await browser.close().catch(() => browser.process()?.kill("SIGKILL"));
+  if (server) await new Promise((r) => server.httpServer.close(r));
+  rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+}
+
+if (consoleErrors.length) fail(`console errors: ${consoleErrors.join(" | ")}`);
+console.log(`\n=== /break e2e at ${WIDTH ?? 1366} px: ${failed ? "FAILED" : "passed"} in ${secs()}`);
+process.exit(failed ? 1 : 0);

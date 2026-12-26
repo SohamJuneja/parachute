@@ -1,6 +1,7 @@
 // @parachute/core: logic shared by the CLI (keeper/, scripts/) and the web demo (web/).
 // Browser-safe: no Node built-ins; every network call takes a Chain.
 
+export * from "./attacks.ts";
 export * from "./auction.ts";
 export * from "./chain.ts";
 export * from "./deployment.ts";
