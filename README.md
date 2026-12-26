@@ -26,6 +26,14 @@ This is not rare. We pulled every user-liquidation auction ever filled on Blend 
 
 Liquidators wait until an auction pays, and in a crash they wait longer. Liquidation is most expensive exactly when markets fall. Method, queries, caveats and the raw CSV are in [research/](research/README.md). The short version of the caveats: the discount is computed for the 243 fills whose auction incentive we could reconstruct, it assumes prices did not move between auction start and fill, and the February window overlaps the YieldBlox exploit.
 
+What would a rescue have cost instead? We priced those 243 fills with free daily prices (Kraken and the SDEX through Horizon) and put a Parachute rescue of the same debt next to each one. This is a what-if, not a claim about what happened: it assumes every borrower had kept a reserve in a Parachute account and a keeper was live. Dollar amounts are lower bounds, and five fills carry 72.5% of the loss. Method and caveats: [research/backtest.md](research/backtest.md), rerun with `npm run backtest`.
+
+| 243 fills, USD | Lost to the discount | Rescue fee at trigger 1.05 (25 bps) | At the 200 bps maximum |
+|---|---|---|---|
+| Total | $35,180 | $1,021 | $8,165 |
+| Median per fill | $0.72 | $0.08 | $0.61 |
+| Feb 2026 window (19 fills), total | $25,562 | $601 | $4,809 |
+
 ## What Parachute does
 
 You keep a small reserve of the debt asset next to your loan. You pick three numbers: a trigger (say HF 1.05), a target (say 1.15) and a cap per rescue.
@@ -88,6 +96,12 @@ Then it arms the delegate, calls Blend, and checks the result. HF must end highe
 - **Blend borrowers** who do not want to watch a health factor at 3 a.m. and do not want to hand a bot their keys.
 - **Wallets and apps that embed Blend.** A "protect this loan" toggle is a reserve, three numbers and one registration.
 - **Keepers.** Anyone with a funded key can run `npm run keeper -- --watch` and earn the fee. Ours is one of many: it checks every ledger from a small Azure VM, and the badge on both pages shows its heartbeat ([keeper account](https://stellar.expert/explorer/testnet/account/GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD)). See [Run your own keeper](#run-your-own-keeper).
+
+## Add Parachute to your app
+
+A wallet can offer protection with the same `packages/core` functions the /protect page uses. [examples/protect-a-loan.ts](examples/protect-a-loan.ts) does the whole flow in about 20 lines: deploy the user's Parachute account, open a loan inside it, set the reserve, register, read the status, pause and resume. `npm run example:protect` runs it on testnet with a fresh friendbot key and prints a link for every transaction. [docs/integrate.md](docs/integrate.md) explains each call, what the user signs and what to tell them.
+
+An existing Blend position is not moved. Parachute protects loans held by a Parachute account, so a new loan is opened inside the account. A user who wants an existing loan protected repays it and opens it again there.
 
 ## How to run
 

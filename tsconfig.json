@@ -11,6 +11,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["scripts/**/*.ts", "keeper/**/*.ts", "research/**/*.ts", "packages/core/src/**/*.ts"],
+  "include": ["scripts/**/*.ts", "examples/**/*.ts", "keeper/**/*.ts", "research/**/*.ts", "packages/core/src/**/*.ts"],
   "exclude": ["node_modules", "keeper/node_modules"]
 }

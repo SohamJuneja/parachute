@@ -33,6 +33,8 @@
     "drill:blend-pool": "node scripts/drill-blend-pool.ts",
     "drill:keeper": "node scripts/drill-keeper.ts",
     "ttl": "node scripts/ttl.ts",
+    "backtest": "node research/backtest.ts",
+    "example:protect": "node examples/protect-a-loan.ts",
     "mainnet:key": "node scripts/mainnet/key.ts",
     "mainnet:rescue": "node scripts/mainnet/rescue.ts",
     "upload:wasm": "node scripts/upload-wasm.ts",
