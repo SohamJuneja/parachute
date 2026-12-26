@@ -16,7 +16,7 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 > - **Real:** Blend v2.0.0's own contracts, unmodified; every rescue, auction and fill is a testnet transaction you can open; the mainnet numbers come from Stellar's public data. Parachute also rescued a loan on **Blend's own TestnetV2 pool**, HF 1.0399 to 1.1500 ([54d68981](https://stellar.expert/explorer/testnet/tx/54d68981626bf63ff1b69896e1c5c53b444b4b3bed5c970134b8ce323f8c09cb)).
 > - **Mocked:** the demo pool is our own deployment of Blend's contracts, its oracle is a demo oracle we can crash, PUSD stands in for USDC, and the web demo projects the unprotected loan's fill instead of waiting 15 minutes for one (a full run did wait, see [below](#what-it-looks-like)).
 > - **Run it:** `npm ci`, then `npm run demo` (about 2.5 minutes on testnet), `npm test` (about 15 seconds) and `cargo test` (about 9 minutes from a cold build). No keys or accounts needed.
-> - **Read next:** [what is real and what is not](#what-is-real-and-what-is-not), [how a rescue works](#how-it-works), [add Parachute to your app](#add-parachute-to-your-app), [SECURITY.md](SECURITY.md).
+> - **Read next:** [what is real and what is not](#what-is-real-and-what-is-not), [how a rescue works](#how-it-works), [add Parachute to your app](#add-parachute-to-your-app), [move a loan you already have](#already-have-a-blend-loan), [SECURITY.md](SECURITY.md).
 
 ## What is real and what is not
 
@@ -162,6 +162,27 @@ A wallet can offer protection with the same `packages/core` functions the /prote
 
 An existing Blend position is not moved. Parachute protects loans held by a Parachute account, so a new loan is opened inside the account. A user who wants an existing loan protected repays it and opens it again there.
 
+## Already have a Blend loan?
+
+Most Blend loans sit in a plain wallet, where nothing can rescue them. On [/protect](https://sohamjuneja.github.io/parachute/protect/), "Move my existing loan" moves yours into your Parachute account, and with a test key "Make a test wallet loan" gives you one to try it on. `npm run drill:migrate` does the same from the command line.
+
+**How it works.** [contracts/migrator](contracts/migrator) runs a loop on the pool. In each step your account supplies the XLM your wallet just withdrew and borrows the debt asset, and your wallet repays with it. Every step keeps both loans at HF 1.01 or above, and if any step fails the whole transaction does nothing. The migrator never holds funds, and it checks that before it finishes ([lib.rs:293-295](contracts/migrator/src/lib.rs#L293-L295)).
+
+**How many steps.** With combined HF H and floor f = 1.01, each step moves about (H - f) / f of the debt, so a full move takes about f / (H - f) steps: 6 at HF 1.2, 12 at 1.1, 26 at 1.05 ([packages/core/src/migrate.ts](packages/core/src/migrate.ts)). Every transaction is planned from fresh chain state, and /protect shows the transaction count and the total fee before the first signature.
+
+**Limits.**
+
+- At most 8 steps per transaction, because each step emits about 1.7 KB of contract events and the network caps a transaction at 16,384 bytes (`tx_max_contract_events_size_bytes` in testnet's settings). A longer move is split into chunks, and between chunks both loans sit near the HF the loan had.
+- The floor is 1.01, so a loan at or under it cannot be moved. Repay some first.
+- One approval per transaction, so your wallet signs once for each. At HF 1.05 that is 5 approvals: 4 moves plus the last transaction, which collects a few stroops of dust back to your wallet.
+- The closing move names the amount it withdraws, so no amount your account approves can change between signing and the ledger.
+- Only XLM collateral and the pool's debt asset move.
+
+**Drills** (2026-12-26, [research/migrate-drill/](research/migrate-drill/README.md)):
+
+- Demo pool, 10,000 XLM at HF 1.05: 4 moves (8, 8, 8 and 2 steps) plus the dust collect, 0.110 XLM in fees. Public keeper Italy North rescued it 12 seconds after the price drop. Moves [1](https://stellar.expert/explorer/testnet/tx/0b7e55e3d21963eb3db0cbdcc06fe12fe1d3723f9a7a8130fd44819437c1656b), [2](https://stellar.expert/explorer/testnet/tx/2befe71165c57087092f883580f3ec55d174a611c72a0543d64921d3a05c45aa), [3](https://stellar.expert/explorer/testnet/tx/5b07c917786c8eff3a8dc697795b42c8f1f51f723980a0cc9a1bda4bbe44f520), [4](https://stellar.expert/explorer/testnet/tx/9e3ad98c60e32e8dc6b27b3876cc6b04a086ccf786d09a6269bcae8138caf3b9); [dust](https://stellar.expert/explorer/testnet/tx/e8dc6adc9d5670d13e98ae02b12514822d7e40e68ffccca30288821cc60f507d); [rescue](https://stellar.expert/explorer/testnet/tx/f1fdaba3562fb2195562a403e2adaba5a8ff47b19c998191939acc459a889069).
+- Blend's own TestnetV2 pool, 2,000 XLM at HF 1.04: 5 moves (8, 8, 8, 8 and 3 steps) plus the dust collect, 0.173 XLM in fees, after three reverted attempts that the drill notes explain. The loan was already under its 1.05 trigger, so public keeper Malaysia West rescued it 12 seconds after registration. Moves [1](https://stellar.expert/explorer/testnet/tx/842c3d6e6b7aa44f15ec677a360d5ca0ddb8d489feec5fc1f6200ed1ba32559c), [2](https://stellar.expert/explorer/testnet/tx/94c6a682c7cc72b43624f1ebc08e239ae907e4c9951bb316ce5c0f78ccc5d8eb), [3](https://stellar.expert/explorer/testnet/tx/769e0e6f0bdf2b990520a89172db4009f410082e5d4a95930cbc7744e31396f1), [4](https://stellar.expert/explorer/testnet/tx/da5169777fa146e149a97418b591ba38740970e8bc15a9cf8a5610cdd1cec67c), [5](https://stellar.expert/explorer/testnet/tx/0edb6070813877c37f2fd6905e8ee65d0583759a97d542b2ac39f12c6ec490fc); [dust](https://stellar.expert/explorer/testnet/tx/63d809ff82e37f8009c8574a2e81853ea7e8bac5b05e2c11f7f3d1c77b3cc8e5); [rescue](https://stellar.expert/explorer/testnet/tx/9ac36b22abdb6f2c200dc33a34f456ecdfc844de1e9acc22e1a23d799baef957).
+
 ## How to run
 
 Requirements: Node 22.18 or newer. No API keys, no wallet, no accounts. Everything uses fresh testnet keys funded by friendbot.
@@ -185,6 +206,7 @@ On Windows the same commands work in PowerShell, with one catch: Windows PowerSh
 | `npm run keeper:service` | The same keeper as a service: JSON logs, a heartbeat memo, exits on fatal errors |
 | `npm run drill:keeper` | Open a protected loan, drop the price, and check a public keeper rescues it (`deploy/azure/drill-failover.sh` stops one keeper first) |
 | `npm run drill:auction` | Rescue a loan during a live liquidation auction |
+| `npm run drill:migrate` | Move a plain wallet's Blend loan into a Parachute account and wait for a public keeper to rescue it (`-- --pool blend` for Blend's TestnetV2 pool) |
 | `npm run measure:rescue` | Simulate both rescue types and print resources against network limits (the CPU numbers in [SECURITY.md](SECURITY.md#resource-use)) |
 | `npm run web:dev` | The web app locally |
 | `npm run web:e2e:mobile` | Check both pages at 390 px for anything that overflows (after `npm run web:build`) |
@@ -248,6 +270,7 @@ Run `b09d84c2780d723c`, deployed 2026-12-23. On 2026-12-24 the security fixes re
 | guard | Parachute guard | [`CA6PJV54ER3EERAHDHTHTM73XEGNVQ5XVOWY3DRTRC34BNA53Y5A3KDK`](https://stellar.expert/explorer/testnet/contract/CA6PJV54ER3EERAHDHTHTM73XEGNVQ5XVOWY3DRTRC34BNA53Y5A3KDK) |
 | rescue_delegate | Parachute rescue delegate | [`CC5575PKPDBHD36V3VI5EAOYEHCIG67WEMOVR3W3L6QNZZZRN5SHR2JV`](https://stellar.expert/explorer/testnet/contract/CC5575PKPDBHD36V3VI5EAOYEHCIG67WEMOVR3W3L6QNZZZRN5SHR2JV) |
 | account | Parachute account, one per user | wasm `339a55478fa8947171cc0432672532f48bec62eafbf537ff792990bfa6c38299` |
+| migrator | Moves a wallet's Blend loan into a Parachute account | [`CCBGDP6QVXOAD6ZITCRSVQV6U5LAMNSGAUI54ASAHAVSJPI66S3LSB27`](https://stellar.expert/explorer/testnet/contract/CCBGDP6QVXOAD6ZITCRSVQV6U5LAMNSGAUI54ASAHAVSJPI66S3LSB27) |
 | pool | Blend v2.0.0 pool | [`CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA`](https://stellar.expert/explorer/testnet/contract/CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA) |
 | pool_factory | Blend v2.0.0 pool factory | [`CD63KS7T6JWYM7BFA4NK3AH3WO6UIM76LY546LXGOIGADRILXQWK4HOW`](https://stellar.expert/explorer/testnet/contract/CD63KS7T6JWYM7BFA4NK3AH3WO6UIM76LY546LXGOIGADRILXQWK4HOW) |
 | backstop | Blend v2.0.0 backstop | [`CDVQHSU4A73LUMYVCXUSQBHBTMNU2WFY25ZAHMC6CEINY4KMPHABDWP4`](https://stellar.expert/explorer/testnet/contract/CDVQHSU4A73LUMYVCXUSQBHBTMNU2WFY25ZAHMC6CEINY4KMPHABDWP4) |
@@ -262,6 +285,7 @@ On Blend's own TestnetV2 pool ([blend-utils testnet.contracts.json](https://gith
 |---|---|---|
 | guard | Parachute guard for TestnetV2 | [`CAAV7SJK3S2DND72OKTKON2LFFEZZAEAJ25U6EG2HILHYSP2UEB3OE4P`](https://stellar.expert/explorer/testnet/contract/CAAV7SJK3S2DND72OKTKON2LFFEZZAEAJ25U6EG2HILHYSP2UEB3OE4P) |
 | rescue_delegate | Parachute rescue delegate for TestnetV2 | [`CBW6BRLVHYAAUFYTGLW3TOS6BY3XBOHMT55Z7SACBNLQWG62B64IPDPW`](https://stellar.expert/explorer/testnet/contract/CBW6BRLVHYAAUFYTGLW3TOS6BY3XBOHMT55Z7SACBNLQWG62B64IPDPW) |
+| migrator | Migrator for TestnetV2 | [`CB54FSZKGUVF2DABJERU2N4TRSHBBI2SPS3SYASEJCMM7UGRHHU5R2KL`](https://stellar.expert/explorer/testnet/contract/CB54FSZKGUVF2DABJERU2N4TRSHBBI2SPS3SYASEJCMM7UGRHHU5R2KL) |
 | pool | Blend TestnetV2 pool | [`CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF`](https://stellar.expert/explorer/testnet/contract/CCEBVDYM32YNYCVNRXQKDFFPISJJCV557CDZEIRBEE4NCV4KHPQ44HGF) |
 
 To check that the deployed code is this code: `npm run verify:wasm`.
@@ -286,7 +310,7 @@ A dry run on mainnet simulates the three uploads at about 60.5 XLM and projects 
 
 | Path | What |
 |---|---|
-| `contracts/` | account, guard, rescue_delegate, and the demo oracle and comet mocks, in Rust |
+| `contracts/` | account, guard, rescue_delegate, migrator, and the demo oracle and comet mocks, in Rust |
 | `packages/core/` | Health and auction math, the rescue builder, the keeper, shared by the CLI and the web app |
 | `keeper/`, `scripts/` | CLI keeper, liquidator, setup and demo |
 | `deploy/azure/` | The two public keepers' VMs (`KEEPER=1` or `2`): create, set the key, status, stop and start, failover drill, update, teardown |
