@@ -19,8 +19,8 @@
 // E2E_WIDTH=390 to run at phone width, failing on sideways overflow.
 //
 // Before the first run it checks the idle page: both cards show the recorded run
-// from docs/evidence.json, "Why this matters" shows the numbers computed from
-// research/blend_mainnet_liquidations.csv, "How it works" is there, and the stress
+// from docs/evidence.json, "Why early matters" shows the numbers computed from
+// research/blend_mainnet_liquidations.csv and research/backtest_fills.csv, "How the cord works" is there, and the stress
 // panel shows the levels packages/core/src/stress.ts gives for the demo loan, and
 // follows its price slider. It saves docs/screenshot-idle.png and
 // docs/screenshot-stress.png (E2E_IDLE_SCREENSHOT, E2E_STRESS_SCREENSHOT), then
@@ -86,10 +86,13 @@ async function checkIdle(page) {
 
   const why = await text('[data-testid="why"]');
   has("why strip", why, String(RESEARCH.all.fills));
-  has("why strip", why, `k = ${RESEARCH.all.medianK}`);
-  has("why strip", why, `${RESEARCH.all.shareAtOrPast200}%`);
-  has("why strip", why, `${RESEARCH.window.fills} fills, k = ${RESEARCH.window.medianK}, ${RESEARCH.window.shareAtOrPast200}%`);
+  has("why table, median k", await text('[data-testid="why-median"]'), String(RESEARCH.all.medianK));
+  has("why table, share", await text('[data-testid="why-share"]'), `${RESEARCH.all.shareAtOrPast200}%`);
+  const windowRow = await text('[data-testid="why-window"]');
+  for (const v of [String(RESEARCH.window.fills), String(RESEARCH.window.medianK), `${RESEARCH.window.shareAtOrPast200}%`]) has("why table, Feb 2026 row", windowRow, v);
   has("why strip", why, "research/README.md");
+  // The backtest table, summed from research/backtest_fills.csv at build time.
+  has("backtest table", await text('[data-testid="backtest-table"]'), "February 2026 crash");
   out.why = why;
   out.how = await text('[data-testid="how"]');
   has("how it works", out.how, "Rescue delegate");

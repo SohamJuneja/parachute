@@ -20,6 +20,46 @@ function research(): Plugin {
   };
 }
 
+// `virtual:backtest`: the backtest table, summed from research/backtest_fills.csv
+// (written by `npm run backtest`, research/backtest.md) when the site is built.
+const FILLS = resolve(import.meta.dirname, "../research/backtest_fills.csv");
+export type BacktestRow = { fills: number; lossUsd: number; fee25Usd: number; fee200Usd: number };
+export type Backtest = { all: BacktestRow; feb2026: BacktestRow; first: string; last: string; top5Share: number };
+function summarize(csv: string): Backtest {
+  const [head, ...lines] = csv.trim().split(/\r?\n/);
+  const col = head!.split(",");
+  const at = (name: string) => col.indexOf(name);
+  const rows = lines.map((l) => l.split(","));
+  const sum = (rs: string[][]): BacktestRow => ({
+    fills: rs.length,
+    lossUsd: rs.reduce((a, r) => a + Number(r[at("loss_usd")]), 0),
+    fee25Usd: rs.reduce((a, r) => a + Number(r[at("fee_25bps_usd")]), 0),
+    fee200Usd: rs.reduce((a, r) => a + Number(r[at("fee_200bps_usd")]), 0),
+  });
+  const days = rows.map((r) => r[at("day")]!).sort();
+  const losses = rows.map((r) => Number(r[at("loss_usd")])).sort((a, b) => b - a);
+  const total = losses.reduce((a, b) => a + b, 0);
+  return {
+    all: sum(rows),
+    feb2026: sum(rows.filter((r) => r[at("feb2026")] === "yes")),
+    first: days[0]!,
+    last: days.at(-1)!,
+    top5Share: (100 * losses.slice(0, 5).reduce((a, b) => a + b, 0)) / total,
+  };
+}
+function backtest(): Plugin {
+  const id = "\0virtual:backtest";
+  return {
+    name: "parachute-backtest",
+    resolveId: (source) => (source === "virtual:backtest" ? id : null),
+    load(source) {
+      if (source !== id) return null;
+      this.addWatchFile(FILLS);
+      return `export default ${JSON.stringify(summarize(readFileSync(FILLS, "utf8")))};`;
+    },
+  };
+}
+
 // GitHub Pages serves the repo at /<repo>/ (github.com/SohamJuneja/parachute).
 // BASE_PATH overrides it, e.g. BASE_PATH=/ for a custom domain.
 // Three pages: the crash demo (index.html), /protect/ (protect/index.html) and
@@ -27,7 +67,7 @@ function research(): Plugin {
 // without SPA routing.
 export default defineConfig({
   base: process.env.BASE_PATH ?? "/parachute/",
-  plugins: [react(), research()],
+  plugins: [react(), research(), backtest()],
   define: { global: "globalThis" },
   resolve: { alias: { buffer: "buffer/" } },
   build: {

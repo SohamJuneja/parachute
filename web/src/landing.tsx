@@ -1,8 +1,12 @@
+import type { ReactNode } from "react";
+import backtest from "virtual:backtest";
 import research from "virtual:research";
 import evidence from "../../docs/evidence.json";
-import { type Card, EXPLORER } from "./demo/engine.ts";
+import { type Card, type DemoState, EXPLORER, fmt, FULL_RUN, st } from "./demo/engine.ts";
 
 const README_URL = "https://github.com/SohamJuneja/parachute/blob/main/research/README.md";
+const BACKTEST_URL = "https://github.com/SohamJuneja/parachute/blob/main/research/backtest.md";
+const REPO_URL = "https://github.com/SohamJuneja/parachute";
 
 // ---------- the recorded run (docs/evidence.json, written by `npm run demo:full`) ----------
 
@@ -52,140 +56,412 @@ export const RECORDED_LOG: { text: string; hash?: string; url?: string }[] = [
 
 export function RecordedTag() {
   return (
-    <span className="recorded-tag" data-testid="recorded">
+    <p className="recorded-tag" data-testid="recorded">
       Recorded run, {RECORDED.date}
-    </span>
+    </p>
   );
 }
 
-// ---------- why this matters: Blend mainnet fills, computed from the CSV at build time ----------
+const short = (a: string, n = 6) => `${a.slice(0, n)}...${a.slice(-n)}`;
 
-const monthYear = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
-const dayMonth = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+// ---------- one loan's numbers, under its lane of the altimeter ----------
 
-export function WhyStrip() {
-  const { all, window: w } = research;
+export function LaneReadout(props: {
+  id: "protected" | "unprotected";
+  title: string;
+  card: Card | null;
+  account: string | null;
+  note: ReactNode;
+  projection?: { k: number; xlmHeld: bigint; equity: bigint } | null;
+  /** the recorded full run, shown before any live run */
+  recorded?: { change: string; bad: boolean; links: { label: string; url: string }[] };
+}) {
+  const { card } = props;
+  const rows: [string, string][] = [
+    ["Health factor", card ? fmt.hf(card.hf) : "-"],
+    ["XLM held", card ? fmt.num(card.xlmHeld) : "-"],
+    ["Debt, PUSD", card ? fmt.num(card.debt) : "-"],
+    ["Reserve, PUSD", card ? fmt.num(card.reserve) : "-"],
+    ["Equity", card ? fmt.usd(card.equity) : "-"],
+  ];
   return (
-    <section className="why" data-testid="why">
-      <h2>Why this matters</h2>
-      <div className="why-grid">
-        <div>
-          <p className="big" data-testid="why-fills">{all.fills}</p>
-          <p>
-            Blend mainnet liquidation fills, {monthYear(all.first)} to {monthYear(all.last)} ({all.auctions} auctions)
-          </p>
-        </div>
-        <div>
-          <p className="big" data-testid="why-median">k = {all.medianK}</p>
-          <p>median fill, in ledgers after the auction starts: liquidators wait for the discount</p>
-        </div>
-        <div>
-          <p className="big" data-testid="why-share">{all.shareAtOrPast200}%</p>
-          <p>filled at k = 200 or later, when the borrower gives up the full discount</p>
-        </div>
-        <div className="window">
-          <p className="big" data-testid="why-window">
-            {w.fills} fills, k = {w.medianK}, {w.shareAtOrPast200}%
-          </p>
-          <p>
-            {dayMonth(w.first)} to {dayMonth(w.last)}, {w.last.slice(0, 4)} (the YieldBlox incident): fills, median k, share at k = 200 or later
-          </p>
-        </div>
-      </div>
-      <p className="why-foot">
-        Method: every user-liquidation fill (auction type 0) on Blend v2 and v2.1 mainnet pools in Hubble's contract events, decoded with Blend's event layout; k is the fill
-        ledger minus the auction's start block. Caveats: no USD totals (no oracle price history was rebuilt), partial fills count one by one, and the Feb 2026 window may be
-        exploit-related.{" "}
-        <a href={README_URL} target="_blank" rel="noreferrer">
-          research/README.md
-        </a>
+    <section className={`readout ${props.id}`} data-testid={`card-${props.id}`} aria-label={`${props.title} loan`}>
+      <h3>{props.title}</h3>
+      {props.recorded && <RecordedTag />}
+      <dl>
+        {rows.map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd className="num">{v}</dd>
+          </div>
+        ))}
+        {props.recorded && (
+          <div className="change" data-testid={`recorded-${props.id}`}>
+            <dt>Equity change</dt>
+            <dd className={`num ${props.recorded.bad ? "bad" : ""}`}>
+              {props.recorded.change}
+              <span className="links">
+                {props.recorded.links.map((l) => (
+                  <a key={l.label} href={l.url} target="_blank" rel="noreferrer">
+                    {l.label}
+                  </a>
+                ))}
+              </span>
+            </dd>
+          </div>
+        )}
+      </dl>
+      <p className="note">{props.note}</p>
+      {props.projection && (
+        <p className="note">
+          Projected fill at k = {props.projection.k}: {fmt.num(props.projection.xlmHeld)} XLM left, equity {fmt.usd(props.projection.equity)}.
+        </p>
+      )}
+      <p className="acct">
+        {props.account ? (
+          <a className="mono" href={`${EXPLORER}/contract/${props.account}`} target="_blank" rel="noreferrer">
+            {short(props.account)}
+          </a>
+        ) : (
+          <span className="muted">Account not opened yet</span>
+        )}
       </p>
     </section>
   );
 }
 
-// ---------- how it works ----------
+// ---------- you are the keeper ----------
 
-export function HowItWorks() {
+export function KeeperNote({ s, txUrl }: { s: DemoState; txUrl: (h: string) => string }) {
   return (
-    <section className="how" data-testid="how">
-      <h2>How it works</h2>
-      <svg className="how-diagram tall" viewBox="0 0 300 300" role="img" aria-label="keeper calls the guard, the guard arms the rescue delegate, the account repays Blend from its reserve">
-        <defs>
-          <marker id="arrow-tall" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M0,0 L10,5 L0,10 z" className="head" />
-          </marker>
-        </defs>
-        {[
-          { y: 4, label: "Keeper", sub: "anyone" },
-          { y: 78, label: "Guard", sub: "checks HF on chain" },
-          { y: 152, label: "Your account", sub: "rescue delegate approves" },
-          { y: 226, label: "Blend pool", sub: "debt repaid" },
-        ].map((b) => (
-          <g key={b.label}>
-            <rect x={60} y={b.y} width={180} height={52} rx={8} className="box" />
-            <text x={150} y={b.y + 23} textAnchor="middle" className="label">
-              {b.label}
-            </text>
-            <text x={150} y={b.y + 41} textAnchor="middle" className="sub">
-              {b.sub}
-            </text>
-          </g>
-        ))}
-        <line x1={150} y1={56} x2={150} y2={76} className="edge" markerEnd="url(#arrow-tall)" />
-        <line x1={150} y1={130} x2={150} y2={150} className="edge" markerEnd="url(#arrow-tall)" />
-        <line x1={150} y1={204} x2={150} y2={224} className="edge" markerEnd="url(#arrow-tall)" />
-        <path d="M 240 178 C 290 178, 290 30, 242 30" className="edge fee" markerEnd="url(#arrow-tall)" />
-        <text x={150} y={296} textAnchor="middle" className="sub">
-          dashed: the fee goes from your reserve to the keeper
-        </text>
-      </svg>
-      <svg className="how-diagram wide" viewBox="0 0 720 112" role="img" aria-label="keeper calls the guard, the guard arms the rescue delegate, the account repays Blend from its reserve">
-        <defs>
-          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M0,0 L10,5 L0,10 z" className="head" />
-          </marker>
-        </defs>
-        {[
-          { x: 6, label: "Keeper", sub: "anyone" },
-          { x: 186, label: "Guard", sub: "checks HF on chain" },
-          { x: 366, label: "Your account", sub: "rescue delegate approves" },
-          { x: 546, label: "Blend pool", sub: "debt repaid" },
-        ].map((b) => (
-          <g key={b.label}>
-            <rect x={b.x} y={18} width={168} height={52} rx={8} className="box" />
-            <text x={b.x + 84} y={41} textAnchor="middle" className="label">
-              {b.label}
-            </text>
-            <text x={b.x + 84} y={59} textAnchor="middle" className="sub">
-              {b.sub}
-            </text>
-          </g>
-        ))}
-        <line x1={174} y1={44} x2={184} y2={44} className="edge" markerEnd="url(#arrow)" />
-        <line x1={354} y1={44} x2={364} y2={44} className="edge" markerEnd="url(#arrow)" />
-        <line x1={534} y1={44} x2={544} y2={44} className="edge" markerEnd="url(#arrow)" />
-        <path d="M 450 70 C 450 90, 90 90, 90 72" className="edge fee" markerEnd="url(#arrow)" />
-        <text x={270} y={106} textAnchor="middle" className="sub">
-          the fee goes from your reserve to the keeper
-        </text>
-      </svg>
-      <div className="how-grid">
-        <div className="how-box">
-          <h3>Rescue delegate</h3>
-          <p>Your account names a delegate that can approve only two things: a repay of your own debt from your own reserve, and the keeper's fee, each once.</p>
+    <section className="keeper-note" data-testid="keeper" aria-label="You are the keeper">
+      <h3>You are the keeper</h3>
+      <p className="muted small">Anyone can pull the cord. The guard opens it only when the chain says the loan is falling, and pays the fee from the loan's own reserve.</p>
+      <dl>
+        <div>
+          <dt>Your keeper key</dt>
+          <dd>
+            {s.keeper ? (
+              <a className="mono" href={`${EXPLORER}/account/${s.keeper}`} target="_blank" rel="noreferrer">
+                {short(s.keeper)}
+              </a>
+            ) : (
+              <span className="muted">made when the run starts</span>
+            )}
+          </dd>
         </div>
-        <div className="how-box">
-          <h3>Guard</h3>
-          <p>The guard measures your health factor from Blend and the oracle itself, and lets a rescue through only below your trigger, up to your target and cap, at a fee its curve allows.</p>
+        <div>
+          <dt>Fee earned</dt>
+          <dd className="num">{s.feeEarned > 0n ? `${fmt.num(s.feeEarned, 4)} PUSD` : "0 PUSD"}</dd>
         </div>
-        <div className="how-box">
-          <h3>Keeper</h3>
-          <p>Anyone can be the keeper: they send the rescue transaction and the guard pays them the fee from your reserve, 0.25% at the trigger rising to 2% near liquidation.</p>
+        <div>
+          <dt>Rescue</dt>
+          <dd>
+            {s.rescueHash ? (
+              <a className="mono" href={txUrl(s.rescueHash)} target="_blank" rel="noreferrer">
+                {s.rescueHash.slice(0, 10)}...
+              </a>
+            ) : (
+              <span className="muted">not yet</span>
+            )}
+          </dd>
         </div>
-      </div>
+      </dl>
     </section>
   );
 }
 
-export const explorerContract = (id: string) => `${EXPLORER}/contract/${id}`;
+// ---------- what the run shows ----------
+
+export function Result({ s }: { s: DemoState }) {
+  const r = s.result;
+  if (!r) {
+    return (
+      <section className="prose result" data-testid="result" aria-labelledby="result-h">
+        <h2 id="result-h">What happened on testnet</h2>
+        <p>
+          In our last full run ({FULL_RUN.date}), XLM came back to $0.30. The protected loan was down <strong className="num">{FULL_RUN.protectedChange}</strong>, which
+          is the rescue fee. The unprotected loan was down <strong className="num bad">{FULL_RUN.change}</strong>, lost when a liquidator filled its auction at k ={" "}
+          {FULL_RUN.k}
+          {FULL_RUN.current ? "" : " on an earlier deployment"} (
+          <a href={FULL_RUN.fillUrl} target="_blank" rel="noreferrer" data-testid="fill-link">
+            fill tx
+          </a>
+          ).
+        </p>
+        <p className="muted">A live run on this page projects that fill with Blend's auction math instead of waiting about 15 minutes for a liquidator.</p>
+      </section>
+    );
+  }
+  const [first, full] = r.projections;
+  return (
+    <section className="prose result" data-testid="result" aria-labelledby="result-h">
+      <h2 id="result-h">What your run shows</h2>
+      <table className="result-table">
+        <thead>
+          <tr>
+            <th scope="col">Loan</th>
+            <th scope="col" className="n">
+              Equity change
+            </th>
+            <th scope="col">How it is known</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row">Protected</th>
+            <td className="n num">{fmt.usd(r.protectedChange)}</td>
+            <td>Realised on testnet. The rescue fee is the only cost, and it still holds all 10,000 XLM.</td>
+          </tr>
+          {first && full ? (
+            <>
+              <tr>
+                <th scope="row">Unprotected, filled at k = {first.k}</th>
+                <td className="n num bad">{fmt.usd(first.change)}</td>
+                <td rowSpan={2}>
+                  Projected with Blend's auction math on this run's live auction. k = {first.k} is the first block a liquidator profits, k = 200 is the full discount. It
+                  would sell {fmt.num(first.quote.lot[st.assets.xlm!.sac] ?? 0n, 0)} to {fmt.num(full.quote.lot[st.assets.xlm!.sac] ?? 0n, 0)} XLM at $0.225.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Unprotected, filled at k = {full.k}</th>
+                <td className="n num bad">{fmt.usd(full.change)}</td>
+              </tr>
+            </>
+          ) : (
+            <tr>
+              <th scope="row">Unprotected</th>
+              <td className="n">-</td>
+              <td>No auction was open on this run, so there is nothing to project.</td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+      <p className="muted">
+        Realised in our full run: {FULL_RUN.change} (k = {FULL_RUN.k}
+        {FULL_RUN.current ? "" : ", on an earlier deployment"}),{" "}
+        <a href={FULL_RUN.fillUrl} target="_blank" rel="noreferrer" data-testid="fill-link">
+          fill tx
+        </a>
+        .
+      </p>
+    </section>
+  );
+}
+
+// ---------- why early matters: mainnet fills and the backtest, computed at build time ----------
+
+const monthYear = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+const dayMonth = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const dollars = (v: number) => `$${Math.round(v).toLocaleString("en-US")}`;
+
+export function Why() {
+  const { all, window: w } = research;
+  const feb = backtest.feb2026;
+  const times = Math.floor(feb.lossUsd / feb.fee25Usd);
+  return (
+    <section className="prose why" data-testid="why" aria-labelledby="why-h">
+      <h2 id="why-h">Why early matters</h2>
+      <p>
+        When a Blend loan falls under HF 1.00, anyone can open an auction on it. The discount on your collateral grows every ledger until a liquidator takes it, so
+        liquidators wait. In a crash they wait longer.
+      </p>
+      <div className="table-wrap">
+        <table data-testid="why-table">
+          <caption>Every user-liquidation fill on Blend v2 mainnet, from Stellar's public Hubble data</caption>
+          <thead>
+            <tr>
+              <th scope="col">Period</th>
+              <th scope="col" className="n">
+                Fills
+              </th>
+              <th scope="col" className="n">
+                Auctions
+              </th>
+              <th scope="col" className="n">
+                Median wait, ledgers (k)
+              </th>
+              <th scope="col" className="n">
+                Filled at k 200 or later
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">
+                {monthYear(all.first)} to {monthYear(all.last)}
+              </th>
+              <td className="n" data-testid="why-fills">
+                {all.fills}
+              </td>
+              <td className="n">{all.auctions}</td>
+              <td className="n" data-testid="why-median">
+                {all.medianK}
+              </td>
+              <td className="n" data-testid="why-share">
+                {all.shareAtOrPast200}%
+              </td>
+            </tr>
+            <tr data-testid="why-window">
+              <th scope="row">
+                {dayMonth(w.first)} to {dayMonth(w.last)}, {w.last.slice(0, 4)}, the YieldBlox crash
+              </th>
+              <td className="n">{w.fills}</td>
+              <td className="n">{w.auctions}</td>
+              <td className="n">{w.medianK}</td>
+              <td className="n">{w.shareAtOrPast200}%</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        At k 200 the lot reaches its full size, so the borrower gives up the whole discount.
+      </p>
+
+      <h3>What a rescue would have cost instead</h3>
+      <p>
+        In the February 2026 crash the discount cost borrowers {dollars(feb.lossUsd)}. A rescue of the same debt at the trigger would have charged {dollars(feb.fee25Usd)}{" "}
+        in fees, about {times} times less.
+      </p>
+      <div className="table-wrap">
+        <table data-testid="backtest-table">
+          <caption>
+            {backtest.all.fills} priced fills, {monthYear(backtest.first)} to {monthYear(backtest.last)}, USD, lower bounds
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Period</th>
+              <th scope="col" className="n">
+                Fills
+              </th>
+              <th scope="col" className="n">
+                Lost to the discount
+              </th>
+              <th scope="col" className="n">
+                Rescue fee at the trigger, 25 bps
+              </th>
+              <th scope="col" className="n">
+                At the 200 bps maximum
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">February 2026 crash</th>
+              <td className="n">{feb.fills}</td>
+              <td className="n bad">{dollars(feb.lossUsd)}</td>
+              <td className="n">{dollars(feb.fee25Usd)}</td>
+              <td className="n">{dollars(feb.fee200Usd)}</td>
+            </tr>
+            <tr>
+              <th scope="row">All priced fills</th>
+              <td className="n">{backtest.all.fills}</td>
+              <td className="n bad">{dollars(backtest.all.lossUsd)}</td>
+              <td className="n">{dollars(backtest.all.fee25Usd)}</td>
+              <td className="n">{dollars(backtest.all.fee200Usd)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="muted small">
+        This is a what-if: none of these borrowers used Parachute. It assumes each had a reserve in a Parachute account and a keeper was live. Losses are concentrated:
+        five fills carry {backtest.top5Share.toFixed(1)}% of the total. Method and caveats in{" "}
+        <a href={BACKTEST_URL} target="_blank" rel="noreferrer">
+          research/backtest.md
+        </a>{" "}
+        and{" "}
+        <a href={README_URL} target="_blank" rel="noreferrer">
+          research/README.md
+        </a>
+        . The February window overlaps the YieldBlox exploit.
+      </p>
+    </section>
+  );
+}
+
+// ---------- how the cord works ----------
+
+export function HowItWorks() {
+  return (
+    <section className="prose how" data-testid="how" aria-labelledby="how-h">
+      <h2 id="how-h">How the cord works</h2>
+      <figure className="cord">
+        <ol aria-label="A rescue, in order">
+          <li>
+            <strong>Keeper</strong>
+            <span>Anyone. Sends the rescue.</span>
+          </li>
+          <li>
+            <strong>Guard</strong>
+            <span>Reads your HF and the oracle on chain, then arms your delegate for this ledger.</span>
+          </li>
+          <li>
+            <strong>Your account</strong>
+            <span>Its rescue delegate approves one repay.</span>
+          </li>
+          <li>
+            <strong>Blend pool</strong>
+            <span>Debt repaid from your reserve. The guard checks HF went up.</span>
+          </li>
+        </ol>
+        <figcaption>Then the guard pays the keeper's fee from your reserve. If any check fails, the whole transaction is undone.</figcaption>
+      </figure>
+      <h3>Rescue delegate</h3>
+      <p>Your account names a delegate that can approve only two things: a repay of your own debt from your own reserve, and the keeper's fee, each once.</p>
+      <h3>Guard</h3>
+      <p>
+        The guard measures your health factor from Blend and the oracle itself, and lets a rescue through only below your trigger, up to your target and cap, at a fee
+        its curve allows.
+      </p>
+      <h3>Keeper</h3>
+      <p>Anyone can be the keeper. They send the rescue and the guard pays them from your reserve: 0.25% at the trigger, rising to 2% near liquidation.</p>
+    </section>
+  );
+}
+
+// ---------- what is real here ----------
+
+export function WhatIsReal() {
+  return (
+    <section className="prose real" aria-labelledby="real-h">
+      <h2 id="real-h">What is real here</h2>
+      <ul>
+        <li>
+          Real Blend v2.0.0 contracts on Stellar testnet (pool{" "}
+          <a className="mono" href={`${EXPLORER}/contract/${st.contracts.pool}`} target="_blank" rel="noreferrer">
+            {st.contracts.pool!.slice(0, 6)}
+          </a>
+          ), plus the Parachute guard and rescue delegate.
+        </li>
+        <li>The price comes from a demo oracle that any visitor can move. That is how this page crashes XLM.</li>
+        <li>PUSD is a testnet asset that stands in for USDC.</li>
+        <li>
+          The unprotected fill is projected in the browser with the same auction math the command line uses; a real fill needs about 15 minutes of ledgers.{" "}
+          <a href={FULL_RUN.fillUrl} target="_blank" rel="noreferrer">
+            Our full run filled one for real.
+          </a>
+        </li>
+        <li>
+          The oracle is shared, so a run holds its lock (about 200 s, renewed each step) and only the lock holder can set prices. If another visitor is mid-run, this page
+          waits and starts by itself.
+        </li>
+        <li>Keys are made in this tab and funded by friendbot. Nothing is stored.</li>
+        {st.blendTestnetPool?.drill && (
+          <li data-testid="blend-pool-line">
+            Also works on Blend's own testnet pool.{" "}
+            <a href={`${EXPLORER}/tx/${st.blendTestnetPool.drill.rescue}`} target="_blank" rel="noreferrer">
+              rescue tx
+            </a>
+          </li>
+        )}
+      </ul>
+      <p className="muted small">
+        Testnet only, not audited.{" "}
+        <a href={REPO_URL} target="_blank" rel="noreferrer">
+          Source on GitHub
+        </a>
+        .
+      </p>
+    </section>
+  );
+}

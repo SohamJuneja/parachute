@@ -54,22 +54,22 @@ async function record(frames) {
   try {
     const page = await browser.newPage();
     await page.goto(url, { waitUntil: "networkidle0" });
-    // Keep the price strip at the top of the frame; report how far down the result banner ends.
+    // Keep the hero (the altimeter and its controls) at the top of the frame; report how far down the result section ends.
     const frame = () =>
       page.evaluate(() => {
-        const strip = document.querySelector(".strip");
-        // 44 px above the strip leaves room for the clock badge.
+        const strip = document.querySelector(".hero");
+        // 44 px above the hero leaves room for the clock badge.
         window.scrollTo(0, strip.getBoundingClientRect().top + window.scrollY - 44);
         const result = document.querySelector('[data-testid="result"]').getBoundingClientRect();
         return { bottom: Math.ceil(result.bottom + 12), status: document.body.dataset.status ?? "", done: Number(document.body.dataset.done ?? 0) };
       });
-    // A band in the page colour over the 44 px above the strip (it hides the end of the section above), with the clock at its right.
+    // A band in the page colour over the 44 px above the hero (it hides the end of the section above), with the clock at its right.
     await page.evaluate(() => {
       const band = document.createElement("div");
-      band.style.cssText = "position:fixed;left:0;right:0;top:0;height:38px;z-index:9;background:#0c0e11;display:flex;justify-content:flex-end;align-items:center;padding-right:14px";
+      band.style.cssText = "position:fixed;left:0;right:0;top:0;height:38px;z-index:9;background:#e9eef3;display:flex;justify-content:flex-end;align-items:center;padding-right:14px";
       const b = document.createElement("div");
       b.id = "gif-clock";
-      b.style.cssText = "padding:4px 10px;border-radius:6px;background:#06121f;border:1px solid #6cb8ff88;color:#dde2e8;font:12px ui-monospace,Consolas,monospace";
+      b.style.cssText = "padding:4px 10px;border-radius:6px;background:#ffffff;border:1.5px solid #14243b;color:#14243b;font:12px ui-monospace,Consolas,monospace";
       band.appendChild(b);
       document.body.appendChild(band);
     });

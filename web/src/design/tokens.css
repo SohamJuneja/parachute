@@ -1,0 +1,220 @@
+/*
+ * Parachute design tokens and base type.
+ *
+ * The look comes from skydiving gear: a pale sky, navy webbing, an orange
+ * ripcord handle, and an altimeter. Orange (--cord) is kept for three things
+ * only: the rescue, the primary call to action and the canopy. Red (--ground)
+ * means liquidation and nothing else.
+ *
+ * Contrast (WCAG 2.2), measured on --sky / --cloud:
+ *   --ink       13.4 / 15.6   body text
+ *   --ink-2      5.9 / 6.9    secondary text
+ *   --alt-text   5.6 / 6.5    links (a deeper shade of --alt; --alt itself is 4.2 on sky, so it is for lines and marks)
+ *   --ground     4.6 / 5.3    liquidation text
+ *   --edge       3.5 / 4.1    input and control edges (3:1 is the bar for components)
+ *   --ink on --cord 4.7       the primary button's label
+ */
+@import "@fontsource-variable/archivo/wdth.css";
+
+:root {
+  /* palette */
+  --sky: #e9eef3;
+  --cloud: #ffffff;
+  --ink: #14243b;
+  --ink-2: #4a5b72;
+  --alt: #2d6cdf;
+  --alt-text: #1f57c3;
+  --cord: #ff4f00;
+  --ground: #c8322b;
+  --rule: #c3cdd8;
+  --edge: #6e7f94;
+  --alt-wash: #d8e3f2;
+  --ground-wash: #f1d9d7;
+
+  /* type */
+  --font: "Archivo Variable", "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  --wide: 125%;
+  --semi-wide: 112%;
+  --measure: 72ch;
+  --t-small: 0.875rem;
+  --t-body: 1rem;
+  --t-lead: 1.1875rem;
+  --t-h3: 1.0625rem;
+  --t-h2: clamp(1.375rem, 1.1rem + 1.2vw, 1.75rem);
+  --t-h1: clamp(2rem, 1.3rem + 2.4vw, 3rem);
+  --t-figure: clamp(1.75rem, 1.3rem + 1.8vw, 2.5rem);
+
+  /* space */
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.5rem;
+  --s6: 2rem;
+  --s7: 3rem;
+  --s8: 4.5rem;
+
+  /* motion: the fall and the canopy only */
+  --fall: 1.4s cubic-bezier(0.45, 0, 0.75, 0.6);
+  --climb: 1.6s cubic-bezier(0.2, 0.7, 0.3, 1);
+
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--sky);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: var(--t-body);
+  line-height: 1.55;
+  font-variant-numeric: lining-nums;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.12;
+  font-weight: 800;
+  font-stretch: var(--wide);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+h1 {
+  font-size: var(--t-h1);
+  font-weight: 860;
+}
+h2 {
+  font-size: var(--t-h2);
+}
+h3 {
+  font-size: var(--t-h3);
+  font-stretch: var(--semi-wide);
+  font-weight: 760;
+}
+
+p {
+  margin: 0;
+  max-width: var(--measure);
+}
+
+a {
+  color: var(--alt-text);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* Numbers line up in columns; monospace is for addresses and hashes only. */
+.num,
+table,
+time {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.mono,
+code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+/* Buttons: one orange call to action per page, everything else quiet. */
+.btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  font: inherit;
+  font-weight: 700;
+  font-stretch: var(--semi-wide);
+  line-height: 1.2;
+  padding: 0.8rem 1.25rem;
+  border-radius: 4px;
+  border: 2px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.btn:hover:not(:disabled) {
+  background: var(--cloud);
+}
+.btn:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.btn.cord {
+  background: var(--cord);
+  border-color: var(--cord);
+  color: var(--ink);
+  font-weight: 800;
+}
+.btn.cord:hover:not(:disabled) {
+  background: #ff6a26;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.55rem 0.75rem 0.55rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+th {
+  font-weight: 650;
+  font-size: var(--t-small);
+  color: var(--ink-2);
+}
+td.n,
+th.n {
+  text-align: right;
+}
+
+.muted {
+  color: var(--ink-2);
+}
+.small {
+  font-size: var(--t-small);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

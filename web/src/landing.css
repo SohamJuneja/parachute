@@ -1,0 +1,910 @@
+/* The landing page (the live demo). Tokens and base type: ./design/tokens.css. */
+
+.lp {
+  /* The stress panel and keeper badge are shared with /protect, which still uses
+     the older variable names; here they take the new palette. */
+  --text: var(--ink);
+  --muted: var(--ink-2);
+  --line: var(--rule);
+  --accent: var(--alt-text);
+  --red: var(--ground);
+  --amber: var(--cord);
+  --green: var(--alt);
+  --sans: var(--font);
+  --panel: transparent;
+
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 0 var(--s6) var(--s8);
+}
+
+.skip {
+  position: absolute;
+  left: -9999px;
+}
+.skip:focus {
+  left: var(--s4);
+  top: var(--s4);
+  z-index: 10;
+  background: var(--cloud);
+  padding: var(--s2) var(--s3);
+}
+
+/* ---------- masthead ---------- */
+
+.masthead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s3) var(--s6);
+  padding: var(--s5) 0 var(--s4);
+  border-bottom: 2px solid var(--ink);
+}
+.wordmark {
+  font-size: 1.375rem;
+  font-weight: 900;
+  font-stretch: var(--wide);
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  text-decoration: none;
+}
+.masthead nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s5);
+}
+.masthead nav a {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+.masthead nav a:hover {
+  text-decoration: underline;
+}
+
+/* ---------- intro ---------- */
+
+.intro {
+  padding: var(--s6) 0 var(--s4);
+}
+.intro h1 {
+  max-width: 23ch;
+}
+.lead {
+  margin-top: var(--s4);
+  font-size: var(--t-lead);
+  max-width: 58ch;
+}
+
+.lp .keeper-badge {
+  display: flex;
+  margin-top: var(--s5);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font: var(--t-small) / 1.45 var(--font);
+  color: var(--ink-2);
+  gap: var(--s2) var(--s3);
+}
+.lp .keeper-badge .dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 0.3em;
+  align-self: flex-start;
+  flex: none;
+  border: 2px solid var(--alt);
+  background: transparent;
+  box-shadow: none;
+}
+.lp .keeper-badge.ok .dot {
+  background: var(--alt);
+}
+.lp .keeper-badge.bad .dot {
+  border-color: var(--ink);
+}
+.lp .keeper-badge.ok,
+.lp .keeper-badge.warn,
+.lp .keeper-badge.bad {
+  color: var(--ink);
+  border: 0;
+}
+.lp .keeper-badge .keeper-rescues {
+  border-left: 1px solid var(--rule);
+  padding-left: var(--s3);
+  color: var(--ink-2);
+}
+.lp .keeper-badge .keeper-rescues a {
+  color: var(--alt-text);
+  text-decoration: underline;
+}
+
+/* ---------- the hero: an altimeter with its controls beside it ---------- */
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 560px) minmax(0, 1fr);
+  grid-template-areas:
+    "alt readout"
+    "alt caption"
+    "alt steps"
+    "alt ."
+    "lanes keeper";
+  grid-template-rows: auto auto auto 1fr auto;
+  column-gap: var(--s7);
+  margin-top: var(--s4);
+}
+.hero-alt {
+  grid-area: alt;
+  background: var(--cloud);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  padding: var(--s3) var(--s2) 0;
+}
+.hero-readout {
+  grid-area: readout;
+  padding-top: var(--s2);
+}
+.hero-caption {
+  grid-area: caption;
+  margin-top: var(--s5);
+  max-width: 46ch;
+  min-height: 7.75em;
+}
+.hero-steps {
+  grid-area: steps;
+}
+.hero-lanes {
+  grid-area: lanes;
+  display: grid;
+  /* the same split as the altimeter: tape 96, two lanes of 229 (of 560) */
+  grid-template-columns: 96fr 229fr 229fr;
+  column-gap: var(--s3);
+  padding-top: var(--s4);
+}
+.hero-lanes .readout:first-child {
+  grid-column: 2;
+}
+.hero-keeper {
+  grid-area: keeper;
+  padding-top: var(--s4);
+}
+
+.price-label {
+  font-size: var(--t-small);
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.price {
+  font-size: clamp(2.75rem, 2rem + 3vw, 4.25rem);
+  font-weight: 860;
+  font-stretch: var(--wide);
+  line-height: 1;
+  margin: var(--s1) 0 var(--s5);
+}
+.hero-readout .btn {
+  font-size: 1.0625rem;
+  padding: 0.95rem 1.4rem;
+}
+
+.spinner {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 0.5em;
+  border: 2px solid var(--rule);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  vertical-align: -0.05em;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.hero-caption .now {
+  color: var(--ink-2);
+}
+
+/* the price path, as a ladder */
+.hero-steps {
+  list-style: none;
+  margin: var(--s5) 0 0;
+  padding: 0;
+  max-width: 24rem;
+}
+.hero-steps li {
+  position: relative;
+  padding-left: 1.75rem;
+}
+.hero-steps li::before {
+  content: "";
+  position: absolute;
+  left: 0.3rem;
+  top: 0.95rem;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: var(--sky);
+}
+.hero-steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(0.3rem + 0.35rem - 1px);
+  top: 1.7rem;
+  bottom: -0.95rem;
+  border-left: 2px solid var(--rule);
+}
+.hero-steps li.done::before {
+  background: var(--ink);
+}
+.hero-steps li.now::before {
+  background: var(--alt);
+  border-color: var(--alt);
+}
+.hero-steps button {
+  appearance: none;
+  display: flex;
+  align-items: baseline;
+  gap: var(--s4);
+  width: 100%;
+  padding: 0.55rem 0;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.hero-steps button:disabled {
+  cursor: default;
+  color: var(--ink-2);
+}
+.hero-steps li.done button,
+.hero-steps li.now button {
+  color: var(--ink);
+}
+.hero-steps button:not(:disabled):hover .step-label {
+  text-decoration: underline;
+}
+.step-price {
+  min-width: 4.5ch;
+  font-weight: 760;
+  font-stretch: var(--semi-wide);
+}
+
+/* one loan's numbers, under its lane */
+.readout h3 {
+  font-size: var(--t-body);
+}
+.readout dl,
+.keeper-note dl {
+  margin: var(--s2) 0 0;
+}
+.readout dl > div,
+.keeper-note dl > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--t-small);
+}
+.readout dt,
+.keeper-note dt {
+  color: var(--ink-2);
+}
+.readout dd,
+.keeper-note dd {
+  margin: 0;
+  font-weight: 650;
+}
+.readout .change dd {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--s3);
+}
+.readout .links {
+  display: inline-flex;
+  gap: var(--s3);
+  font-weight: 500;
+}
+.readout .note {
+  margin-top: var(--s2);
+  font-size: var(--t-small);
+  color: var(--ink-2);
+}
+.readout .acct {
+  margin-top: var(--s1);
+  font-size: var(--t-small);
+}
+.bad {
+  color: var(--ground);
+}
+.recorded-tag {
+  font-size: 0.8125rem;
+  color: var(--ink-2);
+  margin-top: 2px;
+}
+.recorded-tag::before {
+  content: "";
+  display: inline-block;
+  width: 0.55em;
+  height: 0.55em;
+  margin-right: 0.45em;
+  border: 1.5px solid var(--ink-2);
+  border-radius: 50%;
+}
+.keeper-note h3 {
+  font-size: var(--t-body);
+}
+.keeper-note > p {
+  margin-top: var(--s1);
+}
+
+/* ---------- the altimeter ---------- */
+
+.altimeter {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--font);
+}
+.altimeter text {
+  fill: var(--ink);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.altimeter .tape {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.altimeter .tick line {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.altimeter .tick text {
+  font-size: 13px;
+  fill: var(--ink-2);
+}
+.altimeter .tick.major text {
+  fill: var(--ink);
+  font-weight: 650;
+}
+.altimeter .tape-title {
+  font-size: 13px;
+  font-weight: 750;
+  font-stretch: var(--semi-wide);
+}
+.altimeter .lane-line {
+  stroke: var(--rule);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 6;
+}
+.altimeter .lane-name {
+  font-size: 17px;
+  font-weight: 800;
+  font-stretch: var(--wide);
+}
+.altimeter .lane-sub {
+  font-size: 13px;
+  fill: var(--ink-2);
+}
+.altimeter .target-line {
+  stroke: var(--alt);
+  stroke-width: 1.5;
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+}
+.altimeter .deploy-line {
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-dasharray: 9 6;
+}
+.altimeter .line-label {
+  font-size: 13px;
+  fill: var(--ink-2);
+}
+.altimeter .line-label.deploy {
+  fill: var(--ink);
+  font-weight: 700;
+}
+.altimeter .ground-fill {
+  fill: var(--ground-wash);
+}
+.altimeter .hatch {
+  stroke: var(--ground);
+  stroke-width: 1;
+  opacity: 0.35;
+}
+.altimeter .ground-line {
+  stroke: var(--ground);
+  stroke-width: 3;
+}
+.altimeter .ground-label {
+  font-size: 13px;
+  font-weight: 700;
+  fill: var(--ground);
+}
+.altimeter .ground-note {
+  font-size: 13px;
+  fill: var(--ground);
+}
+
+.altimeter .jumper {
+  transition: transform var(--fall);
+}
+.altimeter .jumper.up {
+  transition: transform var(--climb);
+}
+.altimeter .jumper .body {
+  fill: var(--alt);
+  stroke: var(--cloud);
+  stroke-width: 3;
+}
+.altimeter .jumper .eye {
+  fill: var(--cloud);
+}
+.altimeter .jumper:nth-of-type(n) .hf-reading {
+  font-size: 18px;
+  font-weight: 800;
+  font-stretch: var(--semi-wide);
+}
+.altimeter [data-testid="jumper-unprotected"] .body {
+  fill: var(--ink);
+}
+.altimeter .jumper.state-ground .body {
+  fill: var(--ground);
+}
+.altimeter .jumper.state-ground .hf-reading,
+.altimeter .jumper-note.bad {
+  fill: var(--ground);
+}
+.altimeter .jumper-note {
+  font-size: 13px;
+  font-weight: 600;
+  fill: var(--ink-2);
+}
+/* a thin halo, so readings stay legible over the lines and the ground hatching */
+.altimeter .hf-reading,
+.altimeter .jumper-note,
+.altimeter .ground-note {
+  paint-order: stroke;
+  stroke: var(--cloud);
+  stroke-width: 5px;
+  stroke-linejoin: round;
+}
+.altimeter .canopy {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: canopy-open 0.75s cubic-bezier(0.2, 0.8, 0.3, 1.1) both;
+}
+.altimeter .canopy .cloth {
+  fill: var(--cord);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.altimeter .canopy .rib {
+  stroke: var(--ink);
+  stroke-width: 1;
+  opacity: 0.45;
+}
+.altimeter .canopy .riser {
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+@keyframes canopy-open {
+  from {
+    transform: scale(0.15, 0.05);
+    opacity: 0;
+  }
+  60% {
+    opacity: 1;
+  }
+  to {
+    transform: scale(1, 1);
+  }
+}
+
+/* ---------- quiet sections ---------- */
+
+.prose {
+  margin-top: var(--s8);
+  max-width: 880px;
+}
+.prose > h2 {
+  margin-bottom: var(--s4);
+}
+.prose > h3 {
+  margin: var(--s6) 0 var(--s2);
+}
+.prose > p + p,
+.prose > p + .table-wrap,
+.prose > .table-wrap + p,
+.prose > table + p {
+  margin-top: var(--s4);
+}
+.table-wrap {
+  overflow-x: auto;
+  margin-top: var(--s4);
+}
+.prose table caption {
+  caption-side: top;
+  text-align: left;
+  font-size: var(--t-small);
+  color: var(--ink-2);
+  padding-bottom: var(--s2);
+}
+.prose thead th {
+  border-bottom: 2px solid var(--ink);
+  vertical-align: bottom;
+}
+.prose tbody th {
+  font-weight: 600;
+  font-size: var(--t-body);
+  color: var(--ink);
+}
+.prose td.n {
+  font-weight: 650;
+}
+.result-table {
+  margin-top: var(--s2);
+}
+.result-table td:last-child {
+  font-size: var(--t-small);
+  color: var(--ink-2);
+  max-width: 44ch;
+}
+
+.cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3) var(--s6);
+  margin-top: var(--s5);
+}
+.cta {
+  font-size: 1.1875rem;
+  font-weight: 760;
+  font-stretch: var(--semi-wide);
+  color: var(--ink);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.3em;
+}
+.cta:hover {
+  text-decoration-color: var(--alt);
+  text-decoration-thickness: 3px;
+}
+
+/* how the cord works: the rescue as stations along one line */
+.cord {
+  margin: var(--s5) 0 var(--s4);
+}
+.cord ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  counter-reset: station;
+}
+.cord li {
+  position: relative;
+  padding: 2rem var(--s4) 0 0;
+  counter-increment: station;
+}
+.cord li::before {
+  content: counter(station);
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--sky);
+  font-size: 0.8125rem;
+  font-weight: 750;
+  z-index: 1;
+}
+.cord li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 0.75rem;
+  left: 1.5rem;
+  right: 0;
+  border-top: 2px solid var(--ink);
+}
+.cord strong {
+  display: block;
+  font-stretch: var(--semi-wide);
+  font-weight: 760;
+}
+.cord span {
+  display: block;
+  font-size: var(--t-small);
+  color: var(--ink-2);
+  margin-top: var(--s1);
+}
+.cord figcaption {
+  margin-top: var(--s4);
+  padding-top: var(--s3);
+  border-top: 2px dashed var(--rule);
+  font-size: var(--t-small);
+  color: var(--ink-2);
+  max-width: var(--measure);
+}
+
+/* the stress panel, in this page's quiet style */
+.stress-wrap {
+  max-width: 960px;
+}
+.lp .stress {
+  margin-top: 0;
+}
+.lp .stress header {
+  display: block;
+  margin-bottom: var(--s2);
+}
+.lp .stress header h2 {
+  font-size: var(--t-h2);
+}
+.lp .stress header .sub {
+  display: block;
+  margin-top: var(--s2);
+  color: var(--ink-2);
+  font-size: var(--t-small);
+}
+.lp .stress-field > span {
+  color: var(--ink);
+  font-weight: 600;
+}
+.lp .stress-field input {
+  font: 600 var(--t-body) var(--font);
+  font-variant-numeric: tabular-nums lining-nums;
+  background: var(--cloud);
+  color: var(--ink);
+  border: 1.5px solid var(--edge);
+  border-radius: 4px;
+  padding: 0.5rem 0.6rem;
+}
+.lp .stress-field input:focus {
+  outline: 3px solid var(--ink);
+  outline-offset: 1px;
+}
+.lp .stress-out dd {
+  font: 700 1.0625rem var(--font);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.lp .ladder p.axis {
+  font: var(--t-small) var(--font);
+  font-variant-numeric: tabular-nums;
+}
+.lp .ladder .zone.safe {
+  fill: var(--alt-wash);
+}
+.lp .ladder .zone.rescue {
+  fill: color-mix(in srgb, var(--cord) 28%, var(--sky));
+}
+.lp .ladder .zone.liq {
+  fill: var(--ground-wash);
+}
+.lp .ladder .mark.rescue {
+  stroke: var(--cord);
+}
+.lp .ladder .mark.liq {
+  stroke: var(--ground);
+}
+.lp .ladder .cursor {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+.lp .ladder input[type="range"] {
+  accent-color: var(--ink);
+}
+.lp .ladder .legend .k.safe {
+  background: var(--alt-wash);
+  border: 1px solid var(--alt);
+}
+.lp .ladder .legend .k.rescue {
+  background: var(--cord);
+}
+.lp .ladder .legend .k.liq {
+  background: var(--ground);
+}
+.lp .stress-table {
+  font: var(--t-small) var(--font);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.lp .stress-table th {
+  font: 650 0.8125rem var(--font);
+  color: var(--ink-2);
+  border-bottom: 2px solid var(--ink);
+}
+.lp .stress-table td {
+  border-bottom: 1px solid var(--rule);
+}
+.lp .stress-table .limit {
+  color: var(--ink-2);
+  font-style: italic;
+}
+.lp .stress-more {
+  font: 650 var(--t-small) var(--font);
+  color: var(--ink);
+  border: 1.5px solid var(--edge);
+  border-radius: 4px;
+  padding: 0.4rem 0.8rem;
+  background: none;
+}
+.lp .stress-note,
+.lp .warn-line {
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  max-width: var(--measure);
+}
+
+/* the event log */
+.lp .log h2 {
+  margin-bottom: var(--s3);
+}
+.lp .log ol {
+  list-style: none;
+  margin: var(--s3) 0 0;
+  padding: 0;
+}
+.lp .log li {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+  gap: var(--s3);
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--t-small);
+}
+.lp .log li .t {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.lp .log li.warn .text {
+  color: var(--ink);
+  font-style: italic;
+}
+.lp .log li.error .text {
+  color: var(--ground);
+}
+.lp .log .txlink {
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+.lp .log-foot,
+.lp .log > p {
+  margin-top: var(--s3);
+  font-size: var(--t-small);
+  color: var(--ink-2);
+}
+
+.real ul {
+  margin: 0;
+  padding-left: 1.2rem;
+  max-width: var(--measure);
+}
+.real li + li {
+  margin-top: var(--s2);
+}
+.real > p {
+  margin-top: var(--s5);
+}
+
+/* ---------- narrow screens ---------- */
+
+@media (max-width: 900px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "readout"
+      "alt"
+      "caption"
+      "steps"
+      "lanes"
+      "keeper";
+    grid-template-rows: none;
+  }
+  .hero-readout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: var(--s3) var(--s5);
+    margin-bottom: var(--s4);
+  }
+  .hero-readout .price-label {
+    flex-basis: 100%;
+    margin-bottom: calc(-1 * var(--s3));
+  }
+  .price {
+    margin: 0;
+  }
+  .hero-caption {
+    min-height: 0;
+    max-width: none;
+  }
+  .hero-steps {
+    max-width: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .lp {
+    padding: 0 var(--s4) var(--s7);
+  }
+  .intro {
+    padding-top: var(--s6);
+  }
+  .hero-alt {
+    padding: var(--s2) 0 0;
+  }
+  /* bigger type inside the drawing, so it stays readable when the svg scales down */
+  .altimeter .tick text,
+  .altimeter .line-label,
+  .altimeter .lane-sub,
+  .altimeter .jumper-note,
+  .altimeter .ground-label,
+  .altimeter .ground-note,
+  .altimeter .tape-title {
+    font-size: 19px;
+  }
+  .altimeter .tick:not(.major) text {
+    display: none;
+  }
+  .altimeter .lane-name {
+    font-size: 24px;
+  }
+  .altimeter .lane-sub {
+    display: none;
+  }
+  .altimeter .jumper:nth-of-type(n) .hf-reading {
+    font-size: 24px;
+  }
+  .hero-lanes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hero-lanes .readout:first-child {
+    grid-column: auto;
+  }
+  .readout dl > div {
+    display: block;
+  }
+  .readout .change dd {
+    justify-content: flex-start;
+  }
+  .cord ol {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cord li {
+    padding: 0 0 var(--s4) 2.25rem;
+  }
+  .cord li:not(:last-child)::after {
+    top: 1.5rem;
+    bottom: 0;
+    left: calc(0.75rem - 1px);
+    right: auto;
+    border-top: 0;
+    border-left: 2px solid var(--ink);
+  }
+  .lp .log li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .lp .log li .t:empty {
+    display: none;
+  }
+  .lp .log li .t {
+    grid-column: 1 / -1;
+  }
+}
