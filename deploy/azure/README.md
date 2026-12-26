@@ -13,10 +13,12 @@ Every script takes `KEEPER=1` or `KEEPER=2` from the environment; the settings f
 |---|---|
 | `create.sh` | Resource group, NSG with no inbound allow rule, VNet, Standard static public IP, NIC, and an Ubuntu 24.04 `Standard_B1s` VM. cloud-init (`cloud-init.yaml`) installs Node 22 from nodejs.org (checked against `SHASUMS256.txt`) and git, adds 2 GiB of swap, clones the repo, runs `npm ci` and installs the `parachute-keeper` unit. The unit does not start without a key. |
 | `set-secret.sh [key.json]` | Writes `KEEPER_SECRET` to `/etc/parachute/keeper.env` (root only, 0600) through a managed run command with a protected parameter, restarts the keeper, then deletes the run command. |
-| `status.sh [lines] [text]` | Service state and the latest JSON log lines, e.g. `status.sh 5 '"msg":"rescue"'`. |
-| `update.sh` | Moves the VM to the latest commit of `BRANCH`, runs `npm ci`, restarts the keeper. |
+| `status.sh [lines] [text]` | Service state and the latest JSON log lines, e.g. `status.sh 5 '"msg":"rescue"'`. `UNIT=parachute-alerts` for the alerts service. |
+| `update.sh` | Moves the VM to the latest commit of `BRANCH`, runs `npm ci`, restarts the keeper, and the alerts service where it is installed (its unit file refreshed). |
 | `service.sh stop\|start\|restart\|status` | Stops, starts or restarts the keeper's unit, or prints its state. |
 | `drill-failover.sh [1\|2]` | Stops that keeper, runs `npm run drill:keeper -- --keeper <the other one>` (a fresh protected loan, a price drop, and the rescue must come from the keeper still running), then starts the stopped keeper again, also when the drill fails. |
+| `set-alerts-secret.sh` | Keeper 1 only. Reads the Telegram bot token from a hidden prompt, checks it with the Bot API's `getMe`, writes it to `/etc/parachute/alerts.env` (root only, 0600) through a managed run command with a protected parameter, installs `parachute-alerts.service` from the checkout and starts it. Prints the bot's username for `deployments/alerts.json`. |
+| `alerts-watch.sh <chat id> <account>\|list` | Subscribes a chat to an account on the alerts service, as `/watch` from that chat would (the chat is told), or lists the subscriptions. `npm run drill:keeper -- --alerts-chat <id>` uses it. |
 | `teardown.sh` | Deletes the resource group and everything in it. |
 
 ```sh
@@ -38,6 +40,7 @@ deploy/azure/status.sh 3 '"msg":"rescue"'
 - **The key.** It is never in cloud-init, the repo or any output. On Linux a managed run command sets its named parameters as environment variables for the script, and protected parameters are the field for "sensitive inputs to script such as passwords, keys etc." (https://learn.microsoft.com/en-us/azure/virtual-machines/linux/run-command-managed). systemd reads the root-only file and starts the keeper as the unprivileged `parachute` user.
 - **Regions.** Azure for Students subscriptions carry the policy "Allowed resource deployment regions" (see `az policy assignment list`). This subscription allows norwayeast, indonesiacentral, austriaeast, malaysiawest and italynorth. `Standard_B1s` is offered in all five with no restriction (`az vm list-skus --size Standard_B1s`). Keeper 1 is in italynorth, which had the lowest list prices on 2026-12-24. Keeper 2 is in malaysiawest, in another part of the world, so one regional outage stops only one keeper; on 2026-12-26 its B1s list price was $0.0119 an hour, the lowest of the five with indonesiacentral.
 - **Two keepers, two keys.** A shared key would make the two race for one account's sequence number, and one leaked key would stop both. With a key each, a rescue's event names the keeper that landed it (the "rescue" event's third topic), so the badge counts each keeper's rescues separately.
+- **Alerts.** `parachute-alerts` (`keeper/src/alerts-service.ts`) runs on keeper 1 only, so no alert is sent twice; it reads both guards' rescue events, so it alerts whichever keeper rescued. It long-polls Telegram's `getUpdates`, so it needs no inbound port either. It runs as root so the token (`/etc/parachute/alerts.env`) and the subscriptions (`/var/lib/parachute-alerts`, 0700, files 0600) can be root-only, but with no capabilities (`CapabilityBoundingSet=` empty), a read-only file system apart from that directory, and `MemoryMax=250M`.
 - **Restarts.** `Restart=always`. The service keeps its state in memory and rebuilds it from chain data, so a restart costs one rescan of the guard's events.
 
 ## Cost

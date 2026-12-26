@@ -13,8 +13,9 @@
 #     as the keeper key does in set-secret.sh
 #     (https://learn.microsoft.com/en-us/azure/virtual-machines/linux/run-command-managed),
 #     and the run command is deleted afterwards.
-# The bot's username (not a secret) goes into deployments/alerts.json, which
-# /protect reads for its "Get alerts on Telegram" link.
+# It prints the bot's username (not a secret). That name goes into
+# deployments/alerts.json in a commit, and /protect reads it for its "Get
+# alerts on Telegram" link; this script changes no file in the checkout.
 #
 # Usage: deploy/azure/set-alerts-secret.sh
 set -euo pipefail
@@ -22,7 +23,6 @@ here="$(cd "$(dirname "$0")" && pwd)"
 [ "${KEEPER:-1}" = 1 ] || { echo "the alerts service runs on keeper 1 (Italy North) only, so nothing is sent twice" >&2; exit 1; }
 KEEPER=1
 . "$here/config.sh"
-root="$(cd "$here/../.." && pwd)"
 
 if [ -t 0 ]; then
   read -rsp "Telegram bot token from BotFather (input hidden): " token
@@ -43,8 +43,7 @@ fetch(`https://api.telegram.org/bot${t}/getMe`).then((r) => r.json()).then((j) =
 }).catch((e) => { console.error(`getMe failed: ${e.message}`); process.exit(1); });')" || { unset token; exit 1; }
 echo "token accepted by Telegram for @$bot"
 
-node -e 'const fs = require("fs"); fs.writeFileSync(process.argv[1], JSON.stringify({ bot: process.argv[2], service: "keeper/src/alerts-service.ts on the Italy North VM (deploy/azure/set-alerts-secret.sh)" }, null, 2) + "\n");' "$root/deployments/alerts.json" "$bot"
-echo "wrote deployments/alerts.json (bot @$bot): commit it so /protect shows the link"
+echo "set \"bot\": \"$bot\" in deployments/alerts.json and commit it, so /protect shows the link"
 
 remote='set -eu
 umask 077
