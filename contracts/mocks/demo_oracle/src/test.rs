@@ -245,6 +245,71 @@ fn upgrade_is_admin_only() {
     assert!(t.c().try_decimals().is_err(), "the oracle now runs the new wasm");
 }
 
+// ---------- force_release: admin only ----------
+
+impl T {
+    /// force_release with `who`'s auth (and no other).
+    fn force_release_as(&self, who: &Address) -> Result<Option<Address>, Result<OracleError, soroban_sdk::InvokeError>> {
+        self.auth(who, "force_release", ().into_val(&self.env));
+        match self.c().try_force_release() {
+            Ok(Ok(h)) => Ok(h),
+            Ok(Err(e)) => panic!("conversion error: {e:?}"),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+#[test]
+fn force_release_is_admin_only() {
+    let t = T::new();
+    let (a, stranger) = (Address::generate(&t.env), Address::generate(&t.env));
+    t.lock(&a, 40).unwrap();
+
+    // The holder and a stranger, each with their own auth, are refused: the contract asks for the admin.
+    assert!(t.force_release_as(&a).is_err());
+    assert!(t.force_release_as(&stranger).is_err());
+    t.no_auth();
+    assert!(t.c().try_force_release().is_err());
+    assert_eq!(t.c().lock_status().map(|l| l.holder), Some(a.clone()), "still locked");
+
+    // The admin frees it.
+    assert_eq!(t.force_release_as(&t.admin), Ok(Some(a.clone())));
+    assert_eq!(t.env.auths()[0].0, t.admin);
+    assert_eq!(t.c().lock_status(), None);
+}
+
+#[test]
+fn force_release_frees_the_oracle_for_others_and_cools_the_holder_down() {
+    let t = T::new();
+    let (a, b) = (Address::generate(&t.env), Address::generate(&t.env));
+    t.lock(&a, 60).unwrap();
+    t.advance(5);
+    assert_eq!(t.force_release_as(&t.admin), Ok(Some(a.clone())));
+
+    // Others may set prices and lock at once.
+    t.no_auth();
+    t.c().set_price(&b, &t.xlm, &0_2000000);
+    assert_eq!(t.price(), Some(0_2000000));
+    // The released holder cannot take it straight back: its hold counts as used up.
+    assert_eq!(t.lock(&a, 40), Err(OracleError::HoldExhausted));
+    t.advance(COOLDOWN_LEDGERS - 1);
+    assert_eq!(t.lock(&a, 40), Err(OracleError::HoldExhausted));
+    t.advance(1);
+    assert_eq!(t.lock(&a, 40).map(|l| l.holder), Ok(a.clone()), "a new hold after the cooldown");
+}
+
+#[test]
+fn force_release_with_no_active_lock_is_a_no_op() {
+    let t = T::new();
+    let a = Address::generate(&t.env);
+    assert_eq!(t.force_release_as(&t.admin), Ok(None));
+    t.lock(&a, 10).unwrap();
+    t.advance(10);
+    assert_eq!(t.force_release_as(&t.admin), Ok(None), "an expired lock is already free");
+    // The expired hold was left alone: a's re-lock within the cooldown continues it.
+    assert_eq!(t.lock(&a, 10).map(|l| l.since), Ok(1_000));
+}
+
 // ---------- hold cap: MAX_HOLD_LEDGERS (120) including renewals, then COOLDOWN_LEDGERS (12) ----------
 
 #[test]

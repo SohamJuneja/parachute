@@ -31,9 +31,9 @@
 //   (lib/axios/cjs/rpc/api.js:38-45), so a restore response also passes
 //   isSimulationSuccess: check isSimulationRestore first.
 
-import { Account, Address, BASE_FEE, type Keypair, Operation, rpc, SorobanDataBuilder, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { Account, Address, BASE_FEE, type Keypair, Operation, rpc, SorobanDataBuilder, type Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
-import { type Chain, restoreFromPreamble, sendAndPoll, SimFailed, withFeeMargin } from "./chain.ts";
+import { type Chain, fmt7, NeedsRestore, parse7, sendAndPoll, SimFailed, withFeeMargin } from "./chain.ts";
 
 /** Keys per ExtendFootprintTTL or RestoreFootprint transaction. */
 export const TTL_BATCH = 25;
@@ -44,7 +44,8 @@ export const TTL_SLACK_LEDGERS = 720;
 /** How often keeper:service runs maintain(). */
 export const TTL_MAINTENANCE_EVERY_MS = 24 * 60 * 60 * 1000;
 
-export type TtlEntry = { label: string; key: xdr.LedgerKey };
+/** "infra": our own contracts and the shared contracts they use, kept alive first and always; "watched": a registered account's entries, within the rent budget. Default infra. */
+export type TtlEntry = { label: string; key: xdr.LedgerKey; group?: "infra" | "watched" };
 export type TtlRow = { label: string; state: "live" | "archived" | "missing"; liveUntil?: number };
 
 export const instanceKey = (contract: string): xdr.LedgerKey =>
@@ -105,39 +106,109 @@ export async function readTtls(c: Chain, entries: TtlEntry[]): Promise<{ latestL
 export type Dependencies = {
   /** contract instances, labelled (the code entries are found from them) */
   contracts: { label: string; id: string }[];
-  /** guard registrations: the account's instance, code and Key::Account entry */
+  /** guard registrations: the account's instance and Key::Account entry */
   registrations: { guard: string; account: string }[];
+  /**
+   * Our account wasm hash (deployments/testnet.json wasm.account). A
+   * registered account whose instance runs any other executable is not ours:
+   * anyone can register a contract of their own with the guard, so without
+   * this check a keeper would pay rent for strangers' instances and code.
+   */
+  accountWasm: string;
 };
 
-/**
- * Every entry the dependencies need: each contract's instance, the code entry
- * of each Wasm executable among them (read from the instances, so a new
- * upload is followed), and each registration's Key::Account entry.
- */
-export async function dependencyEntries(c: Chain, d: Dependencies): Promise<TtlEntry[]> {
-  const contracts = new Map<string, string>();
-  for (const x of d.contracts) if (!contracts.has(x.id)) contracts.set(x.id, x.label);
-  for (const r of d.registrations) if (!contracts.has(r.account)) contracts.set(r.account, `account ${r.account.slice(0, 8)}`);
-  const ids = [...contracts.keys()];
-  const out: TtlEntry[] = ids.map((id) => ({ label: `${contracts.get(id)} instance`, key: instanceKey(id) }));
-  const codeUsers = new Map<string, string[]>();
+/** The Wasm hash (hex) a contract instance entry runs, null for a built-in executable such as a SAC, undefined when the entry is not an instance. */
+export function executableWasmHash(val: unknown): string | null | undefined {
+  const v = val as { contractData?: { val: { type: string; instance?: { executable: { type: string; wasmHash?: { toXDR(f: "hex"): string } } } } } };
+  const exe = v.contractData?.val.instance?.executable;
+  if (!exe) return undefined;
+  return exe.type === "contractExecutableWasm" && exe.wasmHash ? exe.wasmHash.toXDR("hex") : null;
+}
+
+/** The executable of each contract that has an instance entry the RPC returns (live or archived). */
+export async function instanceWasm(c: Chain, ids: string[]): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>();
   for (let i = 0; i < ids.length; i += 200) {
     const r = await c.server.getLedgerEntries(...ids.slice(i, i + 200).map(instanceKey));
     for (const e of r.entries) {
-      const v = e.val as unknown as { type: string; contractData?: { contract: xdr.ScAddress; val: { type: string; instance?: { executable: { type: string; wasmHash?: { toXDR(f: "hex"): string } } } } } };
-      const exe = v.contractData?.val.instance?.executable;
-      if (!exe || exe.type !== "contractExecutableWasm" || !exe.wasmHash) continue;
-      const hash = exe.wasmHash.toXDR("hex");
-      const id = Address.fromScAddress(v.contractData!.contract).toString();
-      const label = (contracts.get(id) ?? id).replace(/^account .*/, "account");
-      const users = codeUsers.get(hash) ?? [];
-      if (!users.includes(label)) users.push(label);
-      codeUsers.set(hash, users);
+      const hash = executableWasmHash(e.val);
+      if (hash === undefined) continue;
+      const v = e.val as unknown as { contractData: { contract: xdr.ScAddress } };
+      out.set(Address.fromScAddress(v.contractData.contract).toString(), hash);
     }
   }
-  for (const [hash, users] of codeUsers) out.push({ label: `code ${hash.slice(0, 8)} (${users.join(", ")})`, key: codeKey(hash) });
-  for (const r of d.registrations) out.push({ label: `registration ${r.account.slice(0, 8)} @ guard ${r.guard.slice(0, 8)}`, key: registrationKey(r.guard, r.account) });
   return out;
+}
+
+export type DependencyOptions = {
+  log?: (m: string) => void;
+  /** Accounts already logged as ignored (a long-running caller passes the same set every pass, so each is logged once). */
+  logged?: Set<string>;
+};
+
+/**
+ * Every entry the dependencies need, ours first:
+ *   1. "infra": each contract's instance, the code entry of each Wasm
+ *      executable among them (read from the instances, so a new upload is
+ *      followed) and our account code (accountWasm);
+ *   2. "watched": each registered account whose instance runs accountWasm,
+ *      its instance and its Key::Account entry with the guard.
+ * A registered account running any other executable, or whose instance the
+ * RPC does not return (so it cannot be checked), is left out and logged once.
+ */
+export async function dependencyEntries(c: Chain, d: Dependencies, o: DependencyOptions = {}): Promise<TtlEntry[]> {
+  const log = o.log ?? c.log;
+  const logged = o.logged ?? new Set<string>();
+  const infra = new Map<string, string>();
+  for (const x of d.contracts) if (!infra.has(x.id)) infra.set(x.id, x.label);
+  const accounts = [...new Set(d.registrations.map((r) => r.account))].filter((a) => !infra.has(a));
+  const wasm = await instanceWasm(c, [...infra.keys(), ...accounts]);
+
+  const out: TtlEntry[] = [...infra].map(([id, label]) => ({ label: `${label} instance`, key: instanceKey(id), group: "infra" }));
+  const codeUsers = new Map<string, string[]>();
+  const use = (hash: string, label: string) => {
+    const users = codeUsers.get(hash) ?? [];
+    if (!users.includes(label)) users.push(label);
+    codeUsers.set(hash, users);
+  };
+  for (const [id, label] of infra) {
+    const hash = wasm.get(id);
+    if (hash) use(hash, label);
+  }
+  use(d.accountWasm, "account");
+  for (const [hash, users] of codeUsers) out.push({ label: `code ${hash.slice(0, 8)} (${users.join(", ")})`, key: codeKey(hash), group: "infra" });
+
+  const ours = new Set<string>();
+  for (const a of accounts) {
+    const hash = wasm.get(a);
+    if (hash === d.accountWasm) {
+      ours.add(a);
+      continue;
+    }
+    if (logged.has(a)) continue;
+    logged.add(a);
+    const why = hash === undefined ? "its instance was not found, so its code cannot be checked" : `it runs ${hash ? `wasm ${hash.slice(0, 8)}` : "a built-in executable"}, not our account wasm ${d.accountWasm.slice(0, 8)}`;
+    log(`ttl: ignoring registered account ${a}: ${why}`);
+  }
+  const instanceDone = new Set<string>();
+  for (const r of d.registrations) {
+    if (!ours.has(r.account)) continue;
+    if (!instanceDone.has(r.account)) {
+      instanceDone.add(r.account);
+      out.push({ label: `account ${r.account.slice(0, 8)} instance`, key: instanceKey(r.account), group: "watched" });
+    }
+    out.push({ label: `registration ${r.account.slice(0, 8)} @ guard ${r.guard.slice(0, 8)}`, key: registrationKey(r.guard, r.account), group: "watched" });
+  }
+  return out;
+}
+
+/** Default most one maintenance pass spends, in stroops (5 XLM). keeper:service and npm run ttl read TTL_RENT_BUDGET_XLM. */
+export const DEFAULT_TTL_RENT_BUDGET = 50_000_000n;
+
+/** A rent budget in XLM (up to 7 decimals) as stroops; empty or undefined gives the default. */
+export function parseRentBudget(xlm: string | undefined): bigint {
+  if (xlm === undefined || xlm.trim() === "") return DEFAULT_TTL_RENT_BUDGET;
+  return parse7(xlm);
 }
 
 export type TtlReport = {
@@ -146,13 +217,27 @@ export type TtlReport = {
   extendTo: number;
   before: TtlRow[];
   after: TtlRow[];
-  extended: { hash: string; labels: string[] }[];
-  restored: { hash: string; labels: string[] }[];
+  extended: { hash: string; labels: string[]; fee: bigint }[];
+  restored: { hash: string; labels: string[]; fee: bigint }[];
+  /** batches whose transaction failed; later batches still ran */
+  failed: { labels: string[]; error: string }[];
+  /** watched entries left for a later pass because the rent budget was reached */
+  overBudget: string[];
+  /** fees charged in this pass, stroops */
+  spent: bigint;
+  rentBudget: bigint;
+};
+
+export type MaintainOptions = {
+  /** Most this pass spends, in stroops; infra entries are always kept alive, watched ones stop at it. Default DEFAULT_TTL_RENT_BUDGET. */
+  rentBudget?: bigint;
 };
 
 const fmtRow = (r: TtlRow | undefined): string => (!r ? "?" : r.state === "missing" ? "missing" : `${r.state} until ${r.liveUntil}`);
+const group = (e: TtlEntry): "infra" | "watched" => e.group ?? "infra";
 
-async function soroban(c: Chain, kp: Keypair, op: xdr.Operation, data: xdr.SorobanTransactionData, label: string): Promise<string> {
+/** A signed ExtendFootprintTTL or RestoreFootprint transaction and the most it can cost (its declared fee, stroops). */
+async function prepareTtlTx(c: Chain, kp: Keypair, op: xdr.Operation, data: xdr.SorobanTransactionData, label: string): Promise<{ tx: Transaction; maxFee: bigint }> {
   const me = kp.publicKey();
   const seq = (await c.server.getAccount(me)).sequenceNumber();
   const tx = new TransactionBuilder(new Account(me, seq), { fee: BASE_FEE, networkPassphrase: c.passphrase })
@@ -162,61 +247,113 @@ async function soroban(c: Chain, kp: Keypair, op: xdr.Operation, data: xdr.Sorob
     .build();
   const sim = await c.server.simulateTransaction(tx);
   if (rpc.Api.isSimulationError(sim)) throw new SimFailed(`${label}: simulation failed\n${sim.error}`, sim.error, sim.events ?? []);
-  // A restore response also passes isSimulationSuccess (SDK 17.4.0): check it first.
-  if (rpc.Api.isSimulationRestore(sim)) {
-    await restoreFromPreamble(c, kp, sim.restorePreamble, `${label}: restore first`);
-    return soroban(c, kp, op, data, label);
-  }
+  // A restore response also passes isSimulationSuccess (SDK 17.4.0): check it
+  // first. An entry read as live a moment ago is archived now: the next pass restores it.
+  if (rpc.Api.isSimulationRestore(sim)) throw new NeedsRestore(`${label}: an entry was archived since it was read; the next pass restores it`);
   if (!rpc.Api.isSimulationSuccess(sim)) throw new Error(`${label}: unexpected simulation response`);
   const ready = rpc.assembleTransaction(tx, withFeeMargin(sim)).build();
   ready.sign(kp);
-  return (await sendAndPoll(c, ready, label)).hash;
+  return { tx: ready, maxFee: BigInt(ready.fee) };
 }
 
 /**
- * Restores every archived entry, then extends every live entry short of
+ * One TTL pass over `entries` (dependencyEntries order: infra, then watched):
+ * restores every archived entry, then extends every live entry short of
  * latestLedger + extendTo by more than TTL_SLACK_LEDGERS, extendTo being the
- * network's maxEntryTtl - 1. An entry getLedgerEntries does not return is
- * tried with a restore (an archived entry may not be served); if that
- * simulation fails it is reported as missing. Logs every restore and extend
- * with the entry's live_until before and after.
+ * network's maxEntryTtl - 1. Infra entries go first, in their own
+ * transactions, so a watched account can never crowd them out.
+ *
+ * Each restore and each batch of TTL_BATCH extends is its own transaction in
+ * its own try/catch: a failure is logged and the pass goes on. Watched entries
+ * stop at the rent budget: a watched transaction is sent only while the fees
+ * already charged in this pass (infra included) plus its declared fee stay
+ * within it; the rest are logged and wait for a later pass.
+ *
+ * An entry getLedgerEntries does not return is tried with a restore (an
+ * archived entry may not be served); if that fails it is reported as missing.
+ * Logs every restore and extend with the entry's live_until before and after.
  */
-export async function maintainTtl(c: Chain, kp: Keypair, entries: TtlEntry[], log: (m: string) => void = c.log): Promise<TtlReport> {
+export async function maintainTtl(c: Chain, kp: Keypair, entries: TtlEntry[], log: (m: string) => void = c.log, o: MaintainOptions = {}): Promise<TtlReport> {
+  const rentBudget = o.rentBudget ?? DEFAULT_TTL_RENT_BUDGET;
   const { maxEntryTtl } = await stateArchival(c);
   const extendTo = maxEntryTtl - 1;
-  const first = await readTtls(c, entries);
+  const ordered = [...entries.filter((e) => group(e) === "infra"), ...entries.filter((e) => group(e) === "watched")];
+  const first = await readTtls(c, ordered);
+  const rowOf = (rows: TtlRow[], e: TtlEntry) => rows[ordered.indexOf(e)];
+  const at = (rows: TtlRow[], l: string) => rows[ordered.findIndex((e) => e.label === l)];
   const restored: TtlReport["restored"] = [];
   const extended: TtlReport["extended"] = [];
-  const byLabel = (rows: TtlRow[]) => new Map(rows.map((r) => [r.label, r]));
+  const failed: TtlReport["failed"] = [];
+  const overBudget: string[] = [];
+  let spent = 0n;
+  let budgetLogged = false;
 
-  const toRestore = entries.filter((_, i) => first.rows[i]!.state !== "live");
-  for (const e of toRestore) {
+  /** Sends one transaction, unless it is a watched one that would go over the budget. */
+  const run = async (kind: "restore" | "extend", batch: TtlEntry[], op: xdr.Operation, data: xdr.SorobanTransactionData, into: TtlReport["extended"]): Promise<void> => {
+    const labels = batch.map((e) => e.label);
+    const what = kind === "restore" ? `restore ${labels[0]}` : `extend ${batch.length} ${group(batch[0]!)} entries`;
     try {
-      const hash = await soroban(c, kp, Operation.restoreFootprint({}), new SorobanDataBuilder().setReadWrite([e.key]).build(), `restore ${e.label}`);
-      restored.push({ hash, labels: [e.label] });
+      const p = await prepareTtlTx(c, kp, op, data, what);
+      if (group(batch[0]!) === "watched" && spent + p.maxFee > rentBudget) {
+        overBudget.push(...labels);
+        if (!budgetLogged) {
+          budgetLogged = true;
+          log(`ttl: rent budget reached: spent ${fmt7(spent)} of ${fmt7(rentBudget)} XLM this pass and the next watched transaction may cost ${fmt7(p.maxFee)}; no more watched entries are extended or restored this pass`);
+        }
+        return;
+      }
+      const sent = await sendAndPoll(c, p.tx, what);
+      const fee = BigInt(sent.feeCharged);
+      spent += fee;
+      into.push({ hash: sent.hash, labels, fee });
     } catch (err) {
-      log(`ttl: cannot restore ${e.label} (${fmtRow(first.rows[entries.indexOf(e)])}): ${(err as Error).message.split("\n")[0]}`);
+      const error = (err as Error).message.split("\n")[0]!;
+      failed.push({ labels, error });
+      log(`ttl: ${what} failed, going on with the next: ${error}`);
+    }
+  };
+
+  // Infra first, all of it (restores, then extends), then the watched accounts.
+  let rows = first;
+  let target = first.latestLedger + extendTo;
+  const due: TtlEntry[] = [];
+  const beforeExtend = new Map<string, TtlRow | undefined>();
+  for (const g of ["infra", "watched"] as const) {
+    const mine = ordered.filter((e) => group(e) === g);
+    const before = restored.length;
+    for (const e of mine.filter((x) => rowOf(first.rows, x)!.state !== "live")) {
+      if (g === "watched" && budgetLogged) {
+        overBudget.push(e.label);
+        continue;
+      }
+      await run("restore", [e], Operation.restoreFootprint({}), new SorobanDataBuilder().setReadWrite([e.key]).build(), restored);
+    }
+    if (restored.length > before) rows = await readTtls(c, ordered);
+    for (const r of restored.slice(before)) for (const l of r.labels) log(`ttl: restored ${l}: ${fmtRow(at(first.rows, l))} -> ${fmtRow(at(rows.rows, l))}, tx ${r.hash}`);
+    target = rows.latestLedger + extendTo;
+    const list = mine.filter((e) => {
+      const r = rowOf(rows.rows, e)!;
+      return r.state === "live" && (r.liveUntil ?? 0) < target - TTL_SLACK_LEDGERS;
+    });
+    due.push(...list);
+    for (const e of list) beforeExtend.set(e.label, rowOf(rows.rows, e));
+    for (let i = 0; i < list.length; i += TTL_BATCH) {
+      const batch = list.slice(i, i + TTL_BATCH);
+      if (g === "watched" && budgetLogged) {
+        overBudget.push(...batch.map((e) => e.label));
+        continue;
+      }
+      await run("extend", batch, Operation.extendFootprintTtl({ extendTo }), new SorobanDataBuilder().setReadOnly(batch.map((e) => e.key)).build(), extended);
     }
   }
-  const mid = restored.length ? await readTtls(c, entries) : first;
-  for (const r of restored) for (const l of r.labels) log(`ttl: restored ${l}: ${fmtRow(byLabel(first.rows).get(l))} -> ${fmtRow(byLabel(mid.rows).get(l))}, tx ${r.hash}`);
-
-  const target = mid.latestLedger + extendTo;
-  const due = entries.filter((_, i) => {
-    const r = mid.rows[i]!;
-    return r.state === "live" && (r.liveUntil ?? 0) < target - TTL_SLACK_LEDGERS;
-  });
-  for (let i = 0; i < due.length; i += TTL_BATCH) {
-    const batch = due.slice(i, i + TTL_BATCH);
-    const data = new SorobanDataBuilder().setReadOnly(batch.map((e) => e.key)).build();
-    const hash = await soroban(c, kp, Operation.extendFootprintTtl({ extendTo }), data, `extend ${batch.length} entries`);
-    extended.push({ hash, labels: batch.map((e) => e.label) });
-  }
-  const after = extended.length ? await readTtls(c, entries) : mid;
-  const midBy = byLabel(mid.rows);
-  const afterBy = byLabel(after.rows);
-  for (const x of extended) for (const l of x.labels) log(`ttl: extended ${l}: ${fmtRow(midBy.get(l))} -> ${fmtRow(afterBy.get(l))}, tx ${x.hash}`);
-  const skipped = entries.length - due.length - after.rows.filter((r) => r.state !== "live").length;
-  log(`ttl: ${entries.length} entries, ${restored.length} restored, ${due.length} extended in ${extended.length} tx, ${skipped} already within ${TTL_SLACK_LEDGERS} ledgers of ${target} (extendTo ${extendTo}, max entry TTL ${maxEntryTtl})`);
-  return { latestLedger: after.latestLedger, maxEntryTtl, extendTo, before: first.rows, after: after.rows, extended, restored };
+  const after = extended.length ? await readTtls(c, ordered) : rows;
+  for (const x of extended) for (const l of x.labels) log(`ttl: extended ${l}: ${fmtRow(beforeExtend.get(l))} -> ${fmtRow(at(after.rows, l))}, tx ${x.hash}`);
+  const extendedCount = extended.reduce((n, x) => n + x.labels.length, 0);
+  log(
+    `ttl: ${ordered.length} entries, ${restored.length} restored, ${extendedCount} extended in ${extended.length} tx, ` +
+      `${failed.length} failed tx, ${overBudget.length} watched entries over the rent budget, ` +
+      `${ordered.length - due.length - after.rows.filter((r) => r.state !== "live").length} already within ${TTL_SLACK_LEDGERS} ledgers of ${target}; ` +
+      `spent ${fmt7(spent)} of ${fmt7(rentBudget)} XLM (extendTo ${extendTo}, max entry TTL ${maxEntryTtl})`,
+  );
+  return { latestLedger: after.latestLedger, maxEntryTtl, extendTo, before: first.rows, after: after.rows, extended, restored, failed, overBudget, spent, rentBudget };
 }

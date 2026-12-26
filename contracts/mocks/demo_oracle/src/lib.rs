@@ -40,6 +40,12 @@
 //! The timestamp is the ledger time of the last `set_price`, not of the read: a
 //! price goes stale 24 hours after it was set.
 //!
+//! `force_release()` (admin only) frees a stuck or abused lock at once. It
+//! ends the holder's hold as if its cap had been reached: the oracle is free
+//! now, and that holder gets `HoldExhausted` until `COOLDOWN_LEDGERS` have
+//! passed, so the same key cannot take it straight back. A no-op when no lock
+//! is active.
+//!
 //! `upgrade(new_wasm_hash)` (admin only) swaps the code in place, so the pool,
 //! which fixes its oracle address at creation, keeps working across changes.
 
@@ -129,6 +135,14 @@ pub struct Locked {
 pub struct Released {
     #[topic]
     pub holder: Address,
+}
+
+/// Emitted by `force_release` when the admin frees someone's active lock.
+#[contractevent]
+pub struct ForceReleased {
+    #[topic]
+    pub holder: Address,
+    pub ledger: u32,
 }
 
 #[contract]
@@ -232,6 +246,24 @@ impl DemoOracle {
             }
             None => Ok(()),
         }
+    }
+
+    /// Admin only: frees the active lock at once and puts its holder in the
+    /// cooldown (module doc). Returns the holder it freed, or None when no
+    /// lock was active.
+    pub fn force_release(env: Env) -> Result<Option<Address>, OracleError> {
+        let admin: Address = env.storage().instance().get(&Key::Admin).expect("admin set in the constructor");
+        admin.require_auth();
+        let Some(mut lock) = active_lock(&env) else { return Ok(None) };
+        let seq = env.ledger().sequence();
+        lock.expires_ledger = seq;
+        // The hold counts as used up: lock() by the same holder within the
+        // cooldown continues this hold, and store_lock refuses it at the cap.
+        lock.since = seq.saturating_sub(MAX_HOLD_LEDGERS);
+        env.storage().instance().set(&Key::Hold, &lock);
+        bump(&env);
+        ForceReleased { holder: lock.holder.clone(), ledger: seq }.publish(&env);
+        Ok(Some(lock.holder))
     }
 
     /// The active lock, or None when it is free or expired.

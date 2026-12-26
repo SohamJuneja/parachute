@@ -10,6 +10,7 @@ import {
   pushRecent,
   RECENT,
   recordRescue,
+  rescueAmount,
   totals,
   healthWindow,
   infraAddresses,
@@ -66,6 +67,30 @@ test("a rescue seen twice (submit, then its event on a rescan) counts once", () 
   assert.equal(t.feesEarned, 12n);
   assert.equal(t.lastRescue!.hash, "h2");
   assert.equal(s.rescues.h1!.auctionCancelled, true);
+});
+
+test("B6: own rescues count RescueReport.repaid; rescues seen only in events count as amount sent", () => {
+  const s = freshState(IDS);
+  // Own submit: sent 100, Blend repaid 80 (the debt was smaller than the amount sent).
+  recordRescue(s, { ...rec("own", "5", 100), amount: "100", repaid: "80" });
+  // Its event arrives on the next scan, with the amount sent and no repaid figure: the submit's figure stays.
+  recordRescue(s, { ...rec("own", "5", 100, "event"), amount: "100", auctionCancelled: false });
+  assert.equal(s.rescues.own!.repaid, "80");
+  assert.equal(s.rescues.own!.source, "submit");
+  assert.equal(s.rescues.own!.auctionCancelled, false);
+  // The other order (event first, e.g. a rescan race) ends the same.
+  recordRescue(s, { ...rec("own2", "1", 101, "event"), amount: "50" });
+  recordRescue(s, { ...rec("own2", "1", 101), amount: "50", repaid: "50" });
+  assert.equal(s.rescues.own2!.repaid, "50");
+  assert.equal(s.rescues.own2!.source, "submit");
+  // Seen only in events (after a restart): no repaid figure.
+  recordRescue(s, { ...rec("old", "2", 90, "event"), amount: "30" });
+  assert.deepEqual(rescueAmount(s.rescues.own!), { label: "repaid", value: "80" });
+  assert.deepEqual(rescueAmount(s.rescues.old!), { label: "amount sent", value: "30" });
+  const t = totals(s);
+  assert.equal(t.repaid, 130n);
+  assert.equal(t.sentOnly, 30n);
+  assert.equal(t.rescuesDone, 3);
 });
 
 test("the health window covers every account across runs when they do not fit", () => {

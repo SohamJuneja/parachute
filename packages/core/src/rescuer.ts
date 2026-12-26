@@ -40,6 +40,13 @@ import { NotWorthIt, rescueWorth, type Worth } from "./economics.ts";
 import { lastPrice } from "./prices.ts";
 
 const VALID_FOR_LEDGERS = 60;
+/**
+ * Restores prepare() sends before it gives up. A simulation that still asks
+ * for a restore after this many (an entry archived again, or an RPC that keeps
+ * answering with a restorePreamble) would otherwise make the keeper pay for
+ * restores forever.
+ */
+export const MAX_PREPARE_RESTORES = 2;
 /** guard NEEDED_SLACK_BPS (contracts/guard/src/lib.rs). */
 const NEEDED_SLACK_BPS = 100n;
 export type AccountConfig = { trigger: bigint; target: bigint; cap: bigint };
@@ -163,8 +170,10 @@ export class Keeper {
   }
 
   /** Quote, choose the amount, record auth, wrap it for the delegate,
-   *  re-simulate in enforce mode, assemble and sign. Nothing is sent. */
-  async prepare(account: string, delegate: string): Promise<Prepared> {
+   *  re-simulate in enforce mode, assemble and sign. Nothing is sent but at
+   *  most MAX_PREPARE_RESTORES restores; after that it throws NeedsRestore.
+   *  `restores`: restores already sent for this rescue (internal). */
+  async prepare(account: string, delegate: string, restores = 0): Promise<Prepared> {
     const { log, server, passphrase } = this.chain;
     const guard = this.st.contracts.guard!;
     const q = await this.read<Quote>(guard, "quote", [sv.addr(account)]);
@@ -212,8 +221,11 @@ export class Keeper {
     // A restore response also passes isSimulationSuccess (SDK 17.4.0): check it
     // first. The keeper pays for the restore (anyone may) and simulates again.
     if (rpc.Api.isSimulationRestore(sim)) {
-      await restoreFromPreamble(this.chain, this.kp, sim.restorePreamble, "rescue: archived entries");
-      return this.prepare(account, delegate);
+      if (restores >= MAX_PREPARE_RESTORES) {
+        throw new NeedsRestore(`rescue: the simulation still asks for a restore after ${restores} restores; giving up on this run`);
+      }
+      await restoreFromPreamble(this.chain, this.kp, sim.restorePreamble, `rescue: archived entries (restore ${restores + 1} of at most ${MAX_PREPARE_RESTORES})`);
+      return this.prepare(account, delegate, restores + 1);
     }
     if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) throw new Error(`${mode} simulation: no result`);
 

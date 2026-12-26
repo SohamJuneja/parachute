@@ -8,6 +8,9 @@
 // the TestnetV2 drill account, and the CLI keeper's watched accounts
 // (.keeper/state.json). keeper:service covers every account it discovers.
 //
+// Only accounts whose instance runs our account wasm are kept (others are
+// logged and skipped); watched accounts stop at TTL_RENT_BUDGET_XLM (default 5).
+//
 // Key: KEEPER_SECRET, else .keys/keeper.json, else .keys/admin.json.
 
 import { existsSync, readFileSync } from "node:fs";
@@ -41,7 +44,7 @@ async function main(): Promise<void> {
   }
 
   // A known account that is not registered (any more) has no entry to keep.
-  const all = await core.dependencyEntries(chain, deps);
+  const all = await core.dependencyEntries(chain, deps, { log });
   const seen = await core.readTtls(chain, all);
   const entries = all.filter((e, i) => !(e.label.startsWith("registration ") && seen.rows[i]!.state === "missing"));
   if (entries.length < all.length) log(`skipping ${all.length - entries.length} accounts with no registration`);
@@ -54,7 +57,7 @@ async function main(): Promise<void> {
   } else {
     const kp = process.env.KEEPER_SECRET ? Keypair.fromSecret(process.env.KEEPER_SECRET) : (loadKey("keeper") ?? loadKey("admin"));
     if (!kp) throw new Error("no key: set KEEPER_SECRET, or run npm run setup:testnet");
-    const r = await core.maintainTtl(chain, kp, entries, log);
+    const r = await core.maintainTtl(chain, kp, entries, log, { rentBudget: core.parseRentBudget(process.env.TTL_RENT_BUDGET_XLM) });
     rows = r.after;
     latest = r.latestLedger;
     for (const x of [...r.restored, ...r.extended]) log(`tx ${core.txLink(chain, x.hash)}`);

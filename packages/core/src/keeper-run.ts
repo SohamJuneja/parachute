@@ -14,13 +14,18 @@
 //     of up to 200 keys with getLedgerEntries
 //     (https://developers.stellar.org/docs/data/apis/rpc/api-reference/methods/getLedgerEntries).
 //     A found entry is the account's AccountConfig {trigger, target, cap}.
+//   - then the account's own code: only an account whose instance runs our
+//     account wasm (deployments/testnet.json wasm.account) is watched. The
+//     guard lets any contract register itself, so a stranger could register
+//     contracts of their own to make keepers pay their rent (ttl.ts) and
+//     simulate their code; anything else is ignored and logged once.
 // The event scan starts at the guard's deploy ledger: the guard writes its
 // instance storage only in __constructor, so the instance entry's
 // lastModifiedLedgerSeq is that ledger.
 
 import { Account, Address, BASE_FEE, Contract, Keypair, Networks, rpc, scValToNative, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
-import { fmt7, makeChain, NeedsRestore, sv } from "./chain.ts";
-import { type Dependencies, registrationKey } from "./ttl.ts";
+import { type Chain, fmt7, makeChain, NeedsRestore, sv } from "./chain.ts";
+import { type Dependencies, instanceWasm, registrationKey } from "./ttl.ts";
 import { type Deployment, mergeDeployment, type StaticDeployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors } from "./errors.ts";
 import { NotWorthIt } from "./economics.ts";
@@ -106,7 +111,10 @@ export async function runAll(views: PoolView[], kv: KV, secret: string, o: Optio
 export function ttlDependencies(runs: { view: PoolView; state?: State }[]): Dependencies {
   const contracts: Dependencies["contracts"] = [];
   const registrations: Dependencies["registrations"] = [];
+  const accountWasm = runs[0]?.view.st.wasm.account;
+  if (!accountWasm) throw new Error("deployments/testnet.json has no wasm.account");
   for (const { view, state } of runs) {
+    if (view.st.wasm.account !== accountWasm) throw new Error(`${view.name}: account wasm ${view.st.wasm.account} differs from ${accountWasm}`);
     const { contracts: k, assets: a } = view.st;
     const add = (label: string, id: string | undefined) => id && contracts.push({ label: `${view.name} ${label}`, id });
     add("guard", k.guard);
@@ -121,7 +129,49 @@ export function ttlDependencies(runs: { view: PoolView; state?: State }[]): Depe
     }
     for (const account of Object.keys(state?.accounts ?? {})) registrations.push({ guard: k.guard!, account });
   }
-  return { contracts, registrations };
+  return { contracts, registrations, accountWasm };
+}
+
+/**
+ * The registrations in `found` whose account runs our account wasm. Each
+ * address's executable is read once (getLedgerEntries on its instance,
+ * batches of LEDGER_KEYS_PER_CALL, `take` once per call) and kept in
+ * s.wasm, so an address is logged once when it is found to run anything else,
+ * and dropped from the watch list and the candidates. An address whose
+ * instance the RPC does not return is left out this run and read again next run.
+ */
+export async function ourRegistrations<T>(
+  chain: Pick<Chain, "server">,
+  s: State,
+  found: Record<string, T>,
+  accountWasm: string,
+  log: (m: string) => void,
+  take: () => void = () => {},
+): Promise<Record<string, T>> {
+  const known = (s.wasm ??= {});
+  const unread = Object.keys(found).filter((a) => !(a in known));
+  for (let i = 0; i < unread.length; i += LEDGER_KEYS_PER_CALL) {
+    take();
+    const batch = unread.slice(i, i + LEDGER_KEYS_PER_CALL);
+    const got = await instanceWasm(chain as Chain, batch);
+    for (const a of batch) {
+      if (!got.has(a)) continue;
+      const hash = got.get(a)!;
+      known[a] = hash;
+      if (hash !== accountWasm) {
+        log(`ignoring registered account ${a}: it runs ${hash ? `wasm ${hash.slice(0, 8)}` : "a built-in executable"}, not our account wasm ${accountWasm.slice(0, 8)}`);
+      }
+    }
+  }
+  const out: Record<string, T> = {};
+  for (const [a, v] of Object.entries(found)) {
+    if (known[a] === accountWasm) out[a] = v;
+    else if (a in known) {
+      delete s.accounts[a];
+      delete s.candidates[a];
+    }
+  }
+  return out;
 }
 
 const EVENT_PAGE = 1_000;
@@ -204,7 +254,10 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
       s.scan.startLedger = Math.max(deployed, health.oldestLedger);
       o.log(`first run: scanning pool and guard events from ledger ${s.scan.startLedger} (guard deployed at ${deployed})`);
     }
+    const accountWasm = st.wasm.account;
+    if (!accountWasm) throw new Error("deployments/testnet.json has no wasm.account");
     const exclude = infraAddresses(st, me);
+    for (const [a, hash] of Object.entries(s.wasm ?? {})) if (hash !== accountWasm) exclude.add(a);
     const filters = [{ type: "contract", contractIds: [pool, guard] }];
     for (let page = 0; page < MAX_EVENT_PAGES; page++) {
       budget.take();
@@ -263,7 +316,7 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
       }
       latestLedger = Math.max(latestLedger, res.latestLedger);
     }
-    applyRegistrations(s, found, latestLedger);
+    applyRegistrations(s, await ourRegistrations(chain, s, found, accountWasm, o.log, () => budget.take()), latestLedger);
     const watched = Object.keys(s.accounts).sort();
     if (watched.length !== before.accounts) changed = true;
 
@@ -372,11 +425,12 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
       o.log(`${name}: worth it: ${econ}`);
       budget.take(8);
       const r = await keeper.submit(name, p);
-      o.log(`${name}: rescued, HF ${fmt7(r.report.hf_before)} -> ${fmt7(r.report.hf_after)}, fee ${fmt7(r.report.fee)} PUSD, tx ${r.hash}`);
+      o.log(`${name}: rescued, HF ${fmt7(r.report.hf_before)} -> ${fmt7(r.report.hf_after)}, repaid ${fmt7(r.report.repaid)} of ${fmt7(p.amount)} sent, fee ${fmt7(r.report.fee)} PUSD, tx ${r.hash}`);
       recordRescue(s, {
         hash: r.hash,
         account: a,
-        amount: r.report.repaid.toString(),
+        amount: p.amount.toString(),
+        repaid: r.report.repaid.toString(),
         fee: r.report.fee.toString(),
         hfBefore: r.report.hf_before.toString(),
         hfAfter: r.report.hf_after.toString(),
@@ -411,6 +465,8 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
     belowTrigger: below,
     rescuesDone: t.rescuesDone,
     feesEarned: t.feesEarned.toString(),
+    repaid: t.repaid.toString(),
+    amountSentEventsOnly: t.sentOnly.toString(),
     lastRescue: t.lastRescue,
     accounts: Object.keys(s.accounts)
       .sort()

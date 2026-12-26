@@ -87,7 +87,7 @@ async function main(): Promise<void> {
       const { lines } = await core.rescueHistory(chain, st, acct, from);
       const r = lines.at(-1);
       if (r) {
-        log(`RESCUED ${Math.round((Date.now() - t0) / 1000)} s after the drop by keeper ${r.keeper}: HF ${core.fmt7(r.hfBefore)} -> ${core.fmt7(r.hfAfter)}, repaid ${core.fmt7(r.repaid)} PUSD, fee ${core.fmt7(r.fee)} PUSD`);
+        log(`RESCUED ${Math.round((Date.now() - t0) / 1000)} s after the drop by keeper ${r.keeper}: HF ${core.fmt7(r.hfBefore)} -> ${core.fmt7(r.hfAfter)}, amount sent ${core.fmt7(r.sent)} PUSD, fee ${core.fmt7(r.fee)} PUSD`);
         log(`tx ${txLink(r.hash)}`);
         if (r.keeper !== expected) throw new Error(`rescued by ${r.keeper}, not the expected keeper ${expected}`);
         log("the expected keeper made the rescue");

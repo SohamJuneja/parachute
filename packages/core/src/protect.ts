@@ -455,7 +455,13 @@ export type RescueLine = {
   ledger: number;
   closedAt: string;
   keeper: string;
-  repaid: bigint;
+  /**
+   * The amount the keeper sent (RescueEvent.amount): what it asked the guard
+   * to repay. Blend repays at most the debt, so the debt can fall by less;
+   * only the rescue's own return value (RescueReport.repaid, debt before
+   * minus debt after) says what was repaid. Shown as "amount sent".
+   */
+  sent: bigint;
   fee: bigint;
   hfBefore: bigint;
   hfAfter: bigint;
@@ -513,7 +519,7 @@ async function rescueEvents(c: Chain, st: Deployment, by: { account?: string; ke
         ledger: e.ledger,
         closedAt: e.ledgerClosedAt,
         keeper: String(scValToNative(e.topic[2]!)),
-        repaid: BigInt(d.amount),
+        sent: BigInt(d.amount),
         fee: BigInt(d.fee),
         hfBefore: BigInt(d.hf_before),
         hfAfter: BigInt(d.hf_after),

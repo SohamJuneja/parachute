@@ -83,6 +83,7 @@ test("dependencyEntries adds each Wasm code entry once and no code for a SAC", a
       { label: "PUSD SAC", id: sac },
     ],
     registrations: [{ guard: GUARD, account: ACCOUNT }],
+    accountWasm: "ef".repeat(32),
   });
   const keys = entries.map((e) => e.key.toXDR("base64"));
   assert.equal(new Set(keys).size, keys.length, "no key twice");
@@ -92,10 +93,10 @@ test("dependencyEntries adds each Wasm code entry once and no code for a SAC", a
       "guard instance",
       "delegate instance",
       "PUSD SAC instance",
-      `account ${ACCOUNT.slice(0, 8)} instance`,
       `code ${HASH.slice(0, 8)} (guard)`,
       "code cdcdcdcd (delegate)",
       "code efefefef (account)",
+      `account ${ACCOUNT.slice(0, 8)} instance`,
       `registration ${ACCOUNT.slice(0, 8)} @ guard ${GUARD.slice(0, 8)}`,
     ],
   );
@@ -110,7 +111,7 @@ test("ttlDependencies covers both pools' contracts and every watched registratio
     runId: "x",
     accounts: { admin: g },
     assets: { xlm: { code: "native", sac: cid(10) }, pusd: { code: "PUSD", issuer: g, sac: cid(11) }, pblnd: { code: "PBLND", issuer: g, sac: cid(12) } },
-    wasm: {},
+    wasm: { account: "ef".repeat(32) },
     deployedWasm: {},
     contracts: { guard: GUARD, rescue_delegate: DELEGATE, pool: cid(13), demo_oracle: cid(14), backstop: cid(15) },
     blendTestnetPool: { pool: cid(20), oracle: cid(21), assets: { XLM: cid(10), USDC: cid(22) }, usdcIssuer: g, guard: cid(23), rescue_delegate: cid(24) },
@@ -126,6 +127,7 @@ test("ttlDependencies covers both pools' contracts and every watched registratio
   ]);
   const ids = new Set(d.contracts.map((c) => c.id));
   for (const id of [GUARD, DELEGATE, cid(13), cid(14), cid(15), cid(10), cid(11), cid(12), cid(20), cid(21), cid(22), cid(23), cid(24)]) assert.ok(ids.has(id), id);
+  assert.equal(d.accountWasm, "ef".repeat(32));
   assert.deepEqual(d.registrations, [
     { guard: GUARD, account: ACCOUNT },
     { guard: cid(23), account: cid(30) },

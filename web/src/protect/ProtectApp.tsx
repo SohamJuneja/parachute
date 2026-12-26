@@ -485,7 +485,7 @@ function Dashboard({ s, loan, session, txUrl }: { s: ProtectState; loan: Loan; s
               <li key={l.hash} data-testid="history-line">
                 <span className="t">{new Date(l.closedAt).toLocaleString()}</span>
                 <span>
-                  HF {fmtHf(l.hfBefore)} to {fmtHf(l.hfAfter)}, repaid {fmtAmount(l.repaid)} PUSD. Keeper{" "}
+                  HF {fmtHf(l.hfBefore)} to {fmtHf(l.hfAfter)}, amount sent {fmtAmount(l.sent)} PUSD. Keeper{" "}
                   <a className="mono" href={`${EXPLORER}/account/${l.keeper}`} target="_blank" rel="noreferrer">
                     {short(l.keeper)}
                   </a>{" "}

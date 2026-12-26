@@ -24,7 +24,14 @@ export type AccountCfg = { trigger: string; target: string; cap: string; since: 
 export type RescueRec = {
   hash: string;
   account: string;
+  /** What the keeper sent (guard.rescue's amount, also RescueEvent.amount). */
   amount: string;
+  /**
+   * What Blend repaid (RescueReport.repaid: debt before minus debt after),
+   * known only for this keeper's own submits. A rescue seen only through its
+   * event has no repaid figure: report its amount as "amount sent".
+   */
+  repaid?: string;
   fee: string;
   hfBefore: string;
   hfAfter: string;
@@ -55,6 +62,10 @@ export type Status = {
   rescuesDone: number;
   /** PUSD, 7 decimals, as an integer string. */
   feesEarned: string;
+  /** PUSD, 7 decimals: what Blend repaid in this keeper's own submitted rescues (RescueReport.repaid). */
+  repaid?: string;
+  /** PUSD, 7 decimals: the amount sent in rescues seen only through events, whose repaid figure is unknown. */
+  amountSentEventsOnly?: string;
   lastRescue: RescueRec | null;
   lastError: RunError | null;
   recentSkips: Skip[];
@@ -72,6 +83,8 @@ export type State = {
   rotation: number;
   trustline: boolean;
   rescues: Record<string, RescueRec>;
+  /** address -> the Wasm hash its instance runs (null: a built-in executable), read once for each registered address (keeper-run.ts ourRegistrations) */
+  wasm?: Record<string, string | null>;
   /** account -> ms when the keeper first deferred it to the demo oracle's lock holder */
   deferred?: Record<string, number>;
   writtenAt: string | null;
@@ -164,19 +177,48 @@ export function lockDeferral(s: State, due: readonly string[], lockedByOther: bo
   return { defer, first };
 }
 
-/** Records a rescue by tx hash; a submit record and an event record of the same tx merge. */
+/**
+ * Records a rescue by tx hash; a submit record and an event record of the
+ * same tx merge, in either order. The submit's repaid figure (RescueReport)
+ * and source are kept when the event arrives later; the event adds
+ * auctionCancelled and its ledger.
+ */
 export function recordRescue(s: State, r: RescueRec): boolean {
   const had = s.rescues[r.hash];
-  s.rescues[r.hash] = had ? { ...had, ...r, auctionCancelled: r.auctionCancelled ?? had.auctionCancelled, at: had.at } : r;
-  return !had;
+  if (!had) {
+    s.rescues[r.hash] = r;
+    return true;
+  }
+  const submit = had.source === "submit" ? had : r.source === "submit" ? r : undefined;
+  s.rescues[r.hash] = {
+    ...had,
+    ...r,
+    repaid: submit?.repaid ?? had.repaid ?? r.repaid,
+    source: submit ? "submit" : r.source,
+    auctionCancelled: r.auctionCancelled ?? had.auctionCancelled,
+    at: had.at,
+  };
+  return false;
 }
 
-export function totals(s: State): { rescuesDone: number; feesEarned: bigint; lastRescue: RescueRec | null } {
+/** The figure to show for a rescue: what Blend repaid when this keeper submitted it, else the amount sent (from the event). */
+export function rescueAmount(r: Pick<RescueRec, "amount" | "repaid">): { label: "repaid" | "amount sent"; value: string } {
+  return r.repaid !== undefined ? { label: "repaid", value: r.repaid } : { label: "amount sent", value: r.amount };
+}
+
+/**
+ * repaid: the sum of RescueReport.repaid over this keeper's own submits;
+ * sentOnly: the sum of the amounts sent in rescues seen only through events
+ * (after a restart, or by an earlier run), which are not counted as repaid.
+ */
+export function totals(s: State): { rescuesDone: number; feesEarned: bigint; lastRescue: RescueRec | null; repaid: bigint; sentOnly: bigint } {
   const list = Object.values(s.rescues).sort((a, b) => a.ledger - b.ledger);
   return {
     rescuesDone: list.length,
     feesEarned: list.reduce((t, r) => t + BigInt(r.fee), 0n),
     lastRescue: list.at(-1) ?? null,
+    repaid: list.reduce((t, r) => t + (r.repaid !== undefined ? BigInt(r.repaid) : 0n), 0n),
+    sentOnly: list.reduce((t, r) => t + (r.repaid === undefined ? BigInt(r.amount) : 0n), 0n),
   };
 }
 

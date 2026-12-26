@@ -21,8 +21,12 @@
 //     network's max entry TTL for every entry the keeper depends on (both
 //     guards and delegates, their code, the oracles, SACs, pools, the demo
 //     backstop, and each watched account's instance, code and registration),
-//     RestoreFootprint first for any archived one. One "ttl" line per extend
-//     and restore, and a "ttl done" line with every entry's live_until.
+//     RestoreFootprint first for any archived one. Our own entries and the
+//     shared contracts go first; watched accounts count only when their
+//     instance runs our account wasm, and stop at a rent budget per pass
+//     (TTL_RENT_BUDGET_XLM, default 5). Each transaction has its own
+//     try/catch, so one failure does not stop the rest. One "ttl" line per
+//     extend and restore, and a "ttl done" line with every entry's live_until.
 //   - Logs one JSON object per line on stdout (journald keeps them).
 //   - Exits non-zero on a fatal error so systemd restarts it: bad or unfunded
 //     key at start, FATAL_RUN_FAILURES runs in a row failing, or
@@ -43,6 +47,8 @@ const PRICE_CHECK_EVERY_MS = 10 * 60 * 1000;
 const POLL_MS = 1000;
 /** First TTL maintenance this long after start, once discovery has caught up (a few runs of event pages). */
 const TTL_FIRST_AFTER_MS = 5 * 60 * 1000;
+/** Most one TTL pass spends (XLM); watched accounts wait for the next pass beyond it (ttl.ts maintainTtl). */
+const TTL_RENT_BUDGET = core.parseRentBudget(process.env.TTL_RENT_BUDGET_XLM);
 
 type Fields = Record<string, unknown>;
 const emit = (level: "info" | "warn" | "error", msg: string, f: Fields = {}): void => {
@@ -105,6 +111,8 @@ async function main(): Promise<void> {
   let lastTtl = Date.now() - core.TTL_MAINTENANCE_EVERY_MS + TTL_FIRST_AFTER_MS;
   let lastResults: Awaited<ReturnType<typeof runAll>> = [];
   const seen = new Set<string>();
+  /** Registered accounts the TTL pass ignored (not our account wasm), so each is logged once. */
+  const ignored = new Set<string>();
 
   const run = async (ledger: number): Promise<void> => {
     const results = await runAll(views, kv, kp.secret(), opts);
@@ -119,15 +127,18 @@ async function main(): Promise<void> {
         if (seen.has(r.hash)) continue;
         seen.add(r.hash);
         // Rescues by this keeper found in guard events after a restart are history, not new.
+        // repaid is RescueReport.repaid (what Blend repaid); amountSent is what the keeper sent.
         if (r.source === "submit") {
-          emit("info", "rescue", { pool: view.name, guard: view.st.contracts.guard, account: r.account, hash: r.hash, tx: core.txLink(chain, r.hash), repaid: r.amount, fee: r.fee, hfBefore: r.hfBefore, hfAfter: r.hfAfter });
+          emit("info", "rescue", { pool: view.name, guard: view.st.contracts.guard, account: r.account, hash: r.hash, tx: core.txLink(chain, r.hash), repaid: r.repaid, amountSent: r.amount, fee: r.fee, hfBefore: r.hfBefore, hfAfter: r.hfAfter });
+        } else {
+          emit("info", "rescue seen in events", { pool: view.name, account: r.account, hash: r.hash, amountSent: r.amount, fee: r.fee, hfBefore: r.hfBefore, hfAfter: r.hfAfter });
         }
       }
       if (!x.lastRunOk) {
         ok = false;
         errors.push(`${view.name}: ${x.lastError?.message}`);
       }
-      emit("info", "run", { pool: view.name, ledger, ok: x.lastRunOk, watched: x.watched, checked: x.checked, candidates: x.candidates, belowTrigger: x.belowTrigger, rescues: x.rescuesDone, feesEarned: x.feesEarned, ms: x.durationMs });
+      emit("info", "run", { pool: view.name, ledger, ok: x.lastRunOk, watched: x.watched, checked: x.checked, candidates: x.candidates, belowTrigger: x.belowTrigger, rescues: x.rescuesDone, feesEarned: x.feesEarned, repaid: x.repaid, amountSentEventsOnly: x.amountSentEventsOnly, ms: x.durationMs });
     }
     if (ok) {
       runFailures = 0;
@@ -141,15 +152,22 @@ async function main(): Promise<void> {
   /** Extends (and if needed restores) every entry the keeper depends on. A failure is retried an hour later. */
   const ttl = async (): Promise<void> => {
     try {
-      const entries = await core.dependencyEntries(chain, ttlDependencies(lastResults.length ? lastResults : views.map((view) => ({ view }))));
-      const r = await core.maintainTtl(chain, kp, entries, (m) => emit("info", m));
+      const ttlLog = (m: string) => emit("info", m);
+      const entries = await core.dependencyEntries(chain, ttlDependencies(lastResults.length ? lastResults : views.map((view) => ({ view }))), { log: ttlLog, logged: ignored });
+      const r = await core.maintainTtl(chain, kp, entries, ttlLog, { rentBudget: TTL_RENT_BUDGET });
       lastTtl = Date.now();
       emit("info", "ttl done", {
         latestLedger: r.latestLedger,
         extendTo: r.extendTo,
         maxEntryTtl: r.maxEntryTtl,
-        extended: r.extended.map((x) => ({ hash: x.hash, entries: x.labels.length })),
-        restored: r.restored.map((x) => ({ hash: x.hash, entries: x.labels })),
+        infra: entries.filter((e) => e.group !== "watched").length,
+        watched: entries.filter((e) => e.group === "watched").length,
+        extended: r.extended.map((x) => ({ hash: x.hash, entries: x.labels.length, fee: x.fee })),
+        restored: r.restored.map((x) => ({ hash: x.hash, entries: x.labels, fee: x.fee })),
+        failed: r.failed,
+        overBudget: r.overBudget.length,
+        spentXlm: core.fmt7(r.spent),
+        rentBudgetXlm: core.fmt7(r.rentBudget),
         liveUntil: Object.fromEntries(r.after.map((row) => [row.label, row.state === "live" ? row.liveUntil : row.state])),
       });
     } catch (e) {
