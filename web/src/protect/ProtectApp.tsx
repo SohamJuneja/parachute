@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
+  alertsLink,
   borrowFor,
   DEFAULTS,
   fmtAmount,
@@ -24,9 +25,12 @@ import { KeeperBadge } from "../KeeperBadge.tsx";
 import { StressPanel } from "../StressPanel.tsx";
 import { EXPLORER, type ProtectSession, type ProtectState, short, stageOf, st } from "./session.ts";
 import keeperConfig from "../../../deployments/public-keeper.json";
+import alertsConfig from "../../../deployments/alerts.json";
 
 /** The public keepers (deployments/public-keeper.json), so the history can name the one that landed a rescue. */
 const KEEPERS = publicKeepers(keeperConfig);
+/** The alerts bot's username (deployments/alerts.json, written by deploy/azure/set-alerts-secret.sh); no link until there is one. */
+const ALERTS_BOT: string = alertsConfig.bot;
 
 const DEMO_URL = import.meta.env.BASE_URL;
 const hfNum = (v: bigint) => Number(v) / 1e7;
@@ -585,6 +589,13 @@ function Dashboard({ s, loan, session, txUrl }: { s: ProtectState; loan: Loan; s
             Account {short(loan.account)}
           </a>
         </p>
+        {ALERTS_BOT && (
+          <p>
+            <a href={alertsLink(ALERTS_BOT, loan.account)} target="_blank" rel="noreferrer" data-testid="alerts-link">
+              Get alerts on Telegram
+            </a>
+          </p>
+        )}
         <div className="actions">
           {loan.paused ? (
             <button className="primary" disabled={busy} onClick={() => void session.pause(false)} data-testid="resume">

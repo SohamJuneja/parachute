@@ -18,7 +18,7 @@
 // failed step or console error. E2E_PORT, CHROME_PATH as in run.mjs.
 // E2E_WIDTH=390 runs it at phone width and also fails on sideways overflow.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -195,6 +195,17 @@ try {
   report.opened = opened;
   console.log(`[${secs()}] dashboard: ${JSON.stringify(opened)}`);
   if (opened.status !== "Protection on") throw new Error(`status is "${opened.status}"`);
+  // The Telegram link (deployments/alerts.json): t.me/<bot>?start=<this account>, or none while no bot is set.
+  const alertsBot = JSON.parse(readFileSync(join(ROOT, "deployments", "alerts.json"), "utf8")).bot;
+  const alerts = await page.evaluate(() => {
+    const a = document.querySelector('[data-testid="alerts-link"]');
+    const acct = document.querySelector('[data-testid="dashboard"] a[href*="/contract/"]')?.getAttribute("href")?.split("/contract/")[1];
+    return { href: a?.getAttribute("href") ?? null, text: a?.textContent ?? null, acct };
+  });
+  if (alertsBot) {
+    if (alerts.href !== `https://t.me/${alertsBot}?start=${alerts.acct}` || alerts.text !== "Get alerts on Telegram") throw new Error(`alerts link ${JSON.stringify(alerts)}`);
+    console.log(`[${secs()}] alerts link: ${alerts.href}`);
+  } else if (alerts.href) throw new Error(`an alerts link with no bot in deployments/alerts.json: ${alerts.href}`);
 
   // ---------- pause: a rescue is refused ----------
   await signed("pause protection", "pause", ["set_paused(true)"]);

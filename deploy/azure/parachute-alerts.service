@@ -1,0 +1,52 @@
+# Parachute rescue alerts on Telegram (keeper/src/alerts-service.ts), on the
+# Italy North VM only. deploy/azure/set-alerts-secret.sh installs this file to
+# /etc/systemd/system/ and update.sh refreshes it.
+#
+# It runs as root so its files can be root-only: the token in
+# /etc/parachute/alerts.env (0600, read by systemd) and the subscriptions in
+# /var/lib/parachute-alerts (0700, files 0600). Root here holds no
+# capabilities at all (CapabilityBoundingSet is empty), sees the file system
+# read-only except that directory (ProtectSystem=strict plus StateDirectory),
+# and may open only IP and Unix sockets. Without CAP_DAC_OVERRIDE it can read
+# only files whose owner or mode let it.
+[Unit]
+Description=Parachute rescue alerts on Telegram
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/parachute/alerts.env
+StartLimitIntervalSec=0
+
+[Service]
+User=root
+EnvironmentFile=/etc/parachute/alerts.env
+Environment=ALERTS_DIR=/var/lib/parachute-alerts
+StateDirectory=parachute-alerts
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/parachute
+ExecStart=/usr/local/bin/node keeper/src/alerts-service.ts
+Restart=always
+RestartSec=15
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+MemoryMax=250M
+
+[Install]
+WantedBy=multi-user.target

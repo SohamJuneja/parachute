@@ -272,6 +272,22 @@ export function stressTest(i: StressInput, m: StressMarket = DEMO_MARKET, maxRes
   return { start, market: m, firstRescuePrice: below(start), rescues, sent, end: pos, liquidationPrice: liq(pos), liquidationPriceWithout: liq(start) };
 }
 
+/**
+ * What the next rescue takes from the reserve (repay plus the fee a keeper
+ * names), with the reserve unbounded: guard.quote at the highest price where HF
+ * is under the trigger, then the rescue our keeper builds (rescueAt). The cap
+ * still applies. null with no debt, or when the guard would refuse it. The
+ * alerts service compares the reserve with it ("reserve below what one rescue
+ * needs").
+ */
+export function oneRescueNeed(p: Omit<StressPosition, "reserve">, cfg: Pick<StressInput, "trigger" | "target" | "cap">, m: StressMarket): bigint | null {
+  if (p.dPusd === 0n) return null;
+  const pos: StressPosition = { ...p, reserve: 2n ** 100n };
+  const at = highestWhere((x) => (stressHf(x, pos, m) ?? 2n ** 127n) < cfg.trigger);
+  const step = rescueAt(at, pos, { ...cfg, networkFeeXlm: EST_RESCUE_NETWORK_FEE }, m);
+  return step ? step.r.amount + step.r.fee : null;
+}
+
 /** The loan at XLM `price` after every rescue that fired at that price or above. */
 export function stateAt(s: StressResult, price: bigint): { hf: bigint | null; debt: bigint; reserve: bigint; rescuesDone: number; liquidatable: boolean } {
   let pos = s.start;

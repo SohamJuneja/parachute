@@ -1,4 +1,4 @@
-// npm run drill:keeper -- [--keeper G...] [--trigger URL] [--pool blend]
+// npm run drill:keeper -- [--keeper G...] [--trigger URL] [--pool blend] [--alerts-chat <Telegram chat id>]
 //
 // Rescue drill for a running keeper (the public keeper on its VM, a CLI
 // keeper, or the keeper Worker): proves it finds a new protected account on
@@ -28,10 +28,20 @@
 // (drill-blend-pool.ts header). No lock and no price drop: the account supplies
 // 2,000 XLM and borrows USDC to HF just under 1.04, under its 1.05 trigger,
 // keeps the USDC as the reserve and registers (cap 500).
+// --alerts-chat also drills the Telegram alerts (keeper/src/alerts-service.ts on
+// the Italy North VM): once the account is registered, and before the price
+// drop, it subscribes that chat to the drill account (deploy/azure/alerts-watch.sh,
+// as /watch from the chat would). Once the price is back it reads the
+// service's "alert sent" line for the rescue (UNIT=parachute-alerts
+// deploy/azure/status.sh) and fails unless Telegram took the message within
+// ALERT_LIMIT_S (30) of the rescue ledger's close. Needs az login and bash.
+// Demo pool only: on TestnetV2 the loan is under its trigger as soon as it is
+// registered, so the rescue could land before the chat is subscribed.
 // --trigger fetches a URL before each wait, e.g. a local wrangler dev cron run
 // (http://127.0.0.1:8787/cdn-cgi/local/scheduled,
 // https://developers.cloudflare.com/workers/configuration/cron-triggers/).
 
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Keypair } from "@stellar/stellar-sdk";
@@ -50,8 +60,38 @@ const listed = core.publicKeepers(JSON.parse(readFileSync(join(ROOT, "deployment
 const expected = arg("--keeper") ? [arg("--keeper")!] : listed.map((k) => k.keeper);
 const who = (g: string): string => (core.keeperLabel(listed, g) ? `${core.keeperLabel(listed, g)} (${g})` : g);
 const WAIT_S = Number(process.env.DRILL_WAIT_S ?? 300);
+const alertsChat = arg("--alerts-chat");
+if (alertsChat !== undefined && !/^-?\d{1,20}$/.test(alertsChat)) throw new Error("--alerts-chat takes a Telegram chat id (digits)");
+/** "confirm the rescue alert arrives within 30 s" */
+const ALERT_LIMIT_S = 30;
+
+/** One deploy/azure script through bash; its output, or a throw with it. */
+function azure(script: string, args: string[], env: Record<string, string> = {}): string {
+  const r = spawnSync("bash", [join(ROOT, "deploy", "azure", script), ...args], { cwd: ROOT, encoding: "utf8", env: { ...process.env, ...env } });
+  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  if (r.status !== 0) throw new Error(`${script} failed (${r.status}): ${out.slice(-800)}`);
+  return out;
+}
+
+/** The alerts service's "alert sent" line for this rescue, read from its journal; waits up to 2 minutes for it. */
+async function alertFor(hash: string): Promise<{ delayS: number; telegramDate: string; ledgerClosedAt: string; chat: string }> {
+  for (let i = 0; i < 6; i++) {
+    const out = azure("status.sh", ["20", hash], { UNIT: "parachute-alerts" });
+    for (const line of out.split(/\r?\n/)) {
+      if (!line.includes("alert sent") || !line.includes(hash)) continue;
+      try {
+        const j = JSON.parse(line.slice(line.indexOf("{")));
+        if (j.kind === "rescued" && j.tx === hash && j.chat === alertsChat) return j;
+      } catch {}
+    }
+    log(`no "alert sent" line for ${hash.slice(0, 8)} yet; reading the journal again in 20 s`);
+    await new Promise((r) => setTimeout(r, 20_000));
+  }
+  throw new Error(`the alerts service logged no rescue alert for ${hash} to chat ${alertsChat}`);
+}
 
 async function main(): Promise<void> {
+  if (alertsChat && blend) throw new Error("--alerts-chat needs the demo pool: on TestnetV2 the rescue can land before the chat is subscribed");
   const st0 = loadState();
   if (!st0?.contracts.guard) throw new Error("no deployments/testnet.json");
   const view = poolViews(st0).find((v) => v.name === (blend ? "Blend TestnetV2" : "demo pool"));
@@ -74,6 +114,7 @@ async function main(): Promise<void> {
     log(`XLM -> $${price}: ${txLink(r.hash)}`);
   };
   let dropped = false;
+  let rescue: core.RescueLine | undefined;
   try {
     if (!blend) {
       await lock.acquire();
@@ -97,6 +138,13 @@ async function main(): Promise<void> {
     sent("guard.register", await core.invoke(chain, owner, st.contracts.guard!, "register", [sv.addr(acct), sv.i128(10_500_000n), sv.i128(11_500_000n), sv.i128(500n * S7)], sign()));
     log(`opened: ${core.fmt7(supply)} XLM supplied, ${core.fmt7(borrow)} ${debt} borrowed and kept as the reserve, registered (trigger 1.05, target 1.15, cap 500)`);
 
+    if (alertsChat) {
+      log(`subscribing Telegram chat ${alertsChat} to ${acct} on the alerts service (Run Command, about a minute)`);
+      const out = azure("alerts-watch.sh", [alertsChat, acct]);
+      if (!/"changed":\s*true|Already watching/.test(out)) throw new Error(`the alerts service did not subscribe the chat: ${out.slice(-600)}`);
+      log("subscribed: the chat was told");
+    }
+
     if (blend) {
       const hf = await read<bigint>(admin.publicKey(), st.contracts.guard!, "health", [sv.addr(acct)]);
       log(`no price drop on ${view.name} (fixed oracle): HF ${core.fmt7(hf)} is already under the trigger`);
@@ -117,12 +165,13 @@ async function main(): Promise<void> {
         log(`tx ${txLink(r.hash)}`);
         if (!expected.includes(r.keeper)) throw new Error(`rescued by ${who(r.keeper)}, not by ${expected.map(who).join(" or ")}`);
         log(`the expected keeper made the rescue: ${who(r.keeper)}`);
-        return;
+        rescue = r;
+        break;
       }
       const hf = await read<bigint>(admin.publicKey(), st.contracts.guard!, "health", [sv.addr(acct)]).catch(() => undefined);
       log(`not rescued yet (${Math.round((Date.now() - t0) / 1000)} s, HF ${hf === undefined ? "?" : core.fmt7(hf)})`);
     }
-    throw new Error(`no rescue of ${acct} within ${WAIT_S} s`);
+    if (!rescue) throw new Error(`no rescue of ${acct} within ${WAIT_S} s`);
   } finally {
     if (!blend) {
       try {
@@ -139,6 +188,11 @@ async function main(): Promise<void> {
         log(`could not restore XLM $0.30 (a held lock expires by itself within 60 ledgers): ${explain(e)}`);
       }
     }
+  }
+  if (alertsChat && rescue) {
+    const a = await alertFor(rescue.hash);
+    log(`ALERT: Telegram took the rescue alert for chat ${a.chat} at ${a.telegramDate}, ${a.delayS} s after the rescue ledger closed (${a.ledgerClosedAt}); limit ${ALERT_LIMIT_S} s`);
+    if (a.delayS > ALERT_LIMIT_S) throw new Error(`the rescue alert took ${a.delayS} s, over ${ALERT_LIMIT_S} s`);
   }
 }
 
