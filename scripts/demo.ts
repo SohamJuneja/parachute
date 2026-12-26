@@ -49,12 +49,16 @@ import {
   txLink,
   type UserRecord,
   explain,
+  log,
+  setLogStamp,
 } from "./lib/net.ts";
 
 const FULL = process.argv.includes("--full");
 const t0 = Date.now();
 const elapsed = () => `${((Date.now() - t0) / 1000).toFixed(1)} s`;
-const say = (msg: string) => console.log(`[${elapsed().padStart(7)}] ${msg}`);
+// One stamp format for the whole run: seconds since the start, on the demo's own lines and on the chain's retries and waits (net.ts log).
+setLogStamp(() => elapsed().padStart(7));
+const say = log;
 const link = (label: string, hash: string) => say(`  ${label}: ${txLink(hash)}`);
 
 const COLLATERAL = 10_000n * S7;
@@ -291,14 +295,19 @@ async function main(): Promise<void> {
     const mEnd = await readMarket(st, A);
     const now = { protected: await equity(st, A, prot.account, p030, mEnd), twin: await equity(st, A, twin.account, p030, mEnd) };
     const rows: [string, bigint, bigint, bigint][] = [];
+    /** For the line under the table: the twin's loss at the low, XLM it gave up, debt cleared (USD), equity change at $0.30. */
+    let twinWhy: { lossLow: bigint; xlmLost: bigint; debtCleared: bigint; change: bigint } | undefined;
+    const twinXlmStart = start.twin.collateralXlm + start.twin.walletXlm;
     rows.push(["protected (rescued)", start.protected.equity, now.protected.equity, now.protected.collateralXlm + now.protected.walletXlm]);
     if (filled) {
       rows.push([`twin (filled at k=${filled.k}, realised)`, start.twin.equity, now.twin.equity, now.twin.collateralXlm + now.twin.walletXlm]);
+      twinWhy = { lossLow: filled.realised, xlmLost: twinXlmStart - (now.twin.collateralXlm + now.twin.walletXlm), debtCleared: filled.bidPaid, change: now.twin.equity - start.twin.equity };
     } else {
       const tp = await readPositions(st, A, twin.account);
       for (const q of proj) {
         const e = equityAfterFill(BigInt(tp.collateral["0"] ?? 0n), BigInt(tp.liabilities["1"] ?? 0n), now.twin.pusdBalance, now.twin.walletXlm, q, mEnd, XLM, PUSD, p030);
         rows.push([`twin (fill projected at k=${q.k})`, start.twin.equity, e.equity, e.xlm]);
+        twinWhy ??= { lossLow: q.profit, xlmLost: twinXlmStart - e.xlm, debtCleared: q.bidUsd, change: e.equity - start.twin.equity };
       }
     }
 
@@ -306,6 +315,12 @@ async function main(): Promise<void> {
     console.log(`  ${"account".padEnd(34)}${"start".padStart(12)}${"now".padStart(12)}${"change".padStart(12)}${"XLM held".padStart(16)}`);
     for (const [name, s, n, x] of rows) {
       console.log(`  ${name.padEnd(34)}${usd(s).padStart(12)}${usd(n).padStart(12)}${usd(n - s).padStart(12)}${fmt7(x).padStart(16)}`);
+    }
+    if (twinWhy) {
+      const w = twinWhy;
+      console.log(
+        `\n  why the twin ends down more than ${usd(w.lossLow)}: that is only the liquidator's discount at $0.225. The fill takes ${fmt7(w.xlmLost)} XLM from it for ${usd(w.debtCleared)} of debt at the low; back at $0.30 that XLM is worth ${usd((w.xlmLost * p030) / S7)}, so the twin's equity ends ${usd(-w.change)} lower.`,
+      );
     }
     console.log(`\n  rescue fee paid by the protected account: ${fmt7(rescue.report.fee)} PUSD (${rescue.report.fee_bps} bps), repaid ${fmt7(rescue.report.repaid)} PUSD`);
     if (filled) {

@@ -25,7 +25,13 @@ export const STATE_FILE = join(ROOT, "deployments", "testnet.json");
 /** Per-run state, gitignored: setup's user accounts, demo accounts, bot keys' public addresses, tx log, setup step flags. */
 export const LOCAL_STATE_FILE = join(ROOT, "deployments", ".demo-state.json");
 
-export const log = (msg: string): void => console.log(`[${new Date().toISOString().slice(11, 19)}] ${msg}`);
+/** The stamp on progress lines: UTC wall-clock time unless a script sets its own (the demo uses seconds since its start). */
+let stamp = (): string => new Date().toISOString().slice(11, 19);
+/** Replaces the stamp on every log line, including the chain's retries and waits, so one run prints one format. */
+export const setLogStamp = (f: () => string): void => {
+  stamp = f;
+};
+export const log = (msg: string): void => console.log(`[${stamp()}] ${msg}`);
 
 /** The testnet chain the CLI uses: timestamped progress lines, plain result lines. */
 export const chain = core.makeChain({ rpcUrl: RPC_URL, passphrase: PASSPHRASE, explorer: EXPLORER, log, print: (m) => console.log(m), warn: (m) => log(`retrying: ${m}`) });

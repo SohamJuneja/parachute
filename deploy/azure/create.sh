@@ -13,7 +13,7 @@
 # itself needs outbound 443 to return output
 # (https://learn.microsoft.com/en-us/azure/virtual-machines/linux/run-command).
 #
-# Usage: deploy/azure/create.sh   (settings: deploy/azure/config.sh)
+# Usage: [KEEPER=2] deploy/azure/create.sh   (settings: deploy/azure/config.sh)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=config.sh

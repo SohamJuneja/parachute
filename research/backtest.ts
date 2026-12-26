@@ -22,12 +22,16 @@
 // (research/hubble_reserve_configs.json).
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { EST_RESCUE_NETWORK_FEE, feeBps, HF_FLOOR, rescueWorth } from "../packages/core/src/index.ts";
 
 const DIR = new URL(".", import.meta.url);
 const CSV = new URL("blend_mainnet_liquidations.csv", DIR);
 const CACHE = new URL("backtest_prices.json", DIR);
 const OUT = new URL("backtest_fills.csv", DIR);
+/** A file's path from the repo root with forward slashes, the same on Windows and elsewhere (URL.pathname gives "/E:/..." on Windows). */
+const shown = (u: URL): string => relative(fileURLToPath(new URL("..", DIR)), fileURLToPath(u)).split("\\").join("/");
 
 const TRIGGER = 10_500_000n; // HF 1.05, 7 decimals
 const BPS_AT_TRIGGER = feeBps(TRIGGER, TRIGGER); // 25 (contracts/guard/src/fee.rs)
@@ -240,7 +244,7 @@ async function main(): Promise<void> {
   if (process.argv.includes("--fetch")) {
     cache = await fetchCache(fills);
     writeFileSync(CACHE, JSON.stringify(cache, null, 1) + "\n");
-    console.log(`wrote ${CACHE.pathname}`);
+    console.log(`wrote ${shown(CACHE)}`);
   } else cache = JSON.parse(readFileSync(CACHE, "utf8")) as Cache;
 
   const rows: Row[] = [];
@@ -286,7 +290,7 @@ async function main(): Promise<void> {
     ),
   ].join("\n");
   writeFileSync(OUT, csv + "\n");
-  console.log(`\nper fill: ${OUT.pathname}`);
+  console.log(`\nper fill: ${shown(OUT)}`);
 }
 
 main().catch((e) => {

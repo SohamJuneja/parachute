@@ -7,6 +7,10 @@ const HEAD_ROWS = 6;
 const TAIL_ROWS = 3;
 
 const price7 = (v: bigint): string => `$${fmtAmount(v, 7)}`;
+/** $0.01 at 7 decimals. A liquidation line under it means XLM would have to lose nearly all its value. */
+const LOW_PRICE = 100_000n;
+/** A liquidation price, or "below $0.01" when it is too low to mean anything. */
+const liqText = (v: bigint): string => (v < LOW_PRICE ? "below $0.01 (effectively never)" : price7(v));
 const hf7 = (v: bigint | null): string => (v === null ? "no debt" : (Number(v) / 1e7).toFixed(7));
 const amt = (v: bigint): string => fmtAmount(v, 7);
 const text = (v: bigint, dp = 7) => fmtAmount(v, dp).replace(/,/g, "");
@@ -108,8 +112,8 @@ function StressOutput({ s, input, currentPrice }: { s: StressResult; input: Stre
         <div>
           <dt>Blend liquidates at</dt>
           <dd data-testid="stress-liq">
-            {s.liquidationPrice === null ? "never" : price7(s.liquidationPrice)}
-            {s.liquidationPriceWithout !== null && <span className="muted"> ({price7(s.liquidationPriceWithout)} without Parachute)</span>}
+            {s.liquidationPrice === null ? "never" : liqText(s.liquidationPrice)}
+            {s.liquidationPriceWithout !== null && <span className="muted"> ({liqText(s.liquidationPriceWithout)} without Parachute)</span>}
           </dd>
         </div>
       </dl>
@@ -128,7 +132,7 @@ function StressOutput({ s, input, currentPrice }: { s: StressResult; input: Stre
           <line className="cursor" x1={pct(p) * 6} x2={pct(p) * 6} y1={14} y2={44} />
         </svg>
         <p className="axis">
-          <span>{price7(lo)}</span>
+          <span>{lo < LOW_PRICE ? "$0" : price7(lo)}</span>
           <span>XLM price</span>
           <span>{price7(hi)}</span>
         </p>

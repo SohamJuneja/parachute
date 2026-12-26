@@ -459,9 +459,17 @@ export type RescueLine = {
    * The amount the keeper sent (RescueEvent.amount): what it asked the guard
    * to repay. Blend repays at most the debt, so the debt can fall by less;
    * only the rescue's own return value (RescueReport.repaid, debt before
-   * minus debt after) says what was repaid. Shown as "amount sent".
+   * minus debt after) says what was repaid. Shown as "amount sent" when
+   * `repaid` is unknown.
    */
   sent: bigint;
+  /**
+   * RescueReport.repaid, read from the rescue transaction's return value when
+   * the transaction called guard.rescue directly (every keeper built on
+   * packages/core does) and its report matches this event. Undefined for a
+   * rescue made through another contract, or past the RPC's retention.
+   */
+  repaid?: bigint;
   fee: bigint;
   hfBefore: bigint;
   hfAfter: bigint;
@@ -484,7 +492,30 @@ type RescueEventData = { amount: bigint; fee: bigint; hf_before: bigint; hf_afte
  * Returns the lines, newest first, and the ledger to resume from.
  */
 export async function rescueHistory(c: Chain, st: Deployment, account: string, startLedger: number): Promise<{ lines: RescueLine[]; nextLedger: number }> {
-  return rescueEvents(c, st, { account }, startLedger);
+  const r = await rescueEvents(c, st, { account }, startLedger);
+  for (const l of r.lines) l.repaid = await rescueRepaid(c, l);
+  return r;
+}
+
+/**
+ * What Blend repaid in one rescue: the guard returns it (RescueReport.repaid,
+ * debt before minus debt after) but does not put it in the event. Read from
+ * the transaction's return value (Stellar RPC getTransaction, returnValue);
+ * trusted only when that value is a RescueReport whose hf_before, hf_after and
+ * fee match the event, so a transaction that wrapped the call in another
+ * contract falls back to the amount sent.
+ */
+export async function rescueRepaid(c: Chain, l: Pick<RescueLine, "hash" | "fee" | "hfBefore" | "hfAfter">): Promise<bigint | undefined> {
+  try {
+    const t = await c.server.getTransaction(l.hash);
+    if (t.status !== "SUCCESS" || !t.returnValue) return undefined;
+    const v = scValToNative(t.returnValue) as Partial<Record<"repaid" | "fee" | "hf_before" | "hf_after", bigint>> | null;
+    if (!v || typeof v !== "object" || v.repaid === undefined) return undefined;
+    if (BigInt(v.hf_before ?? -1n) !== l.hfBefore || BigInt(v.hf_after ?? -1n) !== l.hfAfter || BigInt(v.fee ?? -1n) !== l.fee) return undefined;
+    return BigInt(v.repaid);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -493,6 +524,11 @@ export async function rescueHistory(c: Chain, st: Deployment, account: string, s
  */
 export async function rescuesByKeeper(c: Chain, st: Deployment, keeper: string, startLedger: number): Promise<{ lines: RescueLine[]; nextLedger: number }> {
   return rescueEvents(c, st, { keeper }, startLedger);
+}
+
+/** Every rescue by any keeper, from the same events with the topic filter ["rescue", "*", "*"]. The status badge buckets them by keeper. */
+export async function allRescues(c: Chain, st: Deployment, startLedger: number): Promise<{ lines: RescueLine[]; nextLedger: number }> {
+  return rescueEvents(c, st, {}, startLedger);
 }
 
 async function rescueEvents(c: Chain, st: Deployment, by: { account?: string; keeper?: string }, startLedger: number): Promise<{ lines: RescueLine[]; nextLedger: number }> {

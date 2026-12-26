@@ -3,7 +3,7 @@
 # (no SSH). Azure keeps only the last 4,096 bytes of output
 # (https://learn.microsoft.com/en-us/azure/virtual-machines/linux/run-command).
 #
-# Usage: deploy/azure/status.sh [lines] [fixed string to grep for]
+# Usage: [KEEPER=2] deploy/azure/status.sh [lines] [fixed string to grep for]
 #   deploy/azure/status.sh 5 '"msg":"rescue"'
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

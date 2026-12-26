@@ -2,7 +2,7 @@
 # Moves the VM's checkout to the latest commit of BRANCH (default main), runs
 # npm ci and restarts the keeper. Through Run Command; no SSH.
 #
-# Usage: BRANCH=main deploy/azure/update.sh
+# Usage: [KEEPER=2] [BRANCH=main] deploy/azure/update.sh
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/config.sh"

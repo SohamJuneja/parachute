@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Deletes everything create.sh made: the whole resource group (VM, OS disk,
+# Deletes everything create.sh made for one keeper (KEEPER=1 or 2): the whole resource group (VM, OS disk,
 # NIC, public IP, VNet, NSG). Billing for them stops once they are gone.
 # Azure may also have created "NetworkWatcherRG" with a free network watcher
 # for the region when the VNet was made; this script leaves it, and says so.
 #
-# Usage: deploy/azure/teardown.sh [--yes]
+# Usage: [KEEPER=2] deploy/azure/teardown.sh [--yes]
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/config.sh"

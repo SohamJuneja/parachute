@@ -1,4 +1,14 @@
 {
-  "keeper": "GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD",
-  "host": "Azure VM (deploy/azure/), npm run keeper:service"
+  "keepers": [
+    {
+      "name": "Italy North",
+      "keeper": "GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD",
+      "host": "Azure VM parachute-keeper, italynorth (deploy/azure/, KEEPER=1), npm run keeper:service"
+    },
+    {
+      "name": "Malaysia West",
+      "keeper": "GCGSAFWZ5N62GIIHIHICZQO663LPRSXDPMXAMN2KS4ONMXUYPIBWUTZY",
+      "host": "Azure VM parachute-keeper-2, malaysiawest (deploy/azure/, KEEPER=2), npm run keeper:service"
+    }
+  ]
 }

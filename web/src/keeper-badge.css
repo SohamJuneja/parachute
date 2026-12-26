@@ -40,3 +40,53 @@
   border-left: 1px solid var(--line);
   color: var(--muted);
 }
+
+.keeper-badge {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  max-width: 100%;
+}
+
+.keeper-badge.warn {
+  color: var(--text);
+  border-color: var(--amber, #e0a63a);
+}
+
+.keeper-badge.warn .dot {
+  background: var(--amber, #e0a63a);
+}
+
+.keeper-badge .keeper-links {
+  display: inline-flex;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+
+.keeper-badge .keeper-links a {
+  color: var(--muted);
+}
+
+.keeper-badge .keeper-links a:hover {
+  color: var(--text);
+}
+
+/* On a phone the badge wraps: a rounded box instead of a pill, one item per line. */
+@media (max-width: 640px) {
+  .keeper-badge {
+    border-radius: 10px;
+    align-items: flex-start;
+  }
+
+  .keeper-badge .dot {
+    flex: none;
+    margin-top: 4px;
+  }
+
+  .keeper-badge .keeper-rescues,
+  .keeper-badge .keeper-links {
+    flex-basis: 100%;
+    padding-left: 16px;
+    border-left: 0;
+  }
+}

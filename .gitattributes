@@ -1,3 +1,7 @@
 *.sh text eol=lf
 deploy/azure/cloud-init.yaml text eol=lf
 deployments/*.json text eol=lf
+# npm run backtest rewrites research/backtest_fills.csv (and --fetch the price
+# cache) with LF. Checking them out as LF keeps a Windows clone clean after a run.
+research/*.csv text eol=lf
+research/backtest_prices.json text eol=lf

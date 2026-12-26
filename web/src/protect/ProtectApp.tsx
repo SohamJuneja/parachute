@@ -5,9 +5,11 @@ import {
   fmtAmount,
   fmtHf,
   hfFrom,
+  keeperLabel,
   LIMITS,
   type Loan,
   parseAmount,
+  publicKeepers,
   type Settings,
   settingsProblems,
   S7,
@@ -18,6 +20,10 @@ import { EventLog, Gauge } from "../components.tsx";
 import { KeeperBadge } from "../KeeperBadge.tsx";
 import { StressPanel } from "../StressPanel.tsx";
 import { EXPLORER, type ProtectSession, type ProtectState, short, stageOf, st } from "./session.ts";
+import keeperConfig from "../../../deployments/public-keeper.json";
+
+/** The public keepers (deployments/public-keeper.json), so the history can name the one that landed a rescue. */
+const KEEPERS = publicKeepers(keeperConfig);
 
 const DEMO_URL = import.meta.env.BASE_URL;
 const hfNum = (v: bigint) => Number(v) / 1e7;
@@ -142,10 +148,10 @@ function SignerChip({ s, session }: { s: ProtectState; session: ProtectSession }
   const sg = s.signer!;
   return (
     <div className="chip" data-testid="signer">
-      <span className="tag">{sg.kind === "testkey" ? "test key" : sg.label}</span>
+      <span className="tag">{sg.kind === "testkey" ? "test key" : sg.label}</span>{" "}
       <a className="mono" href={`${EXPLORER}/account/${sg.address}`} target="_blank" rel="noreferrer">
         {short(sg.address)}
-      </a>
+      </a>{" "}
       <button onClick={() => void session.disconnect()} disabled={s.busy !== null}>
         {sg.kind === "testkey" ? "Stop" : "Disconnect"}
       </button>
@@ -485,10 +491,12 @@ function Dashboard({ s, loan, session, txUrl }: { s: ProtectState; loan: Loan; s
               <li key={l.hash} data-testid="history-line">
                 <span className="t">{new Date(l.closedAt).toLocaleString()}</span>
                 <span>
-                  HF {fmtHf(l.hfBefore)} to {fmtHf(l.hfAfter)}, amount sent {fmtAmount(l.sent)} PUSD. Keeper{" "}
-                  <a className="mono" href={`${EXPLORER}/account/${l.keeper}`} target="_blank" rel="noreferrer">
+                  HF {fmtHf(l.hfBefore)} to {fmtHf(l.hfAfter)}, {l.repaid !== undefined ? `repaid ${fmtAmount(l.repaid)}` : `amount sent ${fmtAmount(l.sent)}`} PUSD.{" "}
+                  {keeperLabel(KEEPERS, l.keeper) ? `Landed by the ${keeperLabel(KEEPERS, l.keeper)} (` : "Keeper "}
+                  <a className="mono" href={`${EXPLORER}/account/${l.keeper}`} target="_blank" rel="noreferrer" data-testid="history-keeper">
                     {short(l.keeper)}
-                  </a>{" "}
+                  </a>
+                  {keeperLabel(KEEPERS, l.keeper) ? "), which was" : ""}{" "}
                   paid {fmtAmount(l.fee, 4)} PUSD.{l.auctionCancelled ? " It also cancelled a liquidation auction." : ""}
                 </span>
                 <a className="txlink" href={txUrl(l.hash)} target="_blank" rel="noreferrer">

@@ -16,8 +16,10 @@
 //      keeper to act alone;
 //   4. wait for the guard's "rescue" event for that account (RescueEvent,
 //      topics ["rescue", account, keeper]; read with rescueHistory, the same
-//      reader /protect uses) and check its keeper topic is --keeper (default:
-//      deployments/public-keeper.json).
+//      reader /protect uses) and check its keeper topic is --keeper, or, with
+//      no --keeper, any keeper in deployments/public-keeper.json; print which
+//      one landed it. deploy/azure/drill-failover.sh stops one public keeper
+//      and passes the other as --keeper.
 // Then, if nobody else has taken the oracle's lock meanwhile, it sets XLM back
 // to $0.30 under a fresh lock (also on failure). Any other protected account
 // under its trigger at $0.245 is rescued too.
@@ -36,7 +38,10 @@ const arg = (n: string): string | undefined => {
   return i >= 0 ? process.argv[i + 1] : undefined;
 };
 const trigger = arg("--trigger");
-const expected = arg("--keeper") ?? (JSON.parse(readFileSync(join(ROOT, "deployments", "public-keeper.json"), "utf8")) as { keeper: string }).keeper;
+const listed = core.publicKeepers(JSON.parse(readFileSync(join(ROOT, "deployments", "public-keeper.json"), "utf8")));
+/** The keepers whose rescue passes the drill: --keeper, or every public keeper. */
+const expected = arg("--keeper") ? [arg("--keeper")!] : listed.map((k) => k.keeper);
+const who = (g: string): string => (core.keeperLabel(listed, g) ? `${core.keeperLabel(listed, g)} (${g})` : g);
 const WAIT_S = Number(process.env.DRILL_WAIT_S ?? 300);
 
 async function main(): Promise<void> {
@@ -49,7 +54,7 @@ async function main(): Promise<void> {
   const XLM = st.assets.xlm!.sac;
   const PUSD = st.assets.pusd!.sac;
   const pool = st.contracts.pool!;
-  log(`drill for keeper ${expected}; drill key ${helper.publicKey()} (friendbot)`);
+  log(`drill for ${expected.map(who).join(" or ")}; drill key ${helper.publicKey()} (friendbot)`);
 
   const lock = new core.OracleLock(chain, st, admin, { onWait: (w) => log(`oracle lock held by ${w.holder}, about ${w.secondsLeft}s left; waiting`) });
   const setXlm = async (price: string) => {
@@ -87,10 +92,10 @@ async function main(): Promise<void> {
       const { lines } = await core.rescueHistory(chain, st, acct, from);
       const r = lines.at(-1);
       if (r) {
-        log(`RESCUED ${Math.round((Date.now() - t0) / 1000)} s after the drop by keeper ${r.keeper}: HF ${core.fmt7(r.hfBefore)} -> ${core.fmt7(r.hfAfter)}, amount sent ${core.fmt7(r.sent)} PUSD, fee ${core.fmt7(r.fee)} PUSD`);
+        log(`RESCUED ${Math.round((Date.now() - t0) / 1000)} s after the drop by ${who(r.keeper)}: HF ${core.fmt7(r.hfBefore)} -> ${core.fmt7(r.hfAfter)}, ${r.repaid !== undefined ? `repaid ${core.fmt7(r.repaid)}` : `amount sent ${core.fmt7(r.sent)}`} PUSD, fee ${core.fmt7(r.fee)} PUSD`);
         log(`tx ${txLink(r.hash)}`);
-        if (r.keeper !== expected) throw new Error(`rescued by ${r.keeper}, not the expected keeper ${expected}`);
-        log("the expected keeper made the rescue");
+        if (!expected.includes(r.keeper)) throw new Error(`rescued by ${who(r.keeper)}, not by ${expected.map(who).join(" or ")}`);
+        log(`the expected keeper made the rescue: ${who(r.keeper)}`);
         return;
       }
       const hf = await read<bigint>(admin.publicKey(), st.contracts.guard!, "health", [sv.addr(acct)]).catch(() => undefined);

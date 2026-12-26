@@ -1,6 +1,6 @@
 # Keeper on Cloudflare Workers (optional)
 
-The public keeper runs on an Azure VM (`npm run keeper:service`, [deploy/azure/](../deploy/azure/README.md)). This Worker is an alternative host for the same keeper run (`packages/core/src/keeper-run.ts`), on a cron every minute, with Workers KV as its memory. `GET /status` returns the status record (CORS open). It does not send the heartbeat memo the site's badge reads; `/status` is its health signal.
+The two public keepers run on Azure VMs in different regions (`npm run keeper:service`, [deploy/azure/](../deploy/azure/README.md)). This Worker is an alternative host for the same keeper run (`packages/core/src/keeper-run.ts`), on a cron every minute, with Workers KV as its memory. `GET /status` returns the status record (CORS open). It does not send the heartbeat memo the site's badge reads; `/status` is its health signal.
 
 Every address comes from `deployments/testnet.json`, bundled when the Worker is built: after a contract redeploy, deploy the Worker again. A new guard address starts a fresh state.
 

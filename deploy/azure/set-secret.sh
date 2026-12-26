@@ -15,11 +15,12 @@
 # The Azure CLI masks argument values in its local command log
 # (~/.azure/commands: "command args: ... --protected-parameters {}").
 #
-# Usage: deploy/azure/set-secret.sh .keys/public_keeper.json
+# Usage: [KEEPER=2] deploy/azure/set-secret.sh [key file]   (default: KEY_FILE in config.sh)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 . "$here/config.sh"
-keyfile="${1:?usage: set-secret.sh <key json with a "secret" field>}"
+keyfile="${1:-$KEY_FILE}"
+[ -f "$keyfile" ] || { echo "usage: [KEEPER=2] set-secret.sh [key json with a \"secret\" field] (default $KEY_FILE)" >&2; exit 1; }
 
 secret="$(node -e 'const k=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(!/^S[A-Z2-7]{55}$/.test(k.secret||"")) process.exit(2); process.stdout.write(k.secret)' "$keyfile")" \
   || { echo "no Stellar secret seed in $keyfile" >&2; exit 1; }
