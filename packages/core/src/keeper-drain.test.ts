@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Keypair, nativeToScVal, SorobanDataBuilder, type Transaction, xdr } from "@stellar/stellar-sdk";
 import { cid, FakeLedger, MAX_ENTRY_TTL } from "./fake-chain.ts";
-import { ourRegistrations } from "./keeper-run.ts";
+import { eachIsolated, ourRegistrations } from "./keeper-run.ts";
 import { freshState } from "./keeper-state.ts";
 import { Keeper, MAX_PREPARE_RESTORES } from "./rescuer.ts";
 import { NeedsRestore } from "./chain.ts";
@@ -319,3 +319,26 @@ test("B7: a restore that fixes the simulation lets prepare go on", async () => {
 /** TtlEntry is exported for callers that build their own lists. */
 const _typecheck: TtlEntry = { label: "x", key: instanceKey(GUARD), group: "watched" };
 void _typecheck;
+
+test("one due account that cannot be rescued does not hold up the others", async () => {
+  // keeper 1 on 2026-12-26: a drill account with a spent reserve (guard NothingToRepay 305) came first
+  // in the due list, and its error used to end the run before any other due account was tried
+  const done: string[] = [];
+  const failures: string[] = [];
+  await eachIsolated(
+    ["spent", "ok1", "lost-race", "ok2"],
+    async (a) => {
+      if (a === "spent") throw new Error("prepare spent: GuardError::NothingToRepay (305) from guard");
+      if (a === "lost-race") throw new Error("submit lost-race: GuardError::HfAboveTrigger (302) from guard");
+      done.push(a);
+    },
+    (a, e) => failures.push(`${a}: ${(e as Error).message}`),
+  );
+  assert.deepEqual(done, ["ok1", "ok2"]);
+  assert.equal(failures.length, 2);
+  assert.match(failures[0]!, /NothingToRepay/);
+  // false stops the loop: the subrequest budget ran out
+  const seen: string[] = [];
+  await eachIsolated(["a", "b", "c"], async (a) => (seen.push(a), a !== "b"), () => assert.fail("nothing fails"));
+  assert.deepEqual(seen, ["a", "b"]);
+});

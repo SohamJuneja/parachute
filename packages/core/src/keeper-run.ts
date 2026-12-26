@@ -97,6 +97,21 @@ export function poolViews(st0: StaticDeployment | Deployment): PoolView[] {
   return out;
 }
 
+/**
+ * Runs `one` for each item in order. An item that throws goes to `failed` and
+ * the next item still runs; `one` returns false to stop early (the subrequest
+ * budget ran out).
+ */
+export async function eachIsolated<T>(items: T[], one: (x: T) => Promise<boolean | void>, failed: (x: T, e: unknown) => void): Promise<void> {
+  for (const x of items) {
+    try {
+      if ((await one(x)) === false) return;
+    } catch (e) {
+      failed(x, e);
+    }
+  }
+}
+
 /** runOnce for every pool view, one after the other, each with its own state (`state:<guard>`). */
 export async function runAll(views: PoolView[], kv: KV, secret: string, o: Options): Promise<{ view: PoolView; state: State }[]> {
   const out: { view: PoolView; state: State }[] = [];
@@ -401,55 +416,74 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
     } else {
       lockDeferral(s, due, false, Date.now(), LOCK_DEFER_MS);
     }
-    for (const a of due) {
-      if (deferNow.has(a)) continue;
-      if (budget.left() < RESCUE_RESERVE) {
-        o.log(`subrequest budget left ${budget.left()}: ${a} waits for the next run`);
-        break;
-      }
-      const name = `${a.slice(0, 6)}...${a.slice(-4)}`;
-      budget.take();
-      if (await keeper.paused(a)) {
-        // Logged the first time and then at most once an hour per account.
-        if (pausedSkipDue(s, a, Date.now())) skip(a, "the owner paused rescues (AccountError::Paused, 103); logged at most once an hour");
-        continue;
-      }
-      if (pausedSkipClear(s, a)) changed = true;
-      let p: Prepared;
-      try {
-        budget.take(5);
-        p = await keeper.prepare(a, delegate);
-      } catch (e) {
-        throw new Error(`prepare ${name}: ${describeError(e, namer)}`);
-      }
-      // The one fee rule (economics.ts rescueWorth), as in Keeper.rescue.
-      budget.take(2);
-      const est = Keeper.estimatedNetworkFee(p);
-      const w = await keeper.worth(p.fee, est);
-      const econ = `fee ${fmt7(p.fee)} PUSD ($${fmt7(w.feeUsd)}) vs 1.5 x network fee ${fmt7(est)} XLM ($${fmt7(w.costUsd)} each)`;
-      if (!w.worth) {
-        skip(a, new NotWorthIt(w, econ).message.replace(/^skipped: /, ""));
-        continue;
-      }
-      o.log(`${name}: worth it: ${econ}`);
-      budget.take(8);
-      const r = await keeper.submit(name, p);
-      o.log(`${name}: rescued, HF ${fmt7(r.report.hf_before)} -> ${fmt7(r.report.hf_after)}, repaid ${fmt7(r.report.repaid)} of ${fmt7(p.amount)} sent, fee ${fmt7(r.report.fee)} PUSD, tx ${r.hash}`);
-      recordRescue(s, {
-        hash: r.hash,
-        account: a,
-        amount: p.amount.toString(),
-        repaid: r.report.repaid.toString(),
-        fee: r.report.fee.toString(),
-        hfBefore: r.report.hf_before.toString(),
-        hfAfter: r.report.hf_after.toString(),
-        auctionCancelled: null,
-        ledger: latestLedger,
-        at: new Date().toISOString(),
-        source: "submit",
-      });
-      changed = true;
-    }
+    // One due account that cannot be rescued (a spent reserve, NothingToRepay
+    // 305; the other keeper landing it first, HfAboveTrigger 302) must not hold
+    // up the others: each is tried on its own, and a failure is logged and
+    // makes the run report not ok (lastError) once every due account had its turn.
+    const failed: string[] = [];
+    await eachIsolated(
+      due,
+      async (a) => {
+        if (deferNow.has(a)) return;
+        if (budget.left() < RESCUE_RESERVE) {
+          o.log(`subrequest budget left ${budget.left()}: ${a} waits for the next run`);
+          return false;
+        }
+        const name = `${a.slice(0, 6)}...${a.slice(-4)}`;
+        budget.take();
+        if (await keeper.paused(a)) {
+          // Logged the first time and then at most once an hour per account.
+          if (pausedSkipDue(s, a, Date.now())) skip(a, "the owner paused rescues (AccountError::Paused, 103); logged at most once an hour");
+          return;
+        }
+        if (pausedSkipClear(s, a)) changed = true;
+        let p: Prepared;
+        try {
+          budget.take(5);
+          p = await keeper.prepare(a, delegate);
+        } catch (e) {
+          throw new Error(`prepare ${name}: ${describeError(e, namer)}`);
+        }
+        // The one fee rule (economics.ts rescueWorth), as in Keeper.rescue.
+        budget.take(2);
+        const est = Keeper.estimatedNetworkFee(p);
+        const w = await keeper.worth(p.fee, est);
+        const econ = `fee ${fmt7(p.fee)} PUSD ($${fmt7(w.feeUsd)}) vs 1.5 x network fee ${fmt7(est)} XLM ($${fmt7(w.costUsd)} each)`;
+        if (!w.worth) {
+          skip(a, new NotWorthIt(w, econ).message.replace(/^skipped: /, ""));
+          return;
+        }
+        o.log(`${name}: worth it: ${econ}`);
+        budget.take(8);
+        let r: Awaited<ReturnType<Keeper["submit"]>>;
+        try {
+          r = await keeper.submit(name, p);
+        } catch (e) {
+          throw new Error(`submit ${name}: ${describeError(e, namer)}`);
+        }
+        o.log(`${name}: rescued, HF ${fmt7(r.report.hf_before)} -> ${fmt7(r.report.hf_after)}, repaid ${fmt7(r.report.repaid)} of ${fmt7(p.amount)} sent, fee ${fmt7(r.report.fee)} PUSD, tx ${r.hash}`);
+        recordRescue(s, {
+          hash: r.hash,
+          account: a,
+          amount: p.amount.toString(),
+          repaid: r.report.repaid.toString(),
+          fee: r.report.fee.toString(),
+          hfBefore: r.report.hf_before.toString(),
+          hfAfter: r.report.hf_after.toString(),
+          auctionCancelled: null,
+          ledger: latestLedger,
+          at: new Date().toISOString(),
+          source: "submit",
+        });
+        changed = true;
+      },
+      (a, e) => {
+        const message = e instanceof Error ? e.message : String(e);
+        o.log(`${a.slice(0, 6)}...${a.slice(-4)}: rescue failed, going on with the other due accounts: ${message}`);
+        failed.push(message);
+      },
+    );
+    if (failed.length) throw new Error(failed.length === 1 ? failed[0]! : `${failed.length} rescues failed: ${failed.join(" | ")}`);
     s.status.lastRunOk = true;
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
