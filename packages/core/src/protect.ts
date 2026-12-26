@@ -183,6 +183,20 @@ export function pausePlan(owner: string, account: string, paused: boolean): Plan
   };
 }
 
+/** Sends debt asset from the wallet into the account: the reserve rescues are paid from (a moved loan arrives without one). */
+export function reservePlan(st: Deployment, owner: string, account: string, amount: bigint): Plan {
+  const code = st.assets.pusd!.code;
+  return {
+    id: "reserve",
+    title: `Put ${fmtAmount(amount)} ${code} in your reserve`,
+    summary: [
+      `Sends ${fmtAmount(amount)} ${code} from your wallet to your Parachute account. Rescues repay your debt from this balance, and the keeper's fee comes out of it.`,
+      "You can withdraw it back to your wallet at any time.",
+    ],
+    build: { kind: "soroban", op: tokenCall(st.assets.pusd!.sac, "transfer", [sv.addr(owner), sv.addr(account), sv.i128(amount)]) },
+  };
+}
+
 export function withdrawPlan(st: Deployment, owner: string, account: string, amount: bigint): Plan {
   return {
     id: "withdraw",
@@ -230,6 +244,7 @@ export function namesFor(st: Deployment, extra: Names = {}): Names {
     [st.contracts.guard!]: "Parachute guard",
     [st.contracts.rescue_delegate!]: "rescue delegate",
     [st.contracts.demo_oracle!]: "demo oracle",
+    ...(st.contracts.migrator ? { [st.contracts.migrator]: "Parachute migrator" } : {}),
     [st.assets.xlm!.sac]: "XLM token",
     [st.assets.pusd!.sac]: "PUSD token",
     [st.assets.pusd!.issuer!]: "PUSD issuer",
@@ -272,6 +287,14 @@ export function readback(tx: Transaction, st: Deployment, names: Names): Readbac
     if (fn === "register" && contract === st.contracts.guard) {
       const [acct, trigger, target, cap] = args as [string, bigint, bigint, bigint];
       return `Parachute guard.register ${name(acct)}: trigger ${fmtHf(BigInt(trigger))}, target ${fmtHf(BigInt(target))}, cap ${fmtAmount(BigInt(cap))} PUSD`;
+    }
+    if (fn === "migrate" && contract === st.contracts.migrator) {
+      const [wallet, acct, , own, steps, last, minHf] = args as [string, string, string, bigint, { withdraw: bigint; borrow: bigint }[], bigint | null | undefined, bigint];
+      const n = Array.isArray(steps) ? steps.length : 0;
+      const borrowed = (Array.isArray(steps) ? steps : []).reduce((s, x) => s + BigInt(x.borrow), 0n);
+      const what = last === null || last === undefined ? "all of it: the wallet ends with no debt and no collateral here" : `one chunk, last withdrawal ${fmtAmount(BigInt(last), 7)} XLM; both loans must end at HF ${fmtHf(BigInt(minHf) > 10_100_000n ? BigInt(minHf) : 10_100_000n)} or more`;
+      const ownText = BigInt(own) > 0n ? `, repaying ${fmtAmount(BigInt(own), 7)} PUSD from the wallet and borrowing it back to it` : "";
+      return `Parachute migrator.migrate: moves ${name(wallet)}'s loan into ${name(acct)} in ${n} step${n === 1 ? "" : "s"} (the account borrows ${fmtAmount(borrowed, 7)} PUSD to repay the wallet${ownText}), ${what}`;
     }
     if (fn === "set_paused") return `${name(contract)}.set_paused(${String(args[0])}): ${args[0] ? "pause" : "resume"} rescues`;
     if (fn === "__check_auth") {

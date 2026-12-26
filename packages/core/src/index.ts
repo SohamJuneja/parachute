@@ -10,6 +10,7 @@ export * from "./guard-config.ts";
 export * from "./heartbeat.ts";
 export * from "./liquidation.ts";
 export * from "./market.ts";
+export * from "./migrate.ts";
 export * from "./oracle-lock.ts";
 export * from "./prices.ts";
 export * from "./protect.ts";
