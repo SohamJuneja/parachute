@@ -20,7 +20,8 @@ import {
   type StressInput,
   stressTest,
 } from "@parachute/core";
-import { EventLog, Gauge } from "../components.tsx";
+import { Altimeter, type LaneState } from "../Altimeter.tsx";
+import { EventLog } from "../components.tsx";
 import { KeeperBadge } from "../KeeperBadge.tsx";
 import { StressPanel } from "../StressPanel.tsx";
 import { EXPLORER, type ProtectSession, type ProtectState, short, stageOf, st } from "./session.ts";
@@ -61,32 +62,37 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
   }, [stage, s.busy]);
 
   return (
-    <div className="page protect">
-      <header className="top">
+    <div className="app pr">
+      <header className="masthead">
+        <a className="wordmark" href={DEMO_URL}>
+          Parachute
+        </a>
+        <nav aria-label="Pages">
+          <a href={DEMO_URL}>The crash demo</a>
+          <a href={`${DEMO_URL}break/`} data-testid="break-link">
+            Try to break it
+          </a>
+          <a href="https://github.com/SohamJuneja/parachute" target="_blank" rel="noreferrer">
+            Source
+          </a>
+        </nav>
+      </header>
+
+      <div className="pr-intro">
         <div>
-          <h1>
-            Parachute <span className="muted">/ protect a loan of your own</span>
-          </h1>
-          <p className="tagline">
+          <h1>Protect a loan of your own</h1>
+          <p className="lead">
             Open a Blend loan from your own smart account, keep a PUSD reserve in it, and let any keeper repay a little, early, when the chain says you are falling. Testnet only.
           </p>
           <KeeperBadge />
         </div>
-        <div className="controls">
-          <a className="back" href={DEMO_URL}>
-            Back to the crash demo
-          </a>
-          <a className="back" href={`${DEMO_URL}break/`} data-testid="break-link">
-            Try to break it
-          </a>
-          {s.signer && <SignerChip s={s} session={session} />}
-        </div>
-      </header>
+        {s.signer && <SignerChip s={s} session={session} />}
+      </div>
 
       <Progress stage={stage} move={s.moving || (s.walletLoan !== null && !s.ignoreWalletLoan)} />
 
       {s.busy && (
-        <p className="caption" data-testid="busy">
+        <p className="pr-busy" data-testid="busy">
           <span className="spinner" aria-hidden="true" />
           {s.busy}
         </p>
@@ -116,9 +122,9 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
 
       {s.pending && <ReadbackModal s={s} session={session} />}
 
-      <div className="bottom">
+      <div className="pr-bottom">
         <EventLog log={s.log} startedAt={s.log[0]?.at ?? null} txUrl={txUrl} />
-        <section className="footnote">
+        <section className="pr-notes">
           <h2>How signing works here</h2>
           <ul>
             <li>Your Parachute account is a contract whose owner is your wallet address. Its check asks your wallet to approve each use, and only that use.</li>
@@ -145,13 +151,10 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
 
 // ---------- pieces ----------
 
-function Panel(props: { title: string; testid?: string; children: ReactNode; aside?: ReactNode }) {
+function Panel(props: { title: string; testid?: string; children: ReactNode }) {
   return (
-    <section className="panel" data-testid={props.testid}>
-      <header>
-        <h2>{props.title}</h2>
-        {props.aside}
-      </header>
+    <section className="pr-step" data-testid={props.testid}>
+      <h2>{props.title}</h2>
       {props.children}
     </section>
   );
@@ -161,7 +164,7 @@ function SignerChip({ s, session }: { s: ProtectState; session: ProtectSession }
   const sg = s.signer!;
   return (
     <div className="chip" data-testid="signer">
-      <span className="tag">{sg.kind === "testkey" ? "test key" : sg.label}</span>{" "}
+      <span className="tag">{sg.kind === "testkey" ? "Test key" : sg.label}</span>{" "}
       <a className="mono" href={`${EXPLORER}/account/${sg.address}`} target="_blank" rel="noreferrer">
         {short(sg.address)}
       </a>{" "}
@@ -194,10 +197,10 @@ function Progress({ stage, move }: { stage: string; move: boolean }) {
   const list = move ? MOVE_STAGES : STAGES;
   const at = list.findIndex((x) => x.id === stage);
   return (
-    <ol className="strip steps6" aria-label="Steps">
+    <ol className="pr-steps" aria-label="Steps">
       {list.map((x, i) => (
-        <li key={x.id} className={i < at ? "done" : i === at ? "current active" : "todo"}>
-          <span className="price">{i + 1}</span>
+        <li key={x.id} className={i < at ? "done" : i === at ? "now" : "todo"} aria-current={i === at ? "step" : undefined}>
+          <span className="n">{i + 1}</span>
           <span className="label">{x.label}</span>
         </li>
       ))}
@@ -553,52 +556,76 @@ function Dashboard({ s, loan, session, txUrl }: { s: ProtectState; loan: Loan; s
   const cfgKey = `${cfg.trigger}/${cfg.target}/${cfg.cap}`;
   useEffect(() => setEditing(false), [cfgKey]);
   const status = loan.auctionOpen ? "Blend liquidation auction open" : on ? "Protection on" : "Protection paused";
+  const trigger = hfNum(cfg.trigger);
+  // The canopy stays open for ten minutes after the newest rescue the guard recorded.
+  const lastRescue = s.history[0] ? Date.parse(s.history[0].closedAt) : 0;
+  const state: LaneState = loan.auctionOpen || (loan.debtPusd > 0n && hf < 1) ? "ground" : Date.now() - lastRescue < 10 * 60_000 && hf >= trigger ? "canopy" : loan.debtPusd > 0n && hf < trigger ? "falling" : "ready";
+  const note = { ground: loan.auctionOpen ? "auction open" : "below 1.00", canopy: "rescued", falling: on ? "below the trigger" : "paused", ready: undefined }[state];
   return (
     <>
-      <section className={`card dash ${hf < 1 ? "red" : hf < hfNum(cfg.trigger) ? "amber" : "green"}`} data-testid="dashboard">
-        <header>
+      <section className="pr-dash" data-testid="dashboard">
+        <div className="pr-dash-head">
           <h2>Your loan</h2>
           <span className={`status ${on ? "on" : "off"}`} data-testid="protection-status">
             {status}
           </span>
-        </header>
-        <div className="dash-grid">
-          <Gauge hf={loan.debtPusd > 0n ? hf : 1e9} trigger={hfNum(cfg.trigger)} />
-          <dl className="stats">
-            <div>
-              <dt>Collateral (XLM)</dt>
-              <dd data-testid="collateral-value">{fmtAmount(loan.collateralXlm)}</dd>
-            </div>
-            <div>
-              <dt>Debt (PUSD)</dt>
-              <dd data-testid="debt-value">{fmtAmount(loan.debtPusd)}</dd>
-            </div>
-            <div>
-              <dt>Reserve (PUSD)</dt>
-              <dd data-testid="reserve-value">{fmtAmount(loan.reservePusd)}</dd>
-            </div>
-            <div>
-              <dt>Health factor</dt>
-              <dd data-testid="hf-value">{fmtHf(loan.hf)}</dd>
-            </div>
-          </dl>
         </div>
-        <p className="note">
-          Trigger {fmtHf(cfg.trigger)}, target {fmtHf(cfg.target)}, cap {fmtAmount(cfg.cap)} PUSD. XLM ${fmtAmount(loan.market.xlmPrice, 4)}.{" "}
-          <a href={`${EXPLORER}/contract/${loan.account}`} target="_blank" rel="noreferrer">
-            Account {short(loan.account)}
-          </a>
-        </p>
-        {ALERTS_BOT && (
-          <p>
-            <a href={alertsLink(ALERTS_BOT, loan.account)} target="_blank" rel="noreferrer" data-testid="alerts-link">
-              Get alerts on Telegram
-            </a>
-          </p>
-        )}
+        <div className="dash-grid">
+          <div className="pr-alt">
+            <Altimeter
+              lanes={[{ name: "Your loan", hf: loan.debtPusd > 0n ? hf : 1e9, state, note }]}
+              trigger={trigger}
+              target={hfNum(cfg.target)}
+              label={`Your loan at health factor ${fmtHf(loan.hf)}, trigger ${fmtHf(cfg.trigger)}, target ${fmtHf(cfg.target)}. ${status}.`}
+            />
+          </div>
+          <div>
+            <table className="pr-table">
+              <tbody>
+                <tr>
+                  <th scope="row">Health factor</th>
+                  <td className="n" data-testid="hf-value">
+                    {fmtHf(loan.hf)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Collateral, XLM</th>
+                  <td className="n" data-testid="collateral-value">
+                    {fmtAmount(loan.collateralXlm)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Debt, PUSD</th>
+                  <td className="n" data-testid="debt-value">
+                    {fmtAmount(loan.debtPusd)}
+                  </td>
+                </tr>
+                <tr>
+                  <th scope="row">Reserve, PUSD</th>
+                  <td className="n" data-testid="reserve-value">
+                    {fmtAmount(loan.reservePusd)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p className="note">
+              Trigger {fmtHf(cfg.trigger)}, target {fmtHf(cfg.target)}, cap {fmtAmount(cfg.cap)} PUSD. XLM ${fmtAmount(loan.market.xlmPrice, 4)}.{" "}
+              <a className="mono" href={`${EXPLORER}/contract/${loan.account}`} target="_blank" rel="noreferrer">
+                Account {short(loan.account)}
+              </a>
+            </p>
+            {ALERTS_BOT && (
+              <p className="alerts">
+                <a href={alertsLink(ALERTS_BOT, loan.account)} target="_blank" rel="noreferrer" data-testid="alerts-link">
+                  Get alerts on Telegram
+                </a>
+              </p>
+            )}
+          </div>
+        </div>
         <div className="actions">
           {loan.paused ? (
-            <button className="primary" disabled={busy} onClick={() => void session.pause(false)} data-testid="resume">
+            <button disabled={busy} onClick={() => void session.pause(false)} data-testid="resume">
               Resume protection
             </button>
           ) : (
@@ -642,19 +669,26 @@ function Dashboard({ s, loan, session, txUrl }: { s: ProtectState; loan: Loan; s
         </div>
       </section>
 
-      <section className="panel history" data-testid="history">
-        <header>
-          <h2>Rescue history</h2>
-          <span className="muted">{s.historyState === "scanning" ? "scanning the guard's rescue events..." : "from the guard's rescue events"}</span>
-        </header>
+      <section className="pr-section history" data-testid="history">
+        <h2>Rescue history</h2>
+        <p className="muted small">{s.historyState === "scanning" ? "Scanning the guard's rescue events..." : "From the guard's rescue events."}</p>
         {s.history.length === 0 ? (
           <p className="muted">No rescues yet. A keeper can rescue this loan only when its health factor is below {fmtHf(cfg.trigger)}{loan.paused ? " and protection is on" : ""}.</p>
         ) : (
-          <ol>
+          <div className="table-wrap">
+          <table className="pr-history">
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">Rescue</th>
+                <th scope="col">Transaction</th>
+              </tr>
+            </thead>
+            <tbody>
             {s.history.map((l) => (
-              <li key={l.hash} data-testid="history-line">
-                <span className="t">{new Date(l.closedAt).toLocaleString()}</span>
-                <span>
+              <tr key={l.hash} data-testid="history-line">
+                <td className="t">{new Date(l.closedAt).toLocaleString()}</td>
+                <td>
                   HF {fmtHf(l.hfBefore)} to {fmtHf(l.hfAfter)}, {l.repaid !== undefined ? `repaid ${fmtAmount(l.repaid)}` : `amount sent ${fmtAmount(l.sent)}`} PUSD.{" "}
                   {keeperLabel(KEEPERS, l.keeper) ? `Landed by the ${keeperLabel(KEEPERS, l.keeper)} (` : "Keeper "}
                   <a className="mono" href={`${EXPLORER}/account/${l.keeper}`} target="_blank" rel="noreferrer" data-testid="history-keeper">
@@ -662,26 +696,28 @@ function Dashboard({ s, loan, session, txUrl }: { s: ProtectState; loan: Loan; s
                   </a>
                   {keeperLabel(KEEPERS, l.keeper) ? "), which was" : ""}{" "}
                   paid {fmtAmount(l.fee, 4)} PUSD.{l.auctionCancelled ? " It also cancelled a liquidation auction." : ""}
-                </span>
-                <a className="txlink" href={txUrl(l.hash)} target="_blank" rel="noreferrer">
-                  tx {l.hash.slice(0, 8)}
-                </a>
-              </li>
+                </td>
+                <td>
+                  <a className="txlink" href={txUrl(l.hash)} target="_blank" rel="noreferrer">
+                    tx {l.hash.slice(0, 8)}
+                  </a>
+                </td>
+              </tr>
             ))}
-          </ol>
+            </tbody>
+          </table>
+          </div>
         )}
       </section>
 
-      <section className="panel drill" data-testid="drill">
-        <header>
-          <h2>Crash drill (testnet)</h2>
-        </header>
+      <section className="pr-section drill" data-testid="drill">
+        <h2>Crash drill (testnet)</h2>
         <p>
           Drops XLM on the shared demo oracle until this loan is below its trigger, lets a helper key in this tab rescue it as the keeper, then puts the price back. No wallet signature. Takes
           about a minute.
         </p>
         <div className="row">
-          <button disabled={busy} onClick={() => void session.drill()} data-testid="drill-run">
+          <button className="primary" disabled={busy} onClick={() => void session.drill()} data-testid="drill-run">
             Run the crash drill
           </button>
           <button disabled={busy} onClick={() => session.openAnother()} data-testid="open-another">

@@ -1,0 +1,457 @@
+/* Pieces shared by the landing page, /protect and /break. Tokens and base type: ./tokens.css. */
+
+.app {
+  /* The stress panel and keeper badge (stress.css, keeper-badge.css) use the older
+     variable names; here they take the new palette. */
+  --text: var(--ink);
+  --muted: var(--ink-2);
+  --line: var(--rule);
+  --accent: var(--alt-text);
+  --red: var(--ground);
+  --amber: var(--cord);
+  --green: var(--alt);
+  --sans: var(--font);
+  --panel: transparent;
+
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 0 var(--s6) var(--s8);
+}
+
+.skip {
+  position: absolute;
+  left: -9999px;
+}
+.skip:focus {
+  left: var(--s4);
+  top: var(--s4);
+  z-index: 10;
+  background: var(--cloud);
+  padding: var(--s2) var(--s3);
+}
+
+/* ---------- masthead ---------- */
+
+.masthead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s3) var(--s6);
+  padding: var(--s5) 0 var(--s4);
+  border-bottom: 2px solid var(--ink);
+}
+.wordmark {
+  font-size: 1.375rem;
+  font-weight: 900;
+  font-stretch: var(--wide);
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  text-decoration: none;
+}
+.masthead nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s5);
+}
+.masthead nav a {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+.masthead nav a:hover {
+  text-decoration: underline;
+}
+
+.app .keeper-badge {
+  display: flex;
+  margin-top: var(--s5);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font: var(--t-small) / 1.45 var(--font);
+  color: var(--ink-2);
+  gap: var(--s2) var(--s3);
+}
+.app .keeper-badge .dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 0.3em;
+  align-self: flex-start;
+  flex: none;
+  border: 2px solid var(--alt);
+  background: transparent;
+  box-shadow: none;
+}
+.app .keeper-badge.ok .dot {
+  background: var(--alt);
+}
+.app .keeper-badge.bad .dot {
+  border-color: var(--ink);
+}
+.app .keeper-badge.ok,
+.app .keeper-badge.warn,
+.app .keeper-badge.bad {
+  color: var(--ink);
+  border: 0;
+}
+.app .keeper-badge .keeper-rescues {
+  border-left: 1px solid var(--rule);
+  padding-left: var(--s3);
+  color: var(--ink-2);
+}
+.app .keeper-badge .keeper-rescues a {
+  color: var(--alt-text);
+  text-decoration: underline;
+}
+
+.spinner {
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 0.5em;
+  border: 2px solid var(--rule);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  vertical-align: -0.05em;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* ---------- the altimeter ---------- */
+
+.altimeter {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--font);
+}
+.altimeter text {
+  fill: var(--ink);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.altimeter .tape {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.altimeter .tick line {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.altimeter .tick text {
+  font-size: 13px;
+  fill: var(--ink-2);
+}
+.altimeter .tick.major text {
+  fill: var(--ink);
+  font-weight: 650;
+}
+.altimeter .tape-title {
+  font-size: 13px;
+  font-weight: 750;
+  font-stretch: var(--semi-wide);
+}
+.altimeter .lane-line {
+  stroke: var(--rule);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 6;
+}
+.altimeter .lane-name {
+  font-size: 17px;
+  font-weight: 800;
+  font-stretch: var(--wide);
+}
+.altimeter .target-line {
+  stroke: var(--alt);
+  stroke-width: 1.5;
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+}
+.altimeter .deploy-line {
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-dasharray: 9 6;
+}
+.altimeter .line-label {
+  font-size: 13px;
+  fill: var(--ink-2);
+}
+.altimeter .line-label.deploy {
+  fill: var(--ink);
+  font-weight: 700;
+}
+.altimeter .ground-fill {
+  fill: var(--ground-wash);
+}
+.altimeter .hatch {
+  stroke: var(--ground);
+  stroke-width: 1;
+  opacity: 0.35;
+}
+.altimeter .ground-line {
+  stroke: var(--ground);
+  stroke-width: 3;
+}
+.altimeter .ground-label {
+  font-size: 13px;
+  font-weight: 700;
+  fill: var(--ground);
+}
+
+.altimeter .jumper {
+  transition: transform var(--fall);
+}
+.altimeter .jumper.up {
+  transition: transform var(--climb);
+}
+.altimeter .jumper .body {
+  fill: var(--alt);
+  stroke: var(--cloud);
+  stroke-width: 3;
+}
+.altimeter .jumper .eye {
+  fill: var(--cloud);
+}
+.altimeter .jumper:nth-of-type(n) .hf-reading {
+  font-size: 18px;
+  font-weight: 800;
+  font-stretch: var(--semi-wide);
+}
+.altimeter [data-testid="jumper-unprotected"] .body {
+  fill: var(--ink);
+}
+.altimeter .jumper.state-ground .body {
+  fill: var(--ground);
+}
+.altimeter .jumper.state-ground .hf-reading,
+.altimeter .jumper-note.bad {
+  fill: var(--ground);
+}
+.altimeter .jumper-note {
+  font-size: 13px;
+  font-weight: 600;
+  fill: var(--ink-2);
+}
+/* a thin halo, so readings stay legible over the lines and the ground hatching */
+.altimeter .hf-reading,
+.altimeter .jumper-note {
+  paint-order: stroke;
+  stroke: var(--cloud);
+  stroke-width: 5px;
+  stroke-linejoin: round;
+}
+.altimeter .canopy {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: canopy-open 0.75s cubic-bezier(0.2, 0.8, 0.3, 1.1) both;
+}
+.altimeter .canopy .cloth {
+  fill: var(--cord);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.altimeter .canopy .rib {
+  stroke: var(--ink);
+  stroke-width: 1;
+  opacity: 0.45;
+}
+.altimeter .canopy .riser {
+  stroke: var(--ink);
+  stroke-width: 1;
+}
+@keyframes canopy-open {
+  from {
+    transform: scale(0.15, 0.05);
+    opacity: 0;
+  }
+  60% {
+    opacity: 1;
+  }
+  to {
+    transform: scale(1, 1);
+  }
+}
+
+/* the stress panel, in this page's quiet style */
+.stress-wrap {
+  max-width: 960px;
+}
+.app .stress {
+  margin-top: 0;
+}
+.app .stress header {
+  display: block;
+  margin-bottom: var(--s2);
+}
+.app .stress header h2 {
+  font-size: var(--t-h2);
+}
+.app .stress header .sub {
+  display: block;
+  margin-top: var(--s2);
+  color: var(--ink-2);
+  font-size: var(--t-small);
+}
+.app .stress-field > span {
+  color: var(--ink);
+  font-weight: 600;
+}
+.app .stress-field input {
+  font: 600 var(--t-body) var(--font);
+  font-variant-numeric: tabular-nums lining-nums;
+  background: var(--cloud);
+  color: var(--ink);
+  border: 1.5px solid var(--edge);
+  border-radius: 4px;
+  padding: 0.5rem 0.6rem;
+}
+.app .stress-field input:focus {
+  outline: 3px solid var(--ink);
+  outline-offset: 1px;
+}
+.app .stress-out dd {
+  font: 700 1.0625rem var(--font);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.app .ladder p.axis {
+  font: var(--t-small) var(--font);
+  font-variant-numeric: tabular-nums;
+}
+.app .ladder .zone.safe {
+  fill: var(--alt-wash);
+}
+.app .ladder .zone.rescue {
+  fill: color-mix(in srgb, var(--cord) 28%, var(--sky));
+}
+.app .ladder .zone.liq {
+  fill: var(--ground-wash);
+}
+.app .ladder .mark.rescue {
+  stroke: var(--cord);
+}
+.app .ladder .mark.liq {
+  stroke: var(--ground);
+}
+.app .ladder .cursor {
+  fill: var(--ink);
+  stroke: var(--ink);
+}
+.app .ladder input[type="range"] {
+  accent-color: var(--ink);
+}
+.app .ladder .legend .k.safe {
+  background: var(--alt-wash);
+  border: 1px solid var(--alt);
+}
+.app .ladder .legend .k.rescue {
+  background: var(--cord);
+}
+.app .ladder .legend .k.liq {
+  background: var(--ground);
+}
+.app .stress-table {
+  font: var(--t-small) var(--font);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.app .stress-table th {
+  font: 650 0.8125rem var(--font);
+  color: var(--ink-2);
+  border-bottom: 2px solid var(--ink);
+}
+.app .stress-table td {
+  border-bottom: 1px solid var(--rule);
+}
+.app .stress-table .limit {
+  color: var(--ink-2);
+  font-style: italic;
+}
+.app .stress-more {
+  font: 650 var(--t-small) var(--font);
+  color: var(--ink);
+  border: 1.5px solid var(--edge);
+  border-radius: 4px;
+  padding: 0.4rem 0.8rem;
+  background: none;
+}
+.app .stress-note,
+.app .warn-line {
+  color: var(--ink-2);
+  font-size: 0.8125rem;
+  max-width: var(--measure);
+}
+
+/* the event log */
+.app .log h2 {
+  margin-bottom: var(--s3);
+}
+.app .log ol {
+  list-style: none;
+  margin: var(--s3) 0 0;
+  padding: 0;
+}
+.app .log li {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+  gap: var(--s3);
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--t-small);
+}
+.app .log li .t {
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.app .log li.warn .text {
+  color: var(--ink);
+  font-style: italic;
+}
+.app .log li.error .text {
+  color: var(--ground);
+}
+.app .log .txlink {
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+.app .log-foot,
+.app .log > p {
+  margin-top: var(--s3);
+  font-size: var(--t-small);
+  color: var(--ink-2);
+}
+
+@media (max-width: 640px) {
+  .app {
+    padding: 0 var(--s4) var(--s7);
+  }
+  /* bigger type inside the drawing, so it stays readable when the svg scales down */
+  .altimeter .tick text,
+  .altimeter .line-label,
+  .altimeter .jumper-note,
+  .altimeter .ground-label,
+  .altimeter .tape-title {
+    font-size: 19px;
+  }
+  .altimeter .tick:not(.major) text {
+    display: none;
+  }
+  .altimeter .lane-name {
+    font-size: 24px;
+  }
+  .altimeter .jumper:nth-of-type(n) .hf-reading {
+    font-size: 24px;
+  }
+  .app .log li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .app .log li .t:empty {
+    display: none;
+  }
+  .app .log li .t {
+    grid-column: 1 / -1;
+  }
+}

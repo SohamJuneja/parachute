@@ -32,17 +32,6 @@ const BASE = import.meta.env.BASE_URL;
 
 type Entry = { state: "running" } | { state: "done"; r: AttackResult } | { state: "error"; text: string };
 
-const GROUPS: { n: number; title: string }[] = [
-  { n: 1, title: "Rescue while HF is above the trigger" },
-  { n: 2, title: "A fee above the curve" },
-  { n: 3, title: "Repay more than needed (over 1%)" },
-  { n: 4, title: "Send the repay or the fee somewhere else" },
-  { n: 5, title: "Smuggle a Borrow or WithdrawCollateral into the submit" },
-  { n: 6, title: "Use the delegate without arming it, and replay a used arm" },
-  { n: 7, title: "Rescue a paused account" },
-  { n: 8, title: "Call the account directly without the owner" },
-];
-
 const short = (a: string): string => `${a.slice(0, 4)}...${a.slice(-4)}`;
 
 function Ref({ r }: { r: TestRef }) {
@@ -114,68 +103,88 @@ export function BreakApp() {
   const anyRunning = runningAll || Object.values(entries).some((e) => e.state === "running");
 
   return (
-    <div className="page protect break">
-      <header className="top">
-        <div>
-          <h1>
-            Parachute <span className="muted">/ try to break it</span>
-          </h1>
-          <p className="tagline">
+    <div className="app brk">
+      <header className="masthead">
+        <a className="wordmark" href={BASE}>
+          Parachute
+        </a>
+        <nav aria-label="Pages">
+          <a href={BASE}>The crash demo</a>
+          <a href={`${BASE}protect/`}>Protect a loan</a>
+          <a href="https://github.com/SohamJuneja/parachute" target="_blank" rel="noreferrer">
+            Source
+          </a>
+        </nav>
+      </header>
+
+      <main>
+        <section className="brk-intro">
+          <h1>Try to break it</h1>
+          <p className="lead">
             Twelve ways an attacker would try to misuse a protected loan, each one built as a real transaction against the deployed testnet contracts.
           </p>
           <p className="honest" data-testid="honest">
             These are simulations against the live contracts, so nothing is spent and every refusal is what the chain would return.
           </p>
-        </div>
-        <div className="controls">
-          <a className="back" href={BASE}>
-            Back to the crash demo
-          </a>
-          <a className="back" href={`${BASE}protect/`}>
-            Protect a loan of your own
-          </a>
-        </div>
-      </header>
+        </section>
 
-      <main className="protect-main">
-        <section className="panel" data-testid="attacker-panel">
-          <header>
-            <h2>The attacker and the targets</h2>
-          </header>
+        <section className="brk-setup" data-testid="attacker-panel">
+          <h2>The attacker and the targets</h2>
           <p>
             The attacker is a throwaway key made in this tab and funded by friendbot. It is the source of every transaction below and holds no rights over the targets. Each attack is
             simulated through the public testnet RPC; nothing is signed and nothing is sent.
           </p>
-          <ul className="targets">
-            <li>
-              <span className="muted">Healthy target:</span>{" "}
-              <a className="mono" href={`${EXPLORER}/contract/${targets.healthy.account}`} target="_blank" rel="noreferrer">
-                {short(targets.healthy.account)}
-              </a>{" "}
-              <span className="muted">HF about 4.3, trigger {targets.healthy.trigger.replace(/0+$/, "")}, not paused</span>
-            </li>
-            <li>
-              <span className="muted">Paused target:</span>{" "}
-              <a className="mono" href={`${EXPLORER}/contract/${targets.paused.account}`} target="_blank" rel="noreferrer">
-                {short(targets.paused.account)}
-              </a>{" "}
-              <span className="muted">HF about 1.43, under its {targets.paused.trigger.replace(/0+$/, "")} trigger, rescues paused by its owner</span>
-            </li>
-            <li>
-              <span className="muted">Contracts:</span>{" "}
-              <a className="mono" href={`${EXPLORER}/contract/${st.contracts.guard}`} target="_blank" rel="noreferrer">
-                guard {short(st.contracts.guard!)}
-              </a>
-              {", "}
-              <a className="mono" href={`${EXPLORER}/contract/${st.contracts.rescue_delegate}`} target="_blank" rel="noreferrer">
-                rescue delegate {short(st.contracts.rescue_delegate!)}
-              </a>
-              {", "}
-              <a className="mono" href={`${EXPLORER}/contract/${st.contracts.pool}`} target="_blank" rel="noreferrer">
-                Blend pool {short(st.contracts.pool!)}
-              </a>
-            </li>
-          </ul>
+          <div className="table-wrap">
+            <table className="brk-targets">
+              <tbody>
+                <tr>
+                  <th scope="row">Healthy target</th>
+                  <td>
+                    <a className="mono" href={`${EXPLORER}/contract/${targets.healthy.account}`} target="_blank" rel="noreferrer">
+                      {short(targets.healthy.account)}
+                    </a>
+                  </td>
+                  <td>HF about 4.3, trigger {targets.healthy.trigger.replace(/0+$/, "")}, not paused</td>
+                </tr>
+                <tr>
+                  <th scope="row">Paused target</th>
+                  <td>
+                    <a className="mono" href={`${EXPLORER}/contract/${targets.paused.account}`} target="_blank" rel="noreferrer">
+                      {short(targets.paused.account)}
+                    </a>
+                  </td>
+                  <td>HF about 1.43, under its {targets.paused.trigger.replace(/0+$/, "")} trigger, rescues paused by its owner</td>
+                </tr>
+                <tr>
+                  <th scope="row">Guard</th>
+                  <td>
+                    <a className="mono" href={`${EXPLORER}/contract/${st.contracts.guard}`} target="_blank" rel="noreferrer">
+                      {short(st.contracts.guard!)}
+                    </a>
+                  </td>
+                  <td>Measures health and sizes every rescue</td>
+                </tr>
+                <tr>
+                  <th scope="row">Rescue delegate</th>
+                  <td>
+                    <a className="mono" href={`${EXPLORER}/contract/${st.contracts.rescue_delegate}`} target="_blank" rel="noreferrer">
+                      {short(st.contracts.rescue_delegate!)}
+                    </a>
+                  </td>
+                  <td>Approves the one repay the guard asked for</td>
+                </tr>
+                <tr>
+                  <th scope="row">Blend pool</th>
+                  <td>
+                    <a className="mono" href={`${EXPLORER}/contract/${st.contracts.pool}`} target="_blank" rel="noreferrer">
+                      {short(st.contracts.pool!)}
+                    </a>
+                  </td>
+                  <td>Where the loans live</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           <div className="row">
             {attacker ? (
               <span className="chip" data-testid="attacker">
@@ -185,124 +194,167 @@ export function BreakApp() {
                 </a>
               </span>
             ) : (
-              <button className="primary" disabled={funding} onClick={() => void makeAttacker()} data-testid="make-attacker">
+              <button className="btn cord" disabled={funding} onClick={() => void makeAttacker()} data-testid="make-attacker">
                 {funding ? "Asking friendbot..." : "Make an attacker key"}
               </button>
             )}
-            <button className={attacker ? "primary" : ""} disabled={!attacker || anyRunning} onClick={() => void runAll()} data-testid="run-all">
+            <button className={attacker ? "btn cord" : "btn"} disabled={!attacker || anyRunning} onClick={() => void runAll()} data-testid="run-all">
               {runningAll ? "Running..." : `Run all ${ATTACKS.length} attacks`}
             </button>
-            {done.length > 0 && (
-              <span className="tally" data-testid="tally">
-                {refused} of {done.length} refused with the expected error shown by the chain
-              </span>
-            )}
           </div>
+          {done.length > 0 && (
+            <p className="tally" data-testid="tally">
+              <strong>
+                {refused} of {done.length}
+              </strong>{" "}
+              refused with the expected error shown by the chain
+            </p>
+          )}
           {error && (
-            <p className="bad" role="alert">
+            <p className="brk-error" role="alert">
               {error}
             </p>
           )}
-          <p className="note muted">
-            One limit of a live chain: the rescue delegate holds an arm only for the ledger of the guard&apos;s own rescue, and a simulation always runs in a later ledger. The delegate
-            checks a call&apos;s shape before it reads the arm, so a submit that pays out to someone else (4a) or a call that is neither pool.submit nor the fee transfer (8b) is refused
-            first. Every other call through the delegate meets NotArmed (201) or ArmStale (202). Where a test proves a further wall behind that one, it is shown as the next wall.
-          </p>
-          <p className="note muted">
+        </section>
+
+        <section className="brk-log">
+          <h2>Test log</h2>
+          <p className="muted">Open an attack to see the transaction, everything the chain returned, and the contract test that proves the refusal.</p>
+          <div className="table-wrap">
+            <table className="brk-table">
+              <thead>
+                <tr>
+                  <th scope="col">Attack</th>
+                  <th scope="col">What the chain said</th>
+                  <th scope="col">Result</th>
+                  <th scope="col">
+                    <span className="visually-hidden">Run it</span>
+                  </th>
+                </tr>
+              </thead>
+              {ATTACKS.map((a) => (
+                <Attack
+                  key={a.id}
+                  a={a}
+                  e={entries[a.id]}
+                  canRun={attacker !== null && !runningAll && entries[a.id]?.state !== "running"}
+                  onRun={() => void runOne(a.id)}
+                />
+              ))}
+            </table>
+          </div>
+        </section>
+
+        <section className="brk-notes">
+          <h2>How to read the results</h2>
+          <p>
             For a refusal inside an account&apos;s authorization the chain itself returns only Error(Auth, InvalidAction). The specific reason is read from the simulation&apos;s
             diagnostic events (the contract that raised it and its code) and shown under &quot;Chain said&quot;. The count above includes only attacks whose events carry the
             expected error from the expected contract.
           </p>
+          <p>
+            One limit of a live chain: the rescue delegate holds an arm only for the ledger of the guard&apos;s own rescue, and a simulation always runs in a later ledger. The delegate
+            checks a call&apos;s shape before it reads the arm, so a submit that pays out to someone else (4a) or a call that is neither pool.submit nor the fee transfer (8b) is refused
+            first. Every other call through the delegate meets NotArmed (201) or ArmStale (202). Where a test proves a further wall behind that one, it is shown as the next wall.
+          </p>
         </section>
-
-        {GROUPS.map((g) => (
-          <section className="panel group" key={g.n} data-testid={`group-${g.n}`}>
-            <header>
-              <h2>
-                <span className="num">{g.n}</span> {g.title}
-              </h2>
-            </header>
-            {ATTACKS.filter((a) => a.group === g.n).map((a) => (
-              <Attack key={a.id} a={a} solo={ATTACKS.filter((x) => x.group === g.n).length === 1} e={entries[a.id]} canRun={attacker !== null && !runningAll && entries[a.id]?.state !== "running"} onRun={() => void runOne(a.id)} />
-            ))}
-          </section>
-        ))}
       </main>
     </div>
   );
 }
 
-function Attack({ a, solo, e, canRun, onRun }: { a: AttackInfo; solo: boolean; e: Entry | undefined; canRun: boolean; onRun: () => void }) {
+function Attack({ a, e, canRun, onRun }: { a: AttackInfo; e: Entry | undefined; canRun: boolean; onRun: () => void }) {
+  const [open, setOpen] = useState(false);
   const r = e?.state === "done" ? e.r : null;
+  const outcome = r ? (r.ok ? "ok" : "unexpected") : e?.state === "error" ? "unexpected" : "";
+  const detailsId = `details-row-${a.id}`;
   return (
-    <article className="attack" data-testid={`attack-${a.id}`}>
-      <div className="attack-head">
-        <div>
-          {!solo && (
-            <h3>
-              <span className="mono id">{a.id}</span> {a.title}
-            </h3>
-          )}
-          <p className="attempt">{a.attempt}</p>
-        </div>
-        <button disabled={!canRun} onClick={onRun} data-testid={`try-${a.id}`}>
-          {e?.state === "running" ? "Simulating..." : r ? "Try again" : "Try it"}
-        </button>
-      </div>
-      {e?.state === "error" && (
-        <p className="bad" data-testid={`result-${a.id}`} data-ok="false">
-          Could not run: {e.text}
-        </p>
-      )}
-      {r && (
-        <div className={`brk-result ${r.ok ? "ok" : "unexpected"}`} data-testid={`result-${a.id}`} data-ok={String(r.ok)}>
-          <p className="verdict">
-            <span className="brk-tag" data-testid={`tag-${a.id}`}>
-              {r.headline.tag}
-            </span>{" "}
+    <tbody
+      className={`attack ${outcome}${open ? " open" : ""}`}
+      data-testid={r || e?.state === "error" ? `result-${a.id}` : `attack-${a.id}`}
+      data-ok={r ? String(r.ok) : e?.state === "error" ? "false" : undefined}
+    >
+      <tr className="brk-row">
+        <th scope="row">
+          <button className="brk-toggle" aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(!open)} data-testid={`details-${a.id}`}>
+            <span className="id">{a.id}</span>
+            <span className="title">{a.title}</span>
+          </button>
+        </th>
+        <td className="said">
+          {r ? (
             <span className="mono" data-testid={`got-${a.id}`}>
               {r.headline.error}
             </span>
-          </p>
-          <p className="brk-why">
-            {r.why}
-            {r.unshown && <> {r.unshown}</>}
-          </p>
-          <dl>
-            <dt>Simulated</dt>
-            <dd className="mono">{r.call}</dd>
-            <dt>Auth</dt>
-            <dd>{r.auth}</dd>
-            <dt>Chain said</dt>
-            <dd>
-              <span className="mono">{r.outcome.raw}</span>
-              <br />
-              <span data-testid={`events-${a.id}`}>{r.events}</span>
-            </dd>
-            <dt>Expected</dt>
-            <dd>
-              <span className="mono" data-testid={`expected-${a.id}`}>
-                {expectText(r.expected)}
-              </span>
-              {r.expected.kind === "host" ? ", naming the account's owner as unauthorized" : `, from the ${r.expectedFrom.role}`}, proven by <Ref r={r.ref} />
-              {a.also?.map((x) => (
-                <span key={refText(x)}>
-                  {" and "}
-                  <Ref r={x} />
-                </span>
-              ))}
-            </dd>
-            {a.next && (
-              <>
-                <dt>Next wall</dt>
+          ) : e?.state === "running" ? (
+            <span className="muted">Simulating...</span>
+          ) : e?.state === "error" ? (
+            <span>Could not run: {e.text}</span>
+          ) : (
+            <span className="muted">Not run yet</span>
+          )}
+        </td>
+        <td className="verdict">
+          {r && (
+            <span className="brk-tag" data-testid={`tag-${a.id}`}>
+              {r.headline.tag}
+            </span>
+          )}
+        </td>
+        <td className="run">
+          <button className="btn small" disabled={!canRun} onClick={onRun} data-testid={`try-${a.id}`}>
+            {e?.state === "running" ? "Simulating..." : r ? "Try again" : "Try it"}
+          </button>
+        </td>
+      </tr>
+      <tr className="brk-details" id={detailsId} hidden={!open}>
+        <td colSpan={4}>
+          <p className="attempt">{a.attempt}</p>
+          {r ? (
+            <>
+              <p className="brk-why">
+                {r.why}
+                {r.unshown && <> {r.unshown}</>}
+              </p>
+              <dl>
+                <dt>Simulated</dt>
+                <dd className="mono">{r.call}</dd>
+                <dt>Auth</dt>
+                <dd>{r.auth}</dd>
+                <dt>Chain said</dt>
                 <dd>
-                  <span className="mono">{expectText(a.next.expect)}</span>, proven by <Ref r={a.next.ref} />. {a.next.text}
+                  <span className="mono">{r.outcome.raw}</span>
+                  <br />
+                  <span data-testid={`events-${a.id}`}>{r.events}</span>
                 </dd>
-              </>
-            )}
-          </dl>
-        </div>
-      )}
-    </article>
+                <dt>Expected</dt>
+                <dd>
+                  <span className="mono" data-testid={`expected-${a.id}`}>
+                    {expectText(r.expected)}
+                  </span>
+                  {r.expected.kind === "host" ? ", naming the account's owner as unauthorized" : `, from the ${r.expectedFrom.role}`}, proven by <Ref r={r.ref} />
+                  {a.also?.map((x) => (
+                    <span key={refText(x)}>
+                      {" and "}
+                      <Ref r={x} />
+                    </span>
+                  ))}
+                </dd>
+                {a.next && (
+                  <>
+                    <dt>Next wall</dt>
+                    <dd>
+                      <span className="mono">{expectText(a.next.expect)}</span>, proven by <Ref r={a.next.ref} />. {a.next.text}
+                    </dd>
+                  </>
+                )}
+              </dl>
+            </>
+          ) : (
+            <p className="muted">Run it to see what the chain returns and the test that proves it.</p>
+          )}
+        </td>
+      </tr>
+    </tbody>
   );
 }

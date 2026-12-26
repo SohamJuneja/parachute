@@ -4,7 +4,7 @@
 [![Web demo](https://github.com/SohamJuneja/parachute/actions/workflows/pages.yml/badge.svg)](https://github.com/SohamJuneja/parachute/actions/workflows/pages.yml)
 [![Live demo](https://img.shields.io/badge/live%20demo-testnet-2ea44f)](https://sohamjuneja.github.io/parachute/)
 
-![A live run on testnet, sped up: XLM crashes, a keeper rescues the protected loan, a liquidation auction opens on the unprotected one, and the result banner compares them](docs/demo.gif)
+![A live run on testnet, sped up: XLM crashes, a keeper rescues the protected loan and its canopy opens, while the unprotected loan hits the ground and a liquidation auction opens on it](docs/demo.gif)
 
 **Blend liquidates you at the bottom. Parachute repays a little, early, from your own reserve. Anyone can pull the cord, but only when the chain says you are falling.**
 
@@ -146,13 +146,15 @@ Then it arms the delegate, calls Blend, and checks the result. HF must end highe
 
 [Try to break it](https://sohamjuneja.github.io/parachute/break/) runs twelve attacks against the deployed testnet contracts. Each one builds the real transaction an attacker would send, with a throwaway friendbot key as the source, and simulates it. Nothing is signed or submitted, so nothing is spent, and every refusal is what the chain would return. Each result shows the decoded error, one sentence on why it failed, and the contract test that proves it, by file and line.
 
-The attacks: rescue while HF is above the trigger (`HfAboveTrigger` 302); a fee above the curve (`FeeAboveBound` 316); repay more than 1% over what is needed (`AboveNeeded` 312); send the repay somewhere else (`WrongParties` 206) or the fee to the wrong keeper; smuggle a Borrow or WithdrawCollateral into the submit; use the rescue delegate without arming it (`NotArmed` 201) and replay a used arm (`ArmStale` 202); rescue a paused account (`Paused` 103); call the account without its owner (host `Error(Auth, InvalidAction)`) or through the delegate (`WrongRoot` 205).
+The attacks: rescue while HF is above the trigger (`HfAboveTrigger` 302); a fee above the curve (`FeeAboveBound` 316); repay more than 1% over what is needed (`AboveNeeded` 312); send the repay somewhere else (`WrongParties` 206) or the fee to the wrong keeper; smuggle a Borrow or WithdrawCollateral into the submit; use the rescue delegate without arming it (`NotArmed` 201) and replay a used arm; rescue a paused account (`Paused` 103); call the account without its owner (host `Error(Auth, InvalidAction)`) or through the delegate (`WrongRoot` 205).
 
-One limit of a live chain: the rescue delegate holds an arm only for the ledger of the guard's own rescue, and a simulation always runs in a later ledger. So a direct call through the delegate meets `NotArmed` or `ArmStale` first. The page shows the check behind that one (`WrongFeeRecipient` 215, `WrongRequestType` 207, `ArmConsumed` 203) with the test that proves it.
+When a refusal happens inside an account's authorization, the chain itself returns only `Error(Auth, InvalidAction)`. The page reads the simulation's diagnostic events for the contract error raised inside `__check_auth`, with the contract that raised it, and shows that under "Chain said". The count at the top includes only attacks whose events carry the expected error from the expected contract. If no event names one, the result says "Refused: auth failure" and points to the test for the specific reason.
+
+One limit of a live chain: the rescue delegate holds an arm only for the ledger of the guard's own rescue, and a simulation always runs in a later ledger. The delegate checks the shape of the call first, so a wrong recipient (206) or a call made outside the guard (205) is refused before the arm is read. Every other direct call through the delegate meets `NotArmed` (201), or `ArmStale` (202) while a used arm is still stored. The page also shows the check behind it (`WrongFeeRecipient` 215, `WrongRequestType` 207, `ArmConsumed` 203), with the test that proves it.
 
 The targets are two live accounts made by `npm run setup:break` ([deployments/break-targets.json](deployments/break-targets.json)). `npm run break` runs the same attacks from the command line; `npm run e2e:break -w web` checks the page at desktop and phone width.
 
-<a href="docs/screenshot-break.png"><img src="docs/screenshot-break-top.png" alt="Try to break it: the page after Run all 12 attacks, 12 of 12 refused with the expected error" width="720"></a>
+<a href="docs/screenshot-break.png"><img src="docs/screenshot-break-top.png" alt="12 of 12 refused with the expected error shown by the chain" width="720"></a>
 
 <sub>The top of the page after "Run all 12 attacks". Click it for all twelve.</sub>
 

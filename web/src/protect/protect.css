@@ -1,302 +1,517 @@
-/* /protect: builds on ../styles.css (palette, page, strip, card, gauge, stats, log). */
+/* /protect: a loan of your own, in six numbered steps. Tokens: ../design/tokens.css;
+   masthead, keeper badge, stress panel, log and altimeter: ../design/shared.css. */
 
-.protect .top h1 .muted {
-  font-weight: 400;
-}
-.protect .controls {
-  align-items: flex-end;
-  gap: 10px;
-}
-.back {
-  font-size: 13px;
-}
-
-.chip {
+.pr-intro {
   display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s5);
+  padding-top: var(--s6);
+}
+.pr-intro h1 {
+  font-size: clamp(1.875rem, 1.25rem + 1.6vw, 2.375rem);
+}
+.pr-intro .lead {
+  margin-top: var(--s3);
+  font-size: var(--t-lead);
+  max-width: 60ch;
+}
+
+/* buttons: quiet outlines; the step's one action is orange */
+.pr button:not(.stress-more) {
+  appearance: none;
+  font: inherit;
+  font-weight: 700;
+  font-stretch: var(--semi-wide);
+  line-height: 1.2;
+  padding: 0.7rem 1.1rem;
+  border-radius: 4px;
+  border: 2px solid var(--ink);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+.pr button:not(.stress-more):hover:not(:disabled) {
+  background: var(--cloud);
+}
+.pr button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.pr button.primary {
+  background: var(--cord);
+  border-color: var(--cord);
+  font-weight: 800;
+}
+.pr button.primary:hover:not(:disabled) {
+  background: #ff6a26;
+}
+
+/* the signer, beside the title once connected */
+.chip {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--panel);
-  font-size: 13px;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s2) var(--s2) var(--s3);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: var(--cloud);
+  font-size: var(--t-small);
 }
-.chip button {
-  padding: 4px 10px;
-  font-size: 12.5px;
+.chip .tag {
+  font-weight: 650;
+  white-space: nowrap;
 }
+.pr .chip button {
+  padding: 0.3rem 0.7rem;
+  font-size: var(--t-small);
+}
+
+/* ---------- the six steps ---------- */
+
+.pr-steps {
+  list-style: none;
+  margin: var(--s6) 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  counter-reset: none;
+}
+.pr-steps li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding-right: var(--s3);
+  color: var(--ink-2);
+  font-size: var(--t-small);
+}
+/* the line from one step to the next */
+.pr-steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 0.95rem;
+  left: 2.25rem;
+  right: 0.5rem;
+  border-top: 2px solid var(--rule);
+}
+.pr-steps li.done:not(:last-child)::after {
+  border-top-color: var(--ink);
+}
+.pr-steps .n {
+  display: grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 50%;
+  border: 2px solid var(--edge);
+  background: var(--sky);
+  font-weight: 750;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.pr-steps li.done {
+  color: var(--ink);
+}
+.pr-steps li.done .n {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--sky);
+}
+.pr-steps li.now {
+  color: var(--ink);
+  font-weight: 700;
+}
+.pr-steps li.now .n {
+  border-color: var(--alt);
+  border-width: 3px;
+  color: var(--ink);
+}
+
+.pr-busy {
+  margin-top: var(--s5);
+  color: var(--ink);
+}
+.error-line,
+.warn-line {
+  margin: var(--s3) 0 0;
+  padding-left: var(--s3);
+  border-left: 3px solid var(--ink);
+  color: var(--ink);
+  max-width: var(--measure);
+}
+.error-line {
+  font-weight: 650;
+}
+.warn-line {
+  border-left-color: var(--edge);
+}
+
+/* ---------- the current step ---------- */
 
 .protect-main {
   display: grid;
-  gap: 14px;
-  margin-top: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s7);
+  margin-top: var(--s6);
 }
-
-.panel {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 16px 18px;
+.protect-main > * {
+  min-width: 0;
 }
-.panel > header {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 8px;
+.pr-step,
+.pr-section,
+.pr-dash {
+  border-top: 2px solid var(--ink);
+  padding-top: var(--s4);
 }
-.panel h2 {
-  font-size: 15px;
+.pr-step h2,
+.pr-section h2,
+.pr-dash h2 {
+  margin-bottom: var(--s3);
 }
-.panel p {
-  margin: 6px 0;
-  max-width: 78ch;
+.pr-step p,
+.pr-section p {
+  margin: var(--s3) 0 0;
+}
+.pr-step .stress {
+  margin-top: var(--s6);
 }
 
 .row {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin: 10px 0 4px;
+  align-items: center;
+  gap: var(--s3);
+  margin: var(--s4) 0 0;
 }
 
 .fields {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  margin: 10px 0;
+  gap: var(--s5);
+  margin: var(--s4) 0;
+  max-width: 900px;
 }
 .field {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
+  gap: var(--s1);
+  font-size: var(--t-small);
 }
 .field > span {
-  color: var(--muted);
+  font-weight: 650;
+  color: var(--ink);
 }
 .field small {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.35;
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  line-height: 1.4;
 }
 .field input {
-  font: 15px var(--mono);
-  color: var(--text);
-  background: #0e1115;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 8px 10px;
+  font: inherit;
+  font-size: var(--t-body);
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--ink);
+  background: var(--cloud);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  padding: 0.6rem 0.7rem;
 }
-.field input:focus {
-  outline: 1px solid var(--accent);
-  border-color: var(--accent);
+.field input:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 1px;
 }
 .field.readout strong {
-  font: 600 22px var(--mono);
-  padding-top: 4px;
-}
-
-.warn-line {
-  color: var(--amber);
-}
-.error-line {
-  color: var(--red);
-  margin: 10px 0 0;
+  font-size: var(--t-figure);
+  font-weight: 800;
+  font-stretch: var(--wide);
+  font-variant-numeric: tabular-nums lining-nums;
+  line-height: 1.1;
 }
 .reserve-line {
-  font-size: 13px;
+  max-width: var(--measure);
+}
+.settings {
+  margin-top: var(--s4);
 }
 
-/* ---------- dashboard ---------- */
+/* ---------- the dashboard: a small altimeter and a plain table ---------- */
 
-.card.dash header {
-  align-items: center;
+.pr-dash-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
 }
 .status {
-  font-size: 12px;
-  letter-spacing: 0.04em;
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
+  font-weight: 700;
 }
-.status.on {
-  color: var(--green);
-  border-color: color-mix(in srgb, var(--green) 45%, transparent);
+.status.on::before,
+.status.off::before {
+  content: "";
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-right: 0.45rem;
+  border-radius: 50%;
+  background: var(--alt);
 }
-.status.off {
-  color: var(--amber);
-  border-color: color-mix(in srgb, var(--amber) 45%, transparent);
+.status.off::before {
+  background: transparent;
+  border: 2px solid var(--ink);
+  box-sizing: border-box;
 }
 .dash-grid {
   display: grid;
-  grid-template-columns: 300px 1fr;
-  gap: 18px;
-  align-items: center;
+  grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
+  gap: var(--s6);
+  align-items: start;
+  margin-top: var(--s3);
 }
-.dash .stats {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.pr-alt {
+  background: var(--cloud);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  padding: var(--s2) var(--s2) 0;
+}
+/* the drawing is small here, so its type is set larger to read at that size */
+.pr-alt .altimeter .tick text,
+.pr-alt .altimeter .line-label,
+.pr-alt .altimeter .jumper-note,
+.pr-alt .altimeter .ground-label,
+.pr-alt .altimeter .tape-title {
+  font-size: 19px;
+}
+.pr-alt .altimeter .tick:not(.major) text {
+  display: none;
+}
+.pr-alt .altimeter .lane-name,
+.pr-alt .altimeter .jumper:nth-of-type(n) .hf-reading {
+  font-size: 26px;
+}
+.pr-table {
+  max-width: 520px;
+}
+.pr-table th {
+  font-size: var(--t-body);
+  color: var(--ink);
+  font-weight: 500;
+}
+.pr-table td {
+  font-weight: 700;
+  font-size: 1.125rem;
+}
+.pr-dash .note {
+  margin-top: var(--s3);
+  color: var(--ink-2);
+  max-width: var(--measure);
+}
+.pr-dash .alerts {
+  margin-top: var(--s2);
+  font-weight: 650;
 }
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin: 10px 0;
-}
-.settings {
-  border-top: 1px solid var(--line);
-  margin-top: 8px;
-  padding-top: 8px;
+  gap: var(--s3);
+  margin: var(--s5) 0 0;
 }
 .money {
-  border-top: 1px solid var(--line);
-  margin-top: 10px;
-  padding-top: 10px;
   display: grid;
-  gap: 10px;
+  gap: var(--s4);
+  margin-top: var(--s5);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--rule);
 }
 .field-row {
   display: flex;
   align-items: flex-end;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: var(--s3);
 }
 .field-row .field {
-  flex: 1;
+  flex: 1 1 16rem;
   max-width: 360px;
 }
 
-.history ol {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  font-size: 13px;
+.pr-history .t {
+  white-space: nowrap;
+  color: var(--ink-2);
 }
-.history li {
-  display: grid;
-  grid-template-columns: 170px 1fr auto;
-  gap: 12px;
-  padding: 6px 0;
-  border-bottom: 1px solid #1a1e24;
+.pr-history td {
+  font-size: var(--t-small);
 }
-.history .t {
-  color: var(--muted);
-  font: 12px var(--mono);
-}
-.history .txlink {
-  font: 12px var(--mono);
+.txlink {
+  font-family: var(--mono);
+  font-size: 0.8125rem;
   white-space: nowrap;
 }
+.table-wrap {
+  overflow-x: auto;
+}
 
-/* ---------- readback ---------- */
+/* ---------- log and notes ---------- */
+
+.pr-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: var(--s7);
+  margin-top: var(--s8);
+}
+.pr-bottom > * {
+  min-width: 0;
+  border-top: 2px solid var(--ink);
+  padding-top: var(--s4);
+}
+.pr-notes ul {
+  margin: var(--s3) 0 0;
+  padding-left: 1.2rem;
+  max-width: var(--measure);
+}
+.pr-notes li + li {
+  margin-top: var(--s2);
+}
+
+/* ---------- read back: what you are signing ---------- */
 
 .modal-back {
   position: fixed;
   inset: 0;
-  background: rgb(0 0 0 / 0.6);
+  background: rgb(20 36 59 / 0.55);
   display: grid;
   place-items: center;
-  padding: 20px;
+  padding: var(--s5);
   z-index: 10;
 }
 .modal {
   width: min(820px, 100%);
   max-height: 92vh;
   overflow-y: auto;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 18px 20px;
+  background: var(--cloud);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  padding: var(--s5) var(--s6);
 }
 .modal h2 {
-  font-size: 17px;
-  margin-bottom: 6px;
+  font-size: var(--t-h2);
+  margin-bottom: var(--s3);
 }
 .modal h3 {
-  font-size: 13px;
-  letter-spacing: 0.06em;
-  color: var(--muted);
-  margin: 12px 0 6px;
-  text-transform: uppercase;
+  margin: var(--s5) 0 var(--s2);
 }
 .modal .summary {
   margin: 0;
-  padding-left: 18px;
+  padding-left: 1.2rem;
 }
-.modal .summary li {
-  margin-bottom: 4px;
+.modal .summary li + li {
+  margin-top: var(--s1);
+}
+.modal > p {
+  margin-top: var(--s4);
 }
 .rb {
   display: grid;
-  grid-template-columns: 170px 1fr;
-  gap: 6px 14px;
+  grid-template-columns: 11rem minmax(0, 1fr);
+  gap: var(--s2) var(--s4);
   margin: 0;
-  font-size: 13px;
+  font-size: var(--t-small);
 }
 .rb dt {
-  color: var(--muted);
+  color: var(--ink-2);
 }
 .rb dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
-.small {
-  font-size: 12px;
+.rb .mono {
+  white-space: pre-wrap;
 }
 .rb .who {
-  margin-top: 6px;
-  color: var(--text);
-  font-weight: 600;
+  margin-top: var(--s2);
+  font-weight: 650;
 }
 .rb .who:first-child {
   margin-top: 0;
 }
 
-/* six steps on one row; the demo's strip has four */
-.strip.steps6 {
-  grid-template-columns: repeat(6, 1fr);
-}
+/* ---------- narrow screens ---------- */
 
 @media (max-width: 900px) {
-  .strip.steps6 {
-    grid-template-columns: repeat(3, 1fr);
+  .pr-steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: var(--s4);
+  }
+  .pr-steps li:nth-child(3)::after {
+    display: none;
   }
   .fields,
-  .dash-grid {
-    grid-template-columns: 1fr;
+  .dash-grid,
+  .pr-bottom {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pr-alt {
+    max-width: 380px;
   }
   .rb {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .history li {
-    grid-template-columns: 1fr;
+  .rb dd {
+    margin-bottom: var(--s2);
   }
 }
 
-.rb .mono {
-  white-space: pre-wrap;
-}
-
-/* Phones (checked at 390 px by web/e2e/mobile.mjs and E2E_WIDTH=390 e2e:protect):
-   grid items shrink to the screen, so a wide table scrolls inside its own box. */
-.protect-main {
-  grid-template-columns: minmax(0, 1fr);
-}
-.protect-main > * {
-  min-width: 0;
-}
 @media (max-width: 640px) {
-  .panel {
-    padding: 14px 12px;
+  .pr-intro {
+    flex-direction: column;
+  }
+  /* the steps as a short vertical list */
+  .pr-steps {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .pr-steps li {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--s3);
+    padding: 0 0 var(--s3);
+  }
+  .pr-steps li:not(:last-child)::after,
+  .pr-steps li:nth-child(3)::after {
+    display: block;
+    top: 1.9rem;
+    bottom: 0;
+    left: calc(0.95rem - 1px);
+    right: auto;
+    border-top: 0;
+    border-left: 2px solid var(--rule);
+  }
+  .pr-steps li.done:not(:last-child)::after {
+    border-left-color: var(--ink);
   }
   .modal-back {
-    padding: 10px;
+    padding: var(--s2);
   }
   .modal {
     max-height: 92dvh;
-    padding: 14px;
+    padding: var(--s4);
   }
-}
-
-.chip .tag {
-  white-space: nowrap;
+  .pr-history thead {
+    display: none;
+  }
+  .pr-history tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    border-bottom: 1px solid var(--rule);
+    padding: var(--s2) 0;
+  }
+  .pr-history td {
+    border: 0;
+    padding: 0;
+  }
+  .pr-history td:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding-top: var(--s1);
+  }
 }

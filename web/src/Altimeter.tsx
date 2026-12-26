@@ -9,19 +9,24 @@ import { useEffect, useRef } from "react";
  * Pure drawing: the page passes each lane's live health factor and state.
  */
 export type LaneState = "ready" | "falling" | "canopy" | "ground";
-export type Lane = { name: string; sub: string; hf: number | null; state: LaneState; note?: string };
+/** `reading` replaces the HF figure next to the jumper (for example "liquidated"). */
+export type Lane = { name: string; hf: number | null; state: LaneState; reading?: string; note?: string };
 
 const W = 560;
-const H = 540;
-const TOP = 1.6;
-const BOTTOM = 0.92;
-const Y0 = 72;
-const Y1 = 500;
+const H = 500;
+// HF 0.95 to 1.35: the demo's fall (1.25 to 1.02) fills the drawing. A loan above 1.35
+// is drawn at the top with its real reading.
+const TOP = 1.35;
+const BOTTOM = 0.95;
+const Y0 = 110; // room above the top line for an open canopy
+const Y1 = 410;
 const y = (hf: number) => Y0 + ((TOP - Math.min(Math.max(hf, BOTTOM), TOP)) / (TOP - BOTTOM)) * (Y1 - Y0);
 const LANE_X = [212, 440];
+const ONE_LANE_X = [300]; // /protect's dashboard draws one loan
 
-export function Altimeter(props: { lanes: [Lane, Lane]; trigger: number; target: number; groundNote?: string | null; label: string }) {
+export function Altimeter(props: { lanes: [Lane] | [Lane, Lane]; trigger: number; target: number; label: string }) {
   const { lanes, trigger, target } = props;
+  const laneX = lanes.length === 1 ? ONE_LANE_X : LANE_X;
   const ground = y(1);
   // Each lane remembers its last height, so a climb eases out and a fall speeds up.
   const last = useRef<(number | null)[]>([null, null]);
@@ -36,6 +41,7 @@ export function Altimeter(props: { lanes: [Lane, Lane]; trigger: number; target:
 
   const ticks: number[] = [];
   for (let v = 1.0; v <= TOP + 1e-9; v += 0.05) ticks.push(Math.round(v * 100) / 100);
+  const major = (v: number) => Math.round(v * 100) % 10 === 0;
 
   return (
     <svg className="altimeter" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={props.label}>
@@ -48,8 +54,8 @@ export function Altimeter(props: { lanes: [Lane, Lane]; trigger: number; target:
       {/* the tape */}
       <line x1={86} x2={86} y1={Y0 - 8} y2={ground} className="tape" />
       {ticks.map((v) => (
-        <g key={v} className={`tick${Math.round(v * 100) % 10 === 0 ? " major" : ""}`}>
-          <line x1={Math.round(v * 100) % 10 === 0 ? 72 : 78} x2={86} y1={y(v)} y2={y(v)} />
+        <g key={v} className={`tick${major(v) ? " major" : ""}`}>
+          <line x1={major(v) ? 72 : 78} x2={86} y1={y(v)} y2={y(v)} />
           <text x={64} y={y(v) + 5} textAnchor="end">
             {v.toFixed(2)}
           </text>
@@ -61,15 +67,7 @@ export function Altimeter(props: { lanes: [Lane, Lane]; trigger: number; target:
 
       {/* lanes */}
       {lanes.map((l, i) => (
-        <g key={l.name}>
-          <line x1={LANE_X[i]} x2={LANE_X[i]} y1={Y0 - 4} y2={ground} className="lane-line" />
-          <text x={LANE_X[i]} y={20} textAnchor="middle" className="lane-name">
-            {l.name}
-          </text>
-          <text x={LANE_X[i]} y={38} textAnchor="middle" className="lane-sub">
-            {l.sub}
-          </text>
-        </g>
+        <line key={l.name} x1={laneX[i]} x2={laneX[i]} y1={Y0 - 4} y2={ground} className="lane-line" />
       ))}
 
       {/* target and deploy lines */}
@@ -82,18 +80,19 @@ export function Altimeter(props: { lanes: [Lane, Lane]; trigger: number; target:
         Deploy line {trigger.toFixed(2)}
       </text>
 
-      {/* the ground */}
+      {/* the ground, with the lane names on it */}
       <rect x={96} y={ground} width={W - 102} height={H - ground} className="ground-fill" />
       <rect x={96} y={ground} width={W - 102} height={H - ground} fill="url(#ground-hatch)" />
       <line x1={96} x2={W - 6} y1={ground} y2={ground} className="ground-line" />
-      <text x={104} y={H - 14} className="ground-label">
+      {/* the band has three rows: lane notes that reach the ground, this label, the lane names */}
+      <text x={104} y={ground + 48} className="ground-label">
         Ground, HF 1.00: liquidation
       </text>
-      {props.groundNote && (
-        <text x={LANE_X[1]} y={ground + 56} textAnchor="middle" className="ground-note">
-          {props.groundNote}
+      {lanes.map((l, i) => (
+        <text key={l.name} x={laneX[i]} y={H - 16} textAnchor="middle" className="lane-name">
+          {l.name}
         </text>
-      )}
+      ))}
 
       {/* the jumpers */}
       {lanes.map((l, i) => {
@@ -102,22 +101,25 @@ export function Altimeter(props: { lanes: [Lane, Lane]; trigger: number; target:
         const py = onGround ? ground - 11 : y(l.hf);
         // The two readings face each other between the lanes, so the right one never runs off the drawing.
         const side = i === 0 ? 1 : -1;
+        const anchor = side > 0 ? "start" : "end";
+        // A note that would sit on the ground line drops into the band's first row.
+        const noteY = py + 26 > ground - 6 ? ground + 24 - py : 26;
         return (
           <g
             key={l.name}
             className={`jumper state-${l.state} ${dirs[i]}`}
-            style={{ transform: `translate(${LANE_X[i]}px, ${py}px)` }}
+            style={{ transform: `translate(${laneX[i]}px, ${py}px)` }}
             data-testid={`jumper-${i === 0 ? "protected" : "unprotected"}`}
             data-state={l.state}
           >
             {l.state === "canopy" && <Canopy />}
             <circle r={11} className="body" />
             <circle r={4} cy={0} className="eye" />
-            <text x={side * 20} y={6} textAnchor={side > 0 ? "start" : "end"} className="hf-reading">
-              {l.hf > 1000 ? "no debt" : l.hf.toFixed(3)}
+            <text x={side * 20} y={6} textAnchor={anchor} className="hf-reading">
+              {l.reading ?? (l.hf > 1000 ? "no debt" : l.hf.toFixed(3))}
             </text>
             {l.note && (
-              <text x={side * 20} y={26} textAnchor={side > 0 ? "start" : "end"} className={`jumper-note${onGround ? " bad" : ""}`}>
+              <text x={side * 20} y={noteY} textAnchor={anchor} className={`jumper-note${onGround ? " bad" : ""}`}>
                 {l.note}
               </text>
             )}

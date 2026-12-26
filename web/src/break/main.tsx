@@ -1,5 +1,6 @@
 import "../polyfills.ts";
-import "../styles.css";
+import "../design/tokens.css";
+import "../design/shared.css";
 import "../protect/protect.css";
 import "./break.css";
 import { StrictMode } from "react";

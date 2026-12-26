@@ -39,7 +39,7 @@ export function App() {
       : s.done > 0
         ? STEPS[s.done - 1]!.caption
         : recorded
-          ? `Two identical Blend loans at HF ${START_HF.toFixed(2)}, one with a Parachute. Press run and XLM falls from $0.30 on testnet, live. The numbers below are from our last full run (${RECORDED.date}), where a liquidator really filled the unprotected loan.`
+          ? `This is how our last full run on testnet ended (${RECORDED.date}): the protected loan rescued under its canopy, the unprotected one liquidated by a real liquidator. Press run to open two fresh loans at HF ${START_HF.toFixed(2)} and drop XLM from $0.30 yourself, live.`
           : "Two identical Blend loans. One has a Parachute. Press run and watch XLM fall.";
   const elapsed = s.startedAt && s.finishedAt ? ((s.finishedAt - s.startedAt) / 1000).toFixed(0) : null;
 
@@ -60,32 +60,42 @@ export function App() {
           ? "No delegate. Nobody can repay for it."
           : "Same loan, no rescue delegate.";
 
-  // The altimeter: live health factors, or both loans at their opening height before a run.
-  const pHf = recorded || !s.cards.protected ? START_HF : hf(s.cards.protected.hf);
-  const uHf = recorded || !s.cards.unprotected ? START_HF : hf(s.cards.unprotected.hf);
+  // The altimeter. Before a run it shows how the recorded run ended; during a run, the live
+  // health factors, starting from the loans' opening height until their numbers arrive.
+  const xlmLost = (held: bigint) => fmt.num(10_000n * S7 - held, 0);
   const opened = !recorded && s.cards.protected !== null;
+  const pHf = recorded ? hf(RECORDED.protected.hf) : s.cards.protected ? hf(s.cards.protected.hf) : START_HF;
+  const uHf = recorded ? hf(RECORDED.unprotected.hf) : s.cards.unprotected ? hf(s.cards.unprotected.hf) : START_HF;
+  const projected = s.result?.projections[0] ?? null;
+  // Once its auction has opened, the unprotected loan stays on the ground: a fill takes
+  // collateral and lifts its HF again, but it has been liquidated.
+  const uDown = recorded || (opened && (uHf < 1 || s.auction !== null));
   const lanes: [Lane, Lane] = [
     {
       name: "Protected",
-      sub: "with a Parachute",
       hf: pHf,
-      state: s.rescueHash !== null ? "canopy" : opened && pHf < TRIGGER ? "falling" : "ready",
-      note: s.rescueHash !== null ? "canopy open" : opened && pHf < TRIGGER ? "deploying" : undefined,
+      state: recorded || s.rescueHash !== null ? "canopy" : opened && pHf < TRIGGER ? "falling" : "ready",
+      note: recorded || s.rescueHash !== null ? "canopy open" : opened && pHf < TRIGGER ? "deploying" : undefined,
     },
     {
       name: "Unprotected",
-      sub: "no delegate",
       hf: uHf,
-      state: opened && uHf < 1 ? "ground" : opened && uHf < TRIGGER ? "falling" : "ready",
-      note: opened && uHf < 1 ? "auction open" : undefined,
+      state: uDown ? "ground" : opened && uHf < TRIGGER ? "falling" : "ready",
+      reading: recorded || projected ? "liquidated" : undefined,
+      note: recorded
+        ? `lost ${xlmLost(RECORDED.unprotected.xlmHeld)} XLM`
+        : projected
+          ? `projected: loses ${xlmLost(projected.xlmHeld)} XLM`
+          : uDown
+            ? "auction open"
+            : undefined,
     },
   ];
-  const groundNote = s.auction && !(s.cards.unprotected?.auctionOpen ?? false) ? "Auction opened at $0.225" : null;
-  const price = s.price ?? STEPS[0]!.price;
-  const altLabel = `Altimeter. Protected loan at HF ${pHf.toFixed(3)}${lanes[0].state === "canopy" ? ", canopy open" : ""}; unprotected loan at HF ${uHf.toFixed(3)}${lanes[1].state === "ground" ? ", on the ground, auction open" : ""}. Deploy line at ${TRIGGER.toFixed(2)}, target ${TARGET.toFixed(2)}, ground at 1.00.`;
+  const price = s.price ?? (recorded ? STEPS[3]!.price : STEPS[0]!.price);
+  const altLabel = `Altimeter${recorded ? `, the end of our last full run (${RECORDED.date})` : ""}. Protected loan at HF ${pHf.toFixed(3)}${lanes[0].state === "canopy" ? ", canopy open" : ""}; unprotected loan ${lanes[1].state === "ground" ? `on the ground, ${lanes[1].reading ?? "auction open"}${lanes[1].note && lanes[1].reading ? `, ${lanes[1].note}` : ""}` : `at HF ${uHf.toFixed(3)}`}. Deploy line at ${TRIGGER.toFixed(2)}, target ${TARGET.toFixed(2)}, ground at 1.00.`;
 
   return (
-    <div className="lp">
+    <div className="app lp">
       <a className="skip" href="#demo">
         Skip to the live demo
       </a>
@@ -103,96 +113,96 @@ export function App() {
       </header>
 
       <main>
-        <section className="intro">
-          <h1>Blend liquidates you at the bottom. Parachute repays a little, early.</h1>
-          <p className="lead">
-            From your own reserve, sent by anyone, and only when the chain says your loan is falling. Below, two identical loans on Stellar testnet. One has a Parachute.
-          </p>
-          <KeeperBadge />
-        </section>
-
         <section className="hero" id="demo" aria-label="Live demo">
-          <div className="hero-alt">
-            <Altimeter lanes={lanes} trigger={TRIGGER} target={TARGET} groundNote={groundNote} label={altLabel} />
-          </div>
-
-          <div className="hero-readout">
-            <p className="price-label">XLM price</p>
-            <p className="price num" data-testid="price">
-              {fmt.price(price)}
+          <div className="hero-left">
+            <div className="hero-copy">
+              <h1>Blend liquidates you at the bottom. Parachute repays a little, early.</h1>
+              <p className="lead">From your own reserve, sent by anyone, and only when the chain says your loan is falling. Two identical loans on Stellar testnet; one has a Parachute.</p>
+              <KeeperBadge />
+            </div>
+            <div className="hero-readout">
+              <p className="price-label">XLM price</p>
+              <p className="price num" data-testid="price">
+                {fmt.price(price)}
+              </p>
+              {s.status === "done" || s.status === "error" ? (
+                <button className="btn cord" onClick={() => setRun(new DemoRun())} data-testid="again">
+                  Run again
+                </button>
+              ) : (
+                <button className="btn cord" disabled={busy} onClick={() => void run.runAll()} data-testid="run">
+                  {s.waiting ? "Waiting for the oracle..." : busy ? "Running..." : s.done === 0 ? "Run it yourself (about 2.5 min)" : "Run the rest"}
+                </button>
+              )}
+            </div>
+            <p className="hero-caption" data-testid="caption" aria-live="polite">
+              {busy && <span className="spinner" aria-hidden="true" />}
+              {s.waiting ? (
+                <span data-testid="waiting">
+                  Another visitor is running the crash, about {s.waiting.secondsLeft}s left. This run starts by itself when the shared oracle frees.
+                </span>
+              ) : (
+                caption
+              )}
+              {s.price !== null && <span className="now"> XLM now {fmt.price(s.price)}.</span>}
+              {elapsed && <span className="now"> Finished in {elapsed} s.</span>}
             </p>
-            {s.status === "done" || s.status === "error" ? (
-              <button className="btn cord" onClick={() => setRun(new DemoRun())} data-testid="again">
-                Run again
-              </button>
-            ) : (
-              <button className="btn cord" disabled={busy} onClick={() => void run.runAll()} data-testid="run">
-                {s.waiting ? "Waiting for the oracle..." : busy ? "Running..." : s.done === 0 ? "Run it yourself (about 2.5 min)" : "Run the rest"}
-              </button>
-            )}
+            <ol className="hero-steps" aria-label="Price path, step by step">
+              {STEPS.map((step, i) => {
+                const state = i === s.active ? "now" : i < s.done ? "done" : "todo";
+                return (
+                  <li key={step.id} className={state}>
+                    <button disabled={busy || i !== s.done || s.status === "error"} onClick={() => void run.runStep(i)}>
+                      <span className="step-price num">{fmt.price(step.price)}</span>
+                      <span className="step-label">{step.label}</span>
+                      <span className="visually-hidden">{state === "done" ? ", done" : state === "now" ? ", running" : ""}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+            <div className="hero-keeper">
+              <KeeperNote s={s} txUrl={txUrl} />
+            </div>
           </div>
 
-          <p className="hero-caption" data-testid="caption" aria-live="polite">
-            {busy && <span className="spinner" aria-hidden="true" />}
-            {s.waiting ? (
-              <span data-testid="waiting">
-                Another visitor is running the crash, about {s.waiting.secondsLeft}s left. This run starts by itself when the shared oracle frees.
-              </span>
-            ) : (
-              caption
-            )}
-            {s.price !== null && <span className="now"> XLM now {fmt.price(s.price)}.</span>}
-            {elapsed && <span className="now"> Finished in {elapsed} s.</span>}
-          </p>
-
-          <ol className="hero-steps" aria-label="Price path, step by step">
-            {STEPS.map((step, i) => {
-              const state = i === s.active ? "now" : i < s.done ? "done" : "todo";
-              return (
-                <li key={step.id} className={state}>
-                  <button disabled={busy || i !== s.done || s.status === "error"} onClick={() => void run.runStep(i)}>
-                    <span className="step-price num">{fmt.price(step.price)}</span>
-                    <span className="step-label">{step.label}</span>
-                    <span className="visually-hidden">{state === "done" ? ", done" : state === "now" ? ", running" : ""}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-
-          <div className="hero-lanes">
-            <LaneReadout
-              id="protected"
-              title="Protected"
-              card={recorded ? RECORDED.protected : s.cards.protected}
-              account={recorded ? RECORDED.accounts.protected : s.accounts.protected}
-              note={pNote}
-              recorded={recorded ? { change: RECORDED.protectedChange, bad: false, links: [{ label: "rescue tx", url: RECORDED.txs.rescue }] } : undefined}
-            />
-            <LaneReadout
-              id="unprotected"
-              title="Unprotected"
-              card={recorded ? RECORDED.unprotected : s.cards.unprotected}
-              account={recorded ? RECORDED.accounts.unprotected : s.accounts.unprotected}
-              note={uNote}
-              projection={recorded ? null : (s.result?.projections[0] ?? null)}
-              recorded={
-                recorded
-                  ? {
-                      change: RECORDED.twinChange,
-                      bad: true,
-                      links: [
-                        { label: "auction tx", url: RECORDED.txs.auction },
-                        { label: "fill tx", url: RECORDED.txs.fill },
-                      ],
-                    }
-                  : undefined
-              }
-            />
-          </div>
-
-          <div className="hero-keeper">
-            <KeeperNote s={s} txUrl={txUrl} />
+          <div className="hero-right">
+            <div className="hero-alt">
+              <Altimeter lanes={lanes} trigger={TRIGGER} target={TARGET} label={altLabel} />
+            </div>
+            <section className="hero-lanes" aria-labelledby="lanes-h">
+              <h2 id="lanes-h" className="lanes-title">
+                {recorded ? `From our last full run (${RECORDED.date})` : "This run, live"}
+              </h2>
+                <LaneReadout
+                  id="protected"
+                  title="Protected"
+                  card={recorded ? RECORDED.protected : s.cards.protected}
+                  account={recorded ? RECORDED.accounts.protected : s.accounts.protected}
+                  note={pNote}
+                  recorded={recorded ? { change: RECORDED.protectedChange, bad: false, links: [{ label: "rescue tx", url: RECORDED.txs.rescue }] } : undefined}
+                />
+                <LaneReadout
+                  id="unprotected"
+                  title="Unprotected"
+                  card={recorded ? RECORDED.unprotected : s.cards.unprotected}
+                  account={recorded ? RECORDED.accounts.unprotected : s.accounts.unprotected}
+                  note={uNote}
+                  projection={recorded ? null : (s.result?.projections[0] ?? null)}
+                  recorded={
+                    recorded
+                      ? {
+                          change: RECORDED.twinChange,
+                          bad: true,
+                          links: [
+                            { label: "auction tx", url: RECORDED.txs.auction },
+                            { label: "fill tx", url: RECORDED.txs.fill },
+                          ],
+                        }
+                      : undefined
+                  }
+                />
+            </section>
           </div>
         </section>
 

@@ -7,8 +7,8 @@
 // /break/, then on /break/: the honest line, makes the attacker key
 // (friendbot), runs every attack and checks each one is refused with the
 // error the contract tests prove, that the simulation's diagnostic events
-// show it from the expected contract, and that the result names that test by
-// file:line. Exits non-zero on any miss or console error. Saves
+// show it from the expected contract, and that the result, opened with a
+// click, names that test by file:line. Exits non-zero on any miss or console error. Saves
 // docs/screenshot-break.png (E2E_SCREENSHOT). E2E_PORT, CHROME_PATH as in run.mjs.
 
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -116,6 +116,9 @@ try {
 
   for (const id of ids) {
     const [want, events, refs] = EXPECT[id];
+    // the details row is collapsed until clicked; open it so its text is on screen
+    await page.click(`[data-testid="details-${id}"]`);
+    await page.waitForFunction((i) => document.querySelector(`[data-testid="details-${i}"]`).getAttribute("aria-expanded") === "true", {}, id);
     const r = await page.$eval(`[data-testid="result-${id}"]`, (el) => ({
       ok: el.getAttribute("data-ok"),
       tag: el.querySelector(`[data-testid^="tag-"]`)?.textContent.trim() ?? "",
@@ -129,12 +132,14 @@ try {
     const good = r.ok === "true" && r.tag === "Refused" && want.test(r.got) && events.test(r.events) && refOk;
     console.log(`  ${good ? "ok  " : "MISS"} ${id.padEnd(3)} ${r.got}  (${ref ?? "no ref"})\n       ${r.events}`);
     if (!good) fail(`attack ${id}: data-ok ${r.ok}, tag "${r.tag}", got "${r.got}", events "${r.events}", wanted ${want}, ${events} and ${refs}\n${r.text}`);
+    if (id !== "1") await page.click(`[data-testid="details-${id}"]`); // close it again; the screenshot keeps attack 1 open as the example
   }
   const tally = await page.$eval('[data-testid="tally"]', (el) => el.textContent.trim());
   console.log(`  tally: ${tally}`);
   if (tally !== `${ids.length} of ${ids.length} refused with the expected error shown by the chain`) fail(`tally "${tally}"`);
   await checkWidth("/break/ with every result");
 
+  await page.mouse.move(0, 0); // no hover underline in the picture
   mkdirSync(dirname(SCREENSHOT), { recursive: true });
   await page.screenshot({ path: SCREENSHOT, fullPage: true });
   console.log(`screenshot: ${SCREENSHOT}`);

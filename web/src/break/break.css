@@ -1,113 +1,190 @@
-/* /break/: builds on ../styles.css and ../protect/protect.css (panel, row, chip, back). */
+/* /break: "Try to break it" as a test log. Tokens: ../design/tokens.css; masthead and
+   row, chip, buttons: ../design/shared.css and ../protect/protect.css. */
 
-.break .honest {
-  display: inline-block;
-  margin: 8px 0 0;
-  padding: 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--green) 45%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--green) 8%, transparent);
-  max-width: 78ch;
+.brk-intro {
+  padding-top: var(--s6);
+}
+.brk-intro h1 {
+  font-size: clamp(1.875rem, 1.25rem + 1.6vw, 2.375rem);
+}
+.brk-intro .lead {
+  margin-top: var(--s3);
+  font-size: var(--t-lead);
+  max-width: 60ch;
+}
+.honest {
+  margin-top: var(--s4);
+  padding-left: var(--s3);
+  border-left: 3px solid var(--alt);
+  max-width: var(--measure);
 }
 
-.break .targets {
-  margin: 8px 0;
-  padding-left: 18px;
+.brk-setup,
+.brk-log,
+.brk-notes {
+  margin-top: var(--s7);
+  border-top: 2px solid var(--ink);
+  padding-top: var(--s4);
 }
-.break .targets li {
-  margin: 3px 0;
+.brk-setup h2,
+.brk-log h2,
+.brk-notes h2 {
+  margin-bottom: var(--s3);
+}
+.brk-notes p + p {
+  margin-top: var(--s3);
+}
+
+.brk-targets {
+  margin-top: var(--s4);
+  max-width: 900px;
+  font-size: var(--t-small);
+}
+.brk-targets th {
+  font-size: var(--t-small);
+  color: var(--ink);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.brk-targets td:nth-child(2) {
+  white-space: nowrap;
+}
+.brk-targets td:last-child {
+  color: var(--ink-2);
+}
+
+.tally {
+  margin-top: var(--s5);
+  font-size: var(--t-lead);
+}
+.tally strong {
+  font-size: var(--t-figure);
+  font-weight: 800;
+  font-stretch: var(--wide);
+  font-variant-numeric: tabular-nums lining-nums;
+  margin-right: 0.2em;
+}
+.brk-error {
+  margin-top: var(--s3);
+  padding-left: var(--s3);
+  border-left: 3px solid var(--ink);
+  font-weight: 650;
   overflow-wrap: anywhere;
 }
-.break .note {
-  font-size: 13px;
-}
-.break .tally {
-  align-self: center;
-  color: var(--green);
-  font-weight: 600;
-}
-.break .bad {
-  color: var(--red);
-  overflow-wrap: anywhere;
-}
 
-.break .group h2 .num {
-  display: inline-block;
-  min-width: 22px;
-  color: var(--muted);
-}
+/* ---------- the test log ---------- */
 
-.attack {
-  border-top: 1px solid var(--line);
-  padding: 12px 0 10px;
+.brk-table {
+  margin-top: var(--s4);
 }
-.attack:first-of-type {
-  border-top: 0;
-  padding-top: 4px;
+.brk-table thead th {
+  border-bottom: 2px solid var(--ink);
 }
-.attack-head {
+.brk-table tbody th,
+.brk-table tbody td {
+  vertical-align: middle;
+}
+.brk-row th {
+  font-size: var(--t-body);
+  color: var(--ink);
+  font-weight: 500;
+  padding: 0;
+}
+.brk-toggle {
+  appearance: none;
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 14px;
+  align-items: baseline;
+  gap: var(--s3);
+  width: 100%;
+  padding: 0.7rem 0.75rem 0.7rem 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
 }
-.attack-head > button {
+/* a plus that turns to a minus when the row is open */
+.brk-toggle::before {
+  content: "+";
   flex: none;
+  width: 0.9rem;
+  font-weight: 700;
+  color: var(--ink-2);
 }
-.attack h3 {
-  font-size: 14px;
-  margin-bottom: 4px;
+.brk-toggle[aria-expanded="true"]::before {
+  content: "\2212";
 }
-.attack h3 .id {
-  color: var(--accent);
-  margin-right: 4px;
+.brk-toggle:hover .title {
+  text-decoration: underline;
 }
-.attack .attempt {
-  margin: 0;
-  color: var(--muted);
-  max-width: 90ch;
+.brk-toggle .id {
+  min-width: 1.8rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums lining-nums;
+  color: var(--ink-2);
 }
-
-.brk-result {
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 60%, var(--panel));
-}
-.brk-result.ok {
-  border-color: color-mix(in srgb, var(--green) 40%, transparent);
-}
-.brk-result.unexpected {
-  border-color: var(--red);
-}
-.brk-result .verdict {
-  margin: 0;
-  font-size: 15px;
+.brk-row .said {
   overflow-wrap: anywhere;
 }
-.brk-result .brk-tag {
-  font-weight: 600;
-  color: var(--green);
+.brk-row .verdict {
+  white-space: nowrap;
 }
-.brk-result.unexpected .brk-tag {
-  color: var(--red);
+.brk-tag {
+  font-weight: 750;
 }
-.brk-result .brk-why {
-  margin: 6px 0 8px;
-  max-width: 90ch;
+.brk-tag::before {
+  content: "";
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-right: 0.45rem;
+  border-radius: 50%;
+  background: var(--alt);
 }
-.brk-result dl {
+.attack.unexpected .brk-tag::before {
+  background: transparent;
+  border: 2px solid var(--ink);
+  box-sizing: border-box;
+}
+.brk-row .run {
+  text-align: right;
+  padding-right: 0;
+  white-space: nowrap;
+}
+.btn.small {
+  padding: 0.4rem 0.8rem;
+  font-size: var(--t-small);
+}
+
+.brk-details td {
+  padding: var(--s2) 0 var(--s5) 4.2rem;
+  background: var(--cloud);
+}
+.attack.open .brk-row th,
+.attack.open .brk-row td {
+  border-bottom-color: transparent;
+  background: var(--cloud);
+}
+.brk-details .attempt {
+  margin: 0;
+  color: var(--ink-2);
+}
+.brk-details .brk-why {
+  margin: var(--s3) 0;
+}
+.brk-details dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 4px 12px;
+  gap: var(--s2) var(--s4);
   margin: 0;
-  font-size: 13px;
+  font-size: var(--t-small);
+  max-width: 100ch;
 }
-.brk-result dt {
-  color: var(--muted);
+.brk-details dt {
+  color: var(--ink-2);
 }
-.brk-result dd {
+.brk-details dd {
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -116,22 +193,79 @@
 }
 
 @media (max-width: 640px) {
-  .attack-head {
-    flex-direction: column;
-    gap: 8px;
+  .brk-targets tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 var(--s3);
+    border-bottom: 1px solid var(--rule);
+    padding: var(--s2) 0;
   }
-  .brk-result dl {
+  .brk-targets th,
+  .brk-targets td {
+    border: 0;
+    padding: 0;
+  }
+  .brk-targets td:last-child {
+    grid-column: 1 / -1;
+  }
+
+  /* each attack as a block: title, then what the chain said, the result and the button */
+  .brk-table thead {
+    display: none;
+  }
+  .brk-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    border-bottom: 1px solid var(--rule);
+  }
+  .brk-row th {
+    grid-column: 1 / -1;
+    border: 0;
+  }
+  .brk-row td {
+    border: 0;
+    padding: 0 0 var(--s3);
+  }
+  /* what the chain said and the result on the left, the button beside them */
+  .brk-row .said {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding-left: 4.2rem;
+    overflow-wrap: break-word;
+  }
+  .brk-row .verdict {
+    grid-column: 1;
+    grid-row: 3;
+    padding-left: 4.2rem;
+    align-self: center;
+  }
+  .brk-row .run {
+    grid-column: 2;
+    grid-row: 3;
+    padding-left: var(--s3);
+  }
+  .attack.open .brk-row {
+    background: var(--cloud);
+  }
+  .brk-details {
+    display: block;
+  }
+  .brk-details[hidden] {
+    display: none;
+  }
+  .brk-details td {
+    display: block;
+    padding: var(--s2) var(--s3) var(--s4);
+  }
+  .brk-details dl {
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
   }
-  .brk-result dd {
-    margin-bottom: 6px;
+  .brk-details dd {
+    margin-bottom: var(--s2);
   }
   .ref {
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  .break .controls {
-    align-items: flex-start;
   }
 }
