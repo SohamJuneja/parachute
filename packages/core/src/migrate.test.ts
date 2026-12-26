@@ -2,8 +2,10 @@
 // (c 0.75) at $0.30 and PUSD (l 0.95) at $1, fresh rates (setup-testnet.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CannotMigrate, MAX_MIGRATE_STEPS, MIGRATE_FLOOR, type MigrateBook, type MigrateTx, migrateDust, planMigrateTx, planMigration, stepsFor } from "./migrate.ts";
-import { hfFrom, type LoanMarket } from "./protect.ts";
+import { Keypair, Networks } from "@stellar/stellar-sdk";
+import type { Chain } from "./chain.ts";
+import { accountSaltOf, auctionStep, borrowMargin, CannotMigrate, MAX_MIGRATE_STEPS, MIGRATE_FLOOR, type MigrateBook, type MigrateState, type MigrateTx, migrateDust, planFromState, planMigrateTx, planMigration, stepsFor } from "./migrate.ts";
+import { hfFrom, type LoanMarket, protectAccountId, protectSalt } from "./protect.ts";
 
 const S7 = 10_000_000n;
 const m: LoanMarket = { cXlm: 7_500_000n, lPusd: 9_500_000n, bRateXlm: 1_000_000_000_000n, dRatePusd: 1_000_000_000_000n, xlmPrice: 3_000_000n, pusdPrice: S7, priceTime: 0n };
@@ -79,4 +81,44 @@ test("collateral with no debt moves explicitly; a dust-only wallet just collects
 test("a wallet at or under the floor is refused", () => {
   assert.throws(() => planMigrateTx(book(1.01), 0n, m), CannotMigrate);
   assert.throws(() => planMigrateTx({ wc: 0n, wd: 0n, ac: 0n, ad: 0n }, 0n, m), CannotMigrate);
+});
+
+test("the one-pass branch applies the step path's floor check", () => {
+  const b = book(1.005); // the wallet under the floor
+  assert.throws(() => planMigrateTx(b, b.wd + borrowMargin(b.wd), m), (e: Error) => e instanceof CannotMigrate && /at or under the floor 1\.010/.test(e.message));
+  // a healthy wallet loan into an account already under the floor: the one-pass result would end under it
+  const acct: MigrateBook = { wc: 100n * S7, wd: 10n * S7, ac: 10_000n * S7, ad: 2_130n * S7 };
+  assert.ok(hfFrom(acct.wc, acct.wd, m) > MIGRATE_FLOOR);
+  assert.throws(() => planMigrateTx(acct, acct.wd + borrowMargin(acct.wd), m), (e: Error) => e instanceof CannotMigrate && /account would end at HF/.test(e.message));
+});
+
+const c = { passphrase: Networks.TESTNET } as unknown as Chain;
+const wallet = "GBLRSJ33EIX2LRBNOOEINGD5XAZKXLXSELNEZLQ7UXIGRWZ7JBDS4VAR";
+const stateOf = (b: MigrateBook, auctions: MigrateState["auctions"]): MigrateState => ({
+  wallet,
+  account: protectAccountId(c, wallet, 0),
+  market: m,
+  book: b,
+  walletDebtHeld: 0n,
+  problems: [],
+  walletHf: hfFrom(b.wc, b.wd, m),
+  accountHf: b.ad === 0n ? 10n ** 30n : hfFrom(b.ac, b.ad, m),
+  salt: protectSalt(0),
+  auctions,
+});
+
+test("an open auction is cancelled first while the loan is healthy, refused otherwise", () => {
+  const healthy = stateOf(book(1.05), { wallet: true, account: false });
+  const txs = planFromState(healthy, 1);
+  assert.equal(txs[0]!.kind, "cancel-auction");
+  assert.equal(txs[0]!.auctionOf, "wallet");
+  assert.deepEqual(txs.slice(1).map((t) => t.steps.length), [8, 8, 8, 2, 0], "then the usual move");
+  assert.equal(auctionStep(stateOf(book(1.05), { wallet: false, account: false })), null);
+  const sick = stateOf(book(1.005), { wallet: true, account: false });
+  assert.throws(() => planFromState(sick, 1), (e: Error) => e instanceof CannotMigrate && /liquidation auction open on your wallet's loan/.test(e.message));
+});
+
+test("only the wallet's own Parachute account has a salt", () => {
+  assert.deepEqual(accountSaltOf(c, wallet, protectAccountId(c, wallet, 3)), protectSalt(3));
+  assert.equal(accountSaltOf(c, wallet, protectAccountId(c, Keypair.random().publicKey(), 0)), null);
 });

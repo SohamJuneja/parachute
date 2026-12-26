@@ -1,0 +1,62 @@
+// npm test: the footprint every migrate transaction is assembled with (no network).
+// Blend's emission entries must be read-write even where simulation only read
+// them (chain.ts withReadWrite; TestnetV2 tx 5c76dd85 failed on EmisData(6)).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Account, Address, Keypair, Networks, Operation, rpc, SorobanDataBuilder, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { RW_BYTES_PER_KEY, RW_FEE_PER_KEY, withFeeMargin, withReadWrite } from "./chain.ts";
+import { poolEmissionKeys } from "./migrate.ts";
+import type { Deployment } from "./deployment.ts";
+
+const pool = Address.contract(Buffer.alloc(32, 1)).toString();
+const other = Address.contract(Buffer.alloc(32, 2)).toString();
+const user = Keypair.random().publicKey();
+const key = (c: string, sym: string, arg: xdr.ScVal) =>
+  xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(c).toScAddress(),
+      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(sym), arg]),
+      durability: xdr.ContractDataDurability.persistent,
+    }),
+  );
+const userReserve = xdr.ScVal.scvMap([
+  new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("reserve_id"), val: xdr.ScVal.scvU32(3) }),
+  new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("user"), val: new Address(user).toScVal() }),
+]);
+const emis = key(pool, "EmisData", xdr.ScVal.scvU32(6));
+const userEmis = key(pool, "UserEmis", userReserve);
+const resConfig = key(pool, "ResConfig", new Address(other).toScVal());
+const elsewhere = key(other, "EmisData", xdr.ScVal.scvU32(6));
+const positions = key(pool, "Positions", new Address(user).toScVal());
+
+const b64 = (k: xdr.LedgerKey) => k.toXDR("base64");
+
+test("a migrate transaction declares the pool's EmisData and UserEmis read-write, and pays for them", () => {
+  const st = { contracts: { pool } } as unknown as Deployment;
+  const data = new SorobanDataBuilder().setFootprint([emis, userEmis, resConfig, elsewhere], [positions]).setResources(5_000_000, 4_000, 2_000).setResourceFee(50_000);
+  const sim = { id: "1", latestLedger: 1, events: [], _parsed: true, transactionData: data, minResourceFee: "50000", result: { auth: [], retval: xdr.ScVal.scvVoid() } } as unknown as rpc.Api.SimulateTransactionSuccessResponse;
+  assert.equal(withReadWrite(sim, poolEmissionKeys(st)), 2);
+  const tx = new TransactionBuilder(new Account(user, "1"), { fee: "100", networkPassphrase: Networks.TESTNET })
+    .addOperation(Operation.invokeContractFunction({ contract: pool, function: "submit", args: [] }))
+    .setTimeout(30)
+    .build();
+  const assembled = rpc.assembleTransaction(tx, withFeeMargin(sim)).build();
+  // the footprint as it goes on the wire
+  const env = assembled.toEnvelope() as unknown as { v1: { tx: { ext: { sorobanData: { resourceFee: bigint; resources: { writeBytes: number; footprint: { readOnly: xdr.LedgerKey[]; readWrite: xdr.LedgerKey[] } } } } } } };
+  const sd = env.v1.tx.ext.sorobanData;
+  const rw = sd.resources.footprint.readWrite.map(b64);
+  const ro = sd.resources.footprint.readOnly.map(b64);
+  assert.deepEqual(new Set(rw), new Set([positions, emis, userEmis].map(b64)));
+  assert.deepEqual(new Set(ro), new Set([resConfig, elsewhere].map(b64)), "other pool keys and another contract's EmisData stay read-only");
+  assert.equal(sd.resources.writeBytes, 2_000 + 2 * RW_BYTES_PER_KEY);
+  const fee = 50_000n + 2n * RW_FEE_PER_KEY;
+  assert.equal(BigInt(sd.resourceFee), fee + (fee * 20n + 99n) / 100n, "the moved keys' write fee is in the resource fee, under the 20% margin");
+  assert.ok(BigInt(assembled.fee) >= BigInt(sd.resourceFee));
+});
+
+test("nothing moves when no key matches", () => {
+  const data = new SorobanDataBuilder().setFootprint([resConfig], []).setResources(1, 1, 1).setResourceFee(10);
+  const sim = { transactionData: data, minResourceFee: "10" } as unknown as rpc.Api.SimulateTransactionSuccessResponse;
+  assert.equal(withReadWrite(sim, [{ contract: pool, symbols: ["EmisData"] }]), 0);
+  assert.equal(sim.minResourceFee, "10");
+});

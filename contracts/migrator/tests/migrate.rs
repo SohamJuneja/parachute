@@ -117,6 +117,8 @@ struct M {
     wallet: Address,
     key: SigningKey,
     account: Address,
+    /// the salt the wallet deployed `account` with
+    salt: BytesN<32>,
 }
 
 impl M {
@@ -158,7 +160,7 @@ impl M {
             v.push_back(s.clone());
         }
         lift_budget(env);
-        match self.client().try_migrate(&self.wallet, &self.account, &self.w.xlm, &own, &v, &last, &min_hf) {
+        match self.client().try_migrate(&self.wallet, &self.account, &self.salt, &self.w.xlm, &own, &v, &last, &min_hf) {
             Ok(Ok(p)) => Ok(p),
             Ok(Err(e)) => panic!("conversion error {e:?}"),
             Err(Ok(e)) => Err(e),
@@ -192,8 +194,11 @@ fn setup(hf_open: i128, keep: bool) -> M {
     let delegate = env.register(RescueDelegate, (guard.clone(), w.pool.clone(), w.usdc.clone()));
     env.register_at(&guard, Guard, (w.pool.clone(), w.usdc.clone(), delegate.clone()));
     let mig = env.register(Migrator, (guard.clone(),));
-    let account = env.register(account::Account, (wallet.clone(), Some(delegate.clone())));
-    let m0 = M { w, guard, mig, wallet, key, account };
+    // the wallet deploys its account itself (packages/core deployPlan): the address follows from (wallet, salt)
+    let salt = BytesN::from_array(&env, &[3u8; 32]);
+    let account = env.deployer().with_address(wallet.clone(), salt.clone()).deployed_address();
+    env.register_at(&account, account::Account, (wallet.clone(), Some(delegate.clone())));
+    let m0 = M { w, guard, mig, wallet, key, account, salt };
     let borrow = max_debt(&m0.market(), COLLATERAL, hf_open) - 1;
     open_position_with(&m0.w, &m0.wallet, &PositionParams { collateral_xlm: COLLATERAL, borrow_usdc: borrow, keep_usdc: if keep { borrow } else { 0 } });
     m0
@@ -321,19 +326,61 @@ fn assert_unchanged(m: &M, before: Book) {
     assert_eq!(m.balances(&m.mig), (0, 0));
 }
 
-#[test]
-fn wrong_owner_is_refused() {
-    let m = setup(1_2000000, false);
-    let stranger = key_owner(m.env(), &SigningKey::from_bytes(&[9u8; 32]));
-    let theirs = m.env().register(account::Account, (stranger, None::<Address>));
-    let before = m.book();
-    let (steps, last) = plan_tx(&m.market(), before, 0, FLOOR, MAX_STEPS);
+fn plan_vec(m: &M, b: Book) -> (Vec<Step>, Option<i128>) {
+    let (steps, last) = plan_tx(&m.market(), b, 0, FLOOR, MAX_STEPS);
     let mut v = Vec::new(m.env());
     for s in &steps {
         v.push_back(s.clone());
     }
-    let r = m.client().try_migrate(&m.wallet, &theirs, &m.w.xlm, &0, &v, &last, &0);
+    (v, last)
+}
+
+/// A contract at the address the wallet deployed with this salt, but owned by
+/// someone else (the wallet deployed it for them): the owner check refuses it.
+#[test]
+fn wrong_owner_is_refused() {
+    let m = setup(1_2000000, false);
+    let stranger = key_owner(m.env(), &SigningKey::from_bytes(&[9u8; 32]));
+    let salt = BytesN::from_array(m.env(), &[4u8; 32]);
+    let theirs = m.env().deployer().with_address(m.wallet.clone(), salt.clone()).deployed_address();
+    m.env().register_at(&theirs, account::Account, (stranger, None::<Address>));
+    let before = m.book();
+    let (v, last) = plan_vec(&m, before);
+    let r = m.client().try_migrate(&m.wallet, &theirs, &salt, &m.w.xlm, &0, &v, &last, &0);
     assert_eq!(r, Err(Ok(MigrateError::NotOwner)));
+    assert_unchanged(&m, before);
+}
+
+/// A look-alike account: any contract can answer owner() with the wallet and
+/// approve everything in __check_auth, then let its maker withdraw the moved
+/// collateral. The migrator only moves into the contract the wallet itself
+/// deployed with the given salt, and refuses before calling the look-alike.
+#[contract]
+pub struct LookAlike;
+#[contractimpl]
+impl LookAlike {
+    pub fn __constructor(e: Env, owner: Address) {
+        e.storage().instance().set(&0u32, &owner);
+    }
+    pub fn owner(e: Env) -> Address {
+        e.storage().instance().get(&0u32).unwrap()
+    }
+}
+
+#[test]
+fn a_look_alike_account_is_refused() {
+    let m = setup(1_2000000, false);
+    let fake = m.env().register(LookAlike, (m.wallet.clone(),));
+    assert_eq!(LookAlikeClient::new(m.env(), &fake).owner(), m.wallet, "the look-alike names the wallet as its owner");
+    let before = m.book();
+    let (v, last) = plan_vec(&m, before);
+    // with the wallet's real salt
+    let r = m.client().try_migrate(&m.wallet, &fake, &m.salt, &m.w.xlm, &0, &v, &last, &0);
+    assert_eq!(r, Err(Ok(MigrateError::NotWalletsAccount)));
+    // and the real account named with a salt it was not deployed with
+    let other = BytesN::from_array(m.env(), &[5u8; 32]);
+    let r = m.client().try_migrate(&m.wallet, &m.account, &other, &m.w.xlm, &0, &v, &last, &0);
+    assert_eq!(r, Err(Ok(MigrateError::NotWalletsAccount)));
     assert_unchanged(&m, before);
 }
 
@@ -395,7 +442,7 @@ fn a_step_blend_refuses_reverts_whole() {
         v.push_back(s.clone());
     }
     lift_budget(env);
-    let (r, events) = expect_fail(env, "step over Blend's floor", || m.client().try_migrate(&m.wallet, &m.account, &m.w.xlm, &0, &v, &last, &0));
+    let (r, events) = expect_fail(env, "step over Blend's floor", || m.client().try_migrate(&m.wallet, &m.account, &m.salt, &m.w.xlm, &0, &v, &last, &0));
     assert!(r.is_err());
     assert_code(&events, 1205, "Blend InvalidHf"); // pool/src/errors.rs InvalidHf = 1205
     assert_unchanged(&m, before);
@@ -510,6 +557,7 @@ fn real_auth_one_pass_move() {
     let margs = std::vec![
         sc(env, m.wallet.clone()),
         sc(env, m.account.clone()),
+        sc(env, m.salt.clone()),
         sc(env, m.w.xlm.clone()),
         sc(env, own),
         sc(env, steps.clone()),
@@ -544,10 +592,10 @@ fn real_auth_one_pass_move() {
     entries.push(signed(&m, &m.wallet, wallet_root));
     env.set_auths(&entries);
     lift_budget(env);
-    let r = m.client().try_migrate(&m.wallet, &m.account, &m.w.xlm, &own, &steps, &none, &0);
+    let r = m.client().try_migrate(&m.wallet, &m.account, &m.salt, &m.w.xlm, &own, &steps, &none, &0);
     assert!(matches!(r, Ok(Ok(_))), "real-auth migrate: {r:?}");
     assert_full_move(&m, start);
     // the same entries cannot be replayed: the account's nonce is spent
-    let r2 = m.client().try_migrate(&m.wallet, &m.account, &m.w.xlm, &own, &steps, &none, &0);
+    let r2 = m.client().try_migrate(&m.wallet, &m.account, &m.salt, &m.w.xlm, &own, &steps, &none, &0);
     assert!(r2.is_err());
 }

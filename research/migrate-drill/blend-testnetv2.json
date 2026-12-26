@@ -1,13 +1,20 @@
 {
   "pool": "Blend TestnetV2",
-  "at": "2026-12-26T16:21:41.787Z",
-  "wallet": "GAY7NX2HCJYKEX7MOG24E2AB7YDHIWM75CGYRPWHHRODBSPH4WSMNMMS",
+  "at": "2026-12-26T19:19:01.623Z",
+  "wallet": "GDT4U7FNHY6I7E263O75USLWN5UMHZAYSZGCPGLP6EI36ME3YSC6MIDS",
   "walletLoan": {
     "collateral": "2000.0005779",
-    "debt": "691.0000380",
+    "debt": "691.0000384",
     "hf": "1.0393634"
   },
-  "account": "CD63RKZQVEJLC3ZXVNNUNX3SY3L74EX5J57TR6LKWPAS3O42ELDYTRYG",
+  "account": "CD7T337ZOA3TBOMWX3F3R5X42VP5GJ6PQOFNBUVE3JZJAGBIEEIXA7CZ",
+  "lookAlike": {
+    "account": "CCTQNCHBPXRYGWFYPXEKVF5E35FAW3LNUYM5ZNUEUCIVYMXQPRF7XGW6",
+    "deployer": "GCXLJ4IJV3M6H2WE63DNL5R6THLW7D3OHUMWQJ33ZYM5VWEMGYINYFRP",
+    "owner": "GDT4U7FNHY6I7E263O75USLWN5UMHZAYSZGCPGLP6EI36ME3YSC6MIDS",
+    "fake": "probe: simulation failed: MigrateError::NotWalletsAccount (608) from migrator (Blend TestnetV2)",
+    "real": "probe: simulation failed: PoolError::InvalidHf (1205) from pool (Blend TestnetV2); MigrateError::unknown #1205 (1205) from migrator (Blend TestnetV2); host: failing with contract error / contract call failed"
+  },
   "estimate": {
     "txs": 6,
     "steps": [
@@ -18,151 +25,143 @@
       3,
       0
     ],
-    "totalFeeXlm": "0.2300996"
+    "totalFeeXlm": "0.2306260"
   },
   "moves": [
     {
-      "tx": "842c3d6e6b7aa44f15ec677a360d5ca0ddb8d489feec5fc1f6200ed1ba32559c",
+      "tx": "5179c240f0b73d07df742bdf423e9b37b8c0c2a6dcd2fc1c5d8615957e3e6afa",
       "steps": 8,
       "kind": "chunk",
-      "walletHf": "1.0393731",
-      "accountHf": "1.0393345",
-      "fee": "0.1239962"
+      "walletHf": "1.0393735",
+      "accountHf": "1.0393353",
+      "fee": "0.1244357"
     },
     {
-      "tx": "94c6a682c7cc72b43624f1ebc08e239ae907e4c9951bb316ce5c0f78ccc5d8eb",
+      "tx": "2ce96cf971aaf5f174f57e129079df69699c6fcdda61cf8531e796975a4dabc9",
       "steps": 8,
       "kind": "chunk",
       "walletHf": "1.0393903",
       "accountHf": "1.0393356",
-      "fee": "0.0136589"
+      "fee": "0.0135849"
     },
     {
-      "tx": "769e0e6f0bdf2b990520a89172db4009f410082e5d4a95930cbc7744e31396f1",
+      "tx": "4bd65cef0d0b9c14de16a32201e1f6430420dc4717725f4745e0321e81ece5bf",
       "steps": 8,
       "kind": "chunk",
-      "walletHf": "1.0394330",
-      "accountHf": "1.0393359",
-      "fee": "0.0134040"
+      "walletHf": "1.0394325",
+      "accountHf": "1.0393357",
+      "fee": "0.0135843"
     },
     {
-      "tx": "da5169777fa146e149a97418b591ba38740970e8bc15a9cf8a5610cdd1cec67c",
+      "tx": "934fa89b74b078d98091722103757b0bfb605164d29176a6e02be925664b325e",
       "steps": 8,
       "kind": "chunk",
-      "walletHf": "1.0397491",
-      "accountHf": "1.0393369",
-      "fee": "0.0136586"
+      "walletHf": "1.0397473",
+      "accountHf": "1.0393360",
+      "fee": "0.0135845"
     },
     {
-      "tx": "0edb6070813877c37f2fd6905e8ee65d0583759a97d542b2ac39f12c6ec490fc",
+      "tx": "b1ee991406a62bd84e276864e67b7192862fac7c7e0e42e47f2ab18b130081a3",
       "steps": 3,
       "kind": "closing",
       "walletHf": "no debt",
-      "accountHf": "1.0393656",
-      "fee": "0.0074248"
+      "accountHf": "1.0393642",
+      "fee": "0.0076064"
     },
     {
-      "tx": "63d809ff82e37f8009c8574a2e81853ea7e8bac5b05e2c11f7f3d1c77b3cc8e5",
+      "tx": "5035e8d0630f990d84133d858f35a4c63421d2ad423c246cec28903e7aae6234",
       "steps": 0,
       "kind": "collect",
       "walletHf": "no debt",
-      "accountHf": "1.0393661",
-      "fee": "0.0012697"
+      "accountHf": "1.0393644",
+      "fee": "0.0014164"
     }
   ],
-  "retries": [
-    {
-      "n": 2,
-      "error": "Move your loan: transaction 2 of 6: tx 09c2ab8b912c58e1a1635cb96d12975063acbd52dcef7d20880d14a1f0f03d58 FAILED: txFailed (invokeHostFunction: invokeHostFunctionTrapped): host: trying to access contract data key outside of the footprint / contract call failed"
-    },
-    {
-      "n": 4,
-      "error": "Move your loan: transaction 4 of 6: tx 97449f4f084271b81cc1d633a2dc275e8c251785a2ccd25a57e52023daf848a8 FAILED: txFailed (invokeHostFunction: invokeHostFunctionTrapped): host: trying to access contract data key outside of the footprint / contract call failed"
-    },
-    {
-      "n": 5,
-      "error": "Move your loan: transaction 5 of 6: tx 301ff4a6f90fb532c12f690a75604ce34035a83e7804deaea81671b755d383f5 FAILED: txFailed (invokeHostFunction: invokeHostFunctionTrapped): host: trying to access contract data key outside of the footprint / contract call failed"
-    }
-  ],
-  "feesXlm": "0.1734122",
+  "retries": [],
+  "feesXlm": "0.1742122",
   "migratorBalances": [
     "0",
     "0"
   ],
   "rescue": {
-    "tx": "9ac36b22abdb6f2c200dc33a34f456ecdfc844de1e9acc22e1a23d799baef957",
-    "keeper": "GCGSAFWZ5N62GIIHIHICZQO663LPRSXDPMXAMN2KS4ONMXUYPIBWUTZY",
-    "keeperName": "public keeper Malaysia West",
-    "seconds": 12,
-    "hfBefore": "1.0393673",
-    "hfAfter": "1.1500002",
-    "fee": "0.3709365"
+    "tx": "3053fabd4cf61bd2e488d31b1d881d5feada46643b75f4267bb99d1b5e10a639",
+    "keeper": "GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD",
+    "keeperName": "public keeper Italy North",
+    "seconds": 11,
+    "hfBefore": "1.0393654",
+    "hfAfter": "1.1500005",
+    "fee": "0.3709437"
   },
   "links": [
     {
       "label": "wallet: merge a second friendbot account, USDC trustline",
-      "tx": "2231d293bdf2b1c564fecc7e8560bcebf761d41a95171c87653baa0d6d807f00",
-      "url": "https://stellar.expert/explorer/testnet/tx/2231d293bdf2b1c564fecc7e8560bcebf761d41a95171c87653baa0d6d807f00"
+      "tx": "0a2c3156ebf6e8b9d4e45c9779db8344257334ecb3cfa438ab61e576d163f238",
+      "url": "https://stellar.expert/explorer/testnet/tx/0a2c3156ebf6e8b9d4e45c9779db8344257334ecb3cfa438ab61e576d163f238"
     },
     {
       "label": "wallet: supply 2000.0000000 XLM, borrow 691.0000000 USDC",
-      "tx": "e8f4ba4cc797ece128c7288d48c63af7cbad85404ec154e290cb7f38b98245e8",
-      "url": "https://stellar.expert/explorer/testnet/tx/e8f4ba4cc797ece128c7288d48c63af7cbad85404ec154e290cb7f38b98245e8"
+      "tx": "0936fa9cfb2a02b9e30d83101b51a665a61c8a27b5f11ee89ac950d477470b62",
+      "url": "https://stellar.expert/explorer/testnet/tx/0936fa9cfb2a02b9e30d83101b51a665a61c8a27b5f11ee89ac950d477470b62"
     },
     {
       "label": "wallet: spends 588.0000000 USDC (keeps 103.0000000 for the reserve)",
-      "tx": "4c028984faaba35b155043b942e5e52301813061ed974f2bc1008d63063e4317",
-      "url": "https://stellar.expert/explorer/testnet/tx/4c028984faaba35b155043b942e5e52301813061ed974f2bc1008d63063e4317"
+      "tx": "9baaef3146b1b8a575bc4f3144acca19e462a098e854e9aa6c8d2a1229700462",
+      "url": "https://stellar.expert/explorer/testnet/tx/9baaef3146b1b8a575bc4f3144acca19e462a098e854e9aa6c8d2a1229700462"
     },
     {
       "label": "Deploy your Parachute account",
-      "tx": "be16188f0385b128a4801095f9551cc98f68e0eb22d458476cb7f63226b8c10a",
-      "url": "https://stellar.expert/explorer/testnet/tx/be16188f0385b128a4801095f9551cc98f68e0eb22d458476cb7f63226b8c10a"
+      "tx": "412b5537dbcb0b2fe38bf267735cbb404edfaff08b84acf9683913049a4fd750",
+      "url": "https://stellar.expert/explorer/testnet/tx/412b5537dbcb0b2fe38bf267735cbb404edfaff08b84acf9683913049a4fd750"
+    },
+    {
+      "label": "probe: another key deploys a Parachute account owned by the wallet",
+      "tx": "5bf8143c9ba011ee8140ed3226ed17a2d229eca4a5dd5eaf8567f6494d894005",
+      "url": "https://stellar.expert/explorer/testnet/tx/5bf8143c9ba011ee8140ed3226ed17a2d229eca4a5dd5eaf8567f6494d894005"
     },
     {
       "label": "Move your loan: transaction 1 of 6",
-      "tx": "842c3d6e6b7aa44f15ec677a360d5ca0ddb8d489feec5fc1f6200ed1ba32559c",
-      "url": "https://stellar.expert/explorer/testnet/tx/842c3d6e6b7aa44f15ec677a360d5ca0ddb8d489feec5fc1f6200ed1ba32559c"
+      "tx": "5179c240f0b73d07df742bdf423e9b37b8c0c2a6dcd2fc1c5d8615957e3e6afa",
+      "url": "https://stellar.expert/explorer/testnet/tx/5179c240f0b73d07df742bdf423e9b37b8c0c2a6dcd2fc1c5d8615957e3e6afa"
     },
     {
       "label": "Move your loan: transaction 2 of 6",
-      "tx": "94c6a682c7cc72b43624f1ebc08e239ae907e4c9951bb316ce5c0f78ccc5d8eb",
-      "url": "https://stellar.expert/explorer/testnet/tx/94c6a682c7cc72b43624f1ebc08e239ae907e4c9951bb316ce5c0f78ccc5d8eb"
+      "tx": "2ce96cf971aaf5f174f57e129079df69699c6fcdda61cf8531e796975a4dabc9",
+      "url": "https://stellar.expert/explorer/testnet/tx/2ce96cf971aaf5f174f57e129079df69699c6fcdda61cf8531e796975a4dabc9"
     },
     {
       "label": "Move your loan: transaction 3 of 6",
-      "tx": "769e0e6f0bdf2b990520a89172db4009f410082e5d4a95930cbc7744e31396f1",
-      "url": "https://stellar.expert/explorer/testnet/tx/769e0e6f0bdf2b990520a89172db4009f410082e5d4a95930cbc7744e31396f1"
+      "tx": "4bd65cef0d0b9c14de16a32201e1f6430420dc4717725f4745e0321e81ece5bf",
+      "url": "https://stellar.expert/explorer/testnet/tx/4bd65cef0d0b9c14de16a32201e1f6430420dc4717725f4745e0321e81ece5bf"
     },
     {
       "label": "Move your loan: transaction 4 of 6",
-      "tx": "da5169777fa146e149a97418b591ba38740970e8bc15a9cf8a5610cdd1cec67c",
-      "url": "https://stellar.expert/explorer/testnet/tx/da5169777fa146e149a97418b591ba38740970e8bc15a9cf8a5610cdd1cec67c"
+      "tx": "934fa89b74b078d98091722103757b0bfb605164d29176a6e02be925664b325e",
+      "url": "https://stellar.expert/explorer/testnet/tx/934fa89b74b078d98091722103757b0bfb605164d29176a6e02be925664b325e"
     },
     {
       "label": "Move your loan: transaction 5 of 6",
-      "tx": "0edb6070813877c37f2fd6905e8ee65d0583759a97d542b2ac39f12c6ec490fc",
-      "url": "https://stellar.expert/explorer/testnet/tx/0edb6070813877c37f2fd6905e8ee65d0583759a97d542b2ac39f12c6ec490fc"
+      "tx": "b1ee991406a62bd84e276864e67b7192862fac7c7e0e42e47f2ab18b130081a3",
+      "url": "https://stellar.expert/explorer/testnet/tx/b1ee991406a62bd84e276864e67b7192862fac7c7e0e42e47f2ab18b130081a3"
     },
     {
       "label": "Move your loan: transaction 6 of 6, collect the dust",
-      "tx": "63d809ff82e37f8009c8574a2e81853ea7e8bac5b05e2c11f7f3d1c77b3cc8e5",
-      "url": "https://stellar.expert/explorer/testnet/tx/63d809ff82e37f8009c8574a2e81853ea7e8bac5b05e2c11f7f3d1c77b3cc8e5"
+      "tx": "5035e8d0630f990d84133d858f35a4c63421d2ad423c246cec28903e7aae6234",
+      "url": "https://stellar.expert/explorer/testnet/tx/5035e8d0630f990d84133d858f35a4c63421d2ad423c246cec28903e7aae6234"
     },
     {
       "label": "Put 103 USDC in your reserve",
-      "tx": "5475d3a8e5e63907ab31c132582634a04424d5756f3f7d668e9110e176441bfa",
-      "url": "https://stellar.expert/explorer/testnet/tx/5475d3a8e5e63907ab31c132582634a04424d5756f3f7d668e9110e176441bfa"
+      "tx": "40a4d4f717c4347552d5a39874fb17a8437e26529cd2bdbb404093c245c54729",
+      "url": "https://stellar.expert/explorer/testnet/tx/40a4d4f717c4347552d5a39874fb17a8437e26529cd2bdbb404093c245c54729"
     },
     {
       "label": "Turn on protection",
-      "tx": "4f9ee0a98d9b6f25c87573308e0f62fe6c1f112068e6e3c6fe51c0e1dd624def",
-      "url": "https://stellar.expert/explorer/testnet/tx/4f9ee0a98d9b6f25c87573308e0f62fe6c1f112068e6e3c6fe51c0e1dd624def"
+      "tx": "9475a1f248d0989c993abbcbab59279d9dc23bba74e8877a9a747844f56b0152",
+      "url": "https://stellar.expert/explorer/testnet/tx/9475a1f248d0989c993abbcbab59279d9dc23bba74e8877a9a747844f56b0152"
     },
     {
-      "label": "rescue by public keeper Malaysia West",
-      "tx": "9ac36b22abdb6f2c200dc33a34f456ecdfc844de1e9acc22e1a23d799baef957",
-      "url": "https://stellar.expert/explorer/testnet/tx/9ac36b22abdb6f2c200dc33a34f456ecdfc844de1e9acc22e1a23d799baef957"
+      "label": "rescue by public keeper Italy North",
+      "tx": "3053fabd4cf61bd2e488d31b1d881d5feada46643b75f4267bb99d1b5e10a639",
+      "url": "https://stellar.expert/explorer/testnet/tx/3053fabd4cf61bd2e488d31b1d881d5feada46643b75f4267bb99d1b5e10a639"
     }
   ]
 }

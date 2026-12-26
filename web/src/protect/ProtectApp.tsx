@@ -8,8 +8,9 @@ import {
   keeperLabel,
   LIMITS,
   type Loan,
+  BETWEEN_TRANSACTIONS,
   type MigrateState,
-  planMigration,
+  planFromState,
   parseAmount,
   publicKeepers,
   type Settings,
@@ -339,12 +340,16 @@ function WalletLoanOffer({ s, session }: { s: ProtectState; session: ProtectSess
       </Panel>
     );
   }
-  if (s.signer?.kind !== "testkey" || s.walletLoan) return null;
+  if (!s.signer || s.walletLoan) return null;
+  const testKey = s.signer.kind === "testkey";
   return (
     <Panel title="Or try moving an existing loan" testid="test-wallet-loan">
       <p>
-        Most Blend loans today sit in a plain wallet, where nothing can rescue them. This opens one from your test key (5,000 XLM at HF 1.10) so you can try the move: 12 steps in 2
-        transactions, then a third that collects a few stroops of dust back to your wallet.
+        Most Blend loans today sit in a plain wallet, where nothing can rescue them. This opens one from your {testKey ? "test key" : `${s.signer.label} wallet`} on the demo pool (up to 5,000
+        testnet XLM; a PUSD trustline first if it has none) so you can try the move. It borrows to HF 1.10 at XLM $0.225, the lowest price the demos set, so another visitor's crash
+        cannot push it under the 1.01 floor while you move it. At $0.30 that is about HF 1.47, a move of one or two transactions plus one that collects a few stroops of dust back to your
+        wallet.
+        {testKey ? "" : ` ${s.signer.label} shows you each transaction to sign.`}
       </p>
       <button disabled={busy} onClick={() => void session.makeTestWalletLoan()} data-testid="make-test-wallet-loan">
         Make a test wallet loan
@@ -362,14 +367,16 @@ function MoveLoan({ s, session }: { s: ProtectState; session: ProtectSession }) 
   }, [needEstimate, busy, s.error, session]);
   if (!w) return null;
   let total: number | null = null;
-  let collect = false;
+  let kind: string | null = null;
   let planError: string | null = null;
-  try {
-    const plan = planMigration(w.book, s.moveN === 1 ? w.walletDebtHeld : 0n, w.market);
-    total = s.moveN - 1 + plan.length;
-    collect = plan[0]!.kind === "collect";
-  } catch (e) {
-    planError = e instanceof Error ? e.message : String(e);
+  if (w.problems.length === 0) {
+    try {
+      const plan = planFromState(w, s.moveN);
+      total = s.moveN - 1 + plan.length;
+      kind = plan[0]!.kind;
+    } catch (e) {
+      planError = e instanceof Error ? e.message : String(e);
+    }
   }
   const moved = s.loan && s.loan.debtPusd > 0n;
   return (
@@ -381,8 +388,12 @@ function MoveLoan({ s, session }: { s: ProtectState; session: ProtectSession }) 
         </p>
       )}
       <p>
-        The Parachute migrator moves it in a loop: your account supplies the XLM your wallet withdrew and borrows PUSD, and your wallet repays with it. Each transaction runs up to 8 of these steps,
-        and every step keeps both loans at HF 1.01 or above. If any step fails, the whole transaction does nothing. The last transaction is your wallet alone collecting the few stroops of collateral the move leaves, so no amount the account approves can change between the moment you sign and the ledger it lands in.
+        The Parachute migrator moves it in a loop: your account supplies the XLM your wallet withdrew and borrows PUSD, and your wallet repays with it. Each transaction runs up to 8 of these steps.
+        The plan leaves both loans at about HF 1.01 after each step, Blend refuses any step that would leave either under 1.00001, and the migrator refuses the transaction unless both end at
+        1.01 or above. If anything fails, the whole transaction does nothing. The last transaction is your wallet alone collecting the few stroops of collateral the move leaves, so no amount the account approves can change between the moment you sign and the ledger it lands in.
+      </p>
+      <p className="warn-line" data-testid="between-transactions">
+        {BETWEEN_TRANSACTIONS}
       </p>
       {w.problems.map((p) => (
         <p className="warn-line" key={p}>
@@ -397,7 +408,13 @@ function MoveLoan({ s, session }: { s: ProtectState; session: ProtectSession }) 
       )}
       <div className="row">
         <button className="primary" disabled={busy || w.problems.length > 0 || planError !== null || (s.moveN === 1 && !s.estimate && !s.error)} onClick={() => void session.moveNext()} data-testid="move-next">
-          {collect ? `Review: collect the dust (transaction ${s.moveN} of ${total ?? "?"})` : total === 1 ? "Review: move my loan" : `Review: transaction ${s.moveN} of ${total ?? "?"}`}
+          {kind === "collect"
+            ? `Review: collect the dust (transaction ${s.moveN} of ${total ?? "?"})`
+            : kind === "cancel-auction"
+              ? `Review: cancel Blend's liquidation auction (transaction ${s.moveN} of ${total ?? "?"})`
+              : total === 1
+                ? "Review: move my loan"
+                : `Review: transaction ${s.moveN} of ${total ?? "?"}`}
         </button>
         {s.moveN === 1 && (
           <button disabled={busy} onClick={() => session.skipTheMove()} data-testid="skip-move">

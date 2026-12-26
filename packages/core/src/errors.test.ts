@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { xdr } from "@stellar/stellar-sdk";
 import { isTransient, resultCode, retry, RpcFailure, SimFailed, TryAgainLater, TxFailed, TxNotFound } from "./chain.ts";
-import { contractCodes, describeError, ErrorNamer } from "./errors.ts";
+import { contractCodes, describeError, ErrorNamer, retryableTxFailure } from "./errors.ts";
 
 const quiet = { warn: () => {} };
 
@@ -107,4 +107,34 @@ test("the migrator's errors (601-607) are named, on both pools", () => {
     assert.match(describeError(new SimFailed(`migrate@CBBBBB: simulation failed\n${text}`, text, []), namer), new RegExp(`MigrateError::${name}`));
   }
   assert.equal(namer.name(mig2, 605).name, "MigrateError::TooManySteps");
+});
+
+test("a callee's error relayed by the migrator is named once, by the callee", () => {
+  const mig = "C" + "B".repeat(55);
+  const pool = "C" + "E".repeat(55);
+  const namer = new ErrorNamer({ contracts: { migrator: mig, pool }, users: {}, assets: {} } as never);
+  const line = (c: string) => `   [Diagnostic Event] contract:${c}, topics:[error, Error(Contract, #1205)], data:"escalating"`;
+  const text = `HostError: Error(Contract, #1205)\n\nEvent log (newest first):\n${line(mig)}\n${line(pool)}`;
+  const out = describeError(new SimFailed(`probe: simulation failed\n${text}`, text, []), namer);
+  assert.match(out, /PoolError::InvalidHf \(1205\)/);
+  assert.doesNotMatch(out, /unknown #1205/);
+});
+
+test("608 is named, and only ledger-dependent host refusals are retryable", () => {
+  const mig = "C" + "B".repeat(55);
+  const namer = new ErrorNamer({ contracts: { migrator: mig }, users: {}, assets: {} } as never);
+  assert.equal(namer.name(mig, 608).name, "MigrateError::NotWalletsAccount");
+  const ev = (topics: xdr.ScVal[], data: xdr.ScVal) =>
+    new xdr.DiagnosticEvent({
+      inSuccessfulContractCall: false,
+      event: new xdr.ContractEvent({ ext: xdr.ExtensionPoint.v0(), contractId: null, type: xdr.ContractEventType.diagnostic, body: xdr.ContractEventBody.v0(new xdr.ContractEventV0({ topics, data })) }),
+    });
+  const footprint = ev([xdr.ScVal.scvSymbol("error"), xdr.ScVal.scvError(xdr.ScError.sceStorage(xdr.ScErrorCode.scecExceededLimit))], xdr.ScVal.scvVec([xdr.ScVal.scvString("trying to access contract data key outside of the footprint")]));
+  const endHf = ev([xdr.ScVal.scvSymbol("error"), xdr.ScVal.scvError(xdr.ScError.sceContract(606))], xdr.ScVal.scvString("escalating error to panic"));
+  const tx = (msg: string, events: xdr.DiagnosticEvent[]) => new TxFailed(`migrate: tx 00 FAILED: ${msg}`, "00", events);
+  assert.equal(retryableTxFailure(tx("txFailed (invokeHostFunction: invokeHostFunctionTrapped)", [footprint])), true);
+  assert.equal(retryableTxFailure(tx("txFailed (invokeHostFunction: invokeHostFunctionResourceLimitExceeded)", [])), true);
+  assert.equal(retryableTxFailure(tx("txFailed (invokeHostFunction: invokeHostFunctionTrapped)", [endHf])), false, "a contract's refusal (606) repeats");
+  assert.equal(retryableTxFailure(tx("txFailed (invokeHostFunction: invokeHostFunctionTrapped)", [])), false, "no reason known: do not resend");
+  assert.equal(retryableTxFailure(new Error("outside of the footprint")), false, "only a failed transaction");
 });

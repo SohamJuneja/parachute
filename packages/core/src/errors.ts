@@ -40,7 +40,7 @@ const GUARD: Table = {
 const ORACLE: Table = { name: "OracleError", codes: { 401: "NonPositivePrice", 402: "LockHeld", 403: "NotHolder", 404: "BadTtl", 405: "HoldExhausted", 406: "UnknownAsset" } };
 const MIGRATOR: Table = {
   name: "MigrateError",
-  codes: { 601: "NotOwner", 602: "BadAmount", 603: "WalletNotEmpty", 604: "BalanceChanged", 605: "TooManySteps", 606: "EndHfTooLow", 607: "SameAddress" },
+  codes: { 601: "NotOwner", 602: "BadAmount", 603: "WalletNotEmpty", 604: "BalanceChanged", 605: "TooManySteps", 606: "EndHfTooLow", 607: "SameAddress", 608: "NotWalletsAccount" },
 };
 const COMET: Table = { name: "CometError", codes: { 501: "BadAmount", 502: "InsufficientBalance" } };
 const POOL: Table = {
@@ -125,6 +125,14 @@ export class ErrorNamer {
   }
 }
 
+/** A contract that passes a callee's error up (the migrator relaying Blend's
+ *  InvalidHf) shows the same code in its own frame, where its table has no name
+ *  for it: keep only the frame that names it. */
+function relayedDropped(list: NamedError[]): NamedError[] {
+  const known = new Set(list.filter((e) => !/unknown #|^#/.test(e.name.split("::").at(-1)!)).map((e) => e.code));
+  return list.filter((e) => !(known.has(e.code) && /unknown #|^#/.test(e.name.split("::").at(-1)!)));
+}
+
 function dedupe(list: NamedError[]): NamedError[] {
   const seen = new Set<string>();
   return list.filter((e) => {
@@ -187,10 +195,27 @@ function hostErrorLine(text: string): string | undefined {
  * - other Errors: the message, then its cause
  * - anything else thrown: JSON
  */
+/**
+ * Host refusals that depend on the ledger a transaction lands in, not on what
+ * it asks for: a footprint or instruction count that held in simulation but
+ * not one ledger later, a refundable fee short by a rent change, a sequence or
+ * time bound that moved. Worth planning again and resending. Anything a
+ * contract refused by code (a migrator EndHfTooLow 606, Blend's
+ * AuctionInProgress 1212) is not: it would fail the same way again.
+ */
+const TRANSIENT = /outside of the footprint|exceeds amount specified|ResourceLimitExceeded|InsufficientRefundableFee|txBadSeq|txTooLate|TRY_AGAIN_LATER/;
+
+/** A failed transaction that may succeed if planned again from fresh state and resent (see TRANSIENT). */
+export function retryableTxFailure(e: unknown): boolean {
+  if (!(e instanceof TxFailed)) return false;
+  if (contractCodes(e).length) return false;
+  return TRANSIENT.test(`${e.message} ${hostMessages(e.events).join(" ")}`);
+}
+
 export function describeError(e: unknown, namer?: ErrorNamer): string {
   if (e instanceof SimFailed || e instanceof TxFailed) {
     const head = e.message.split("\n")[0]!;
-    const named = namer ? dedupe([...namer.fromEvents(e.events), ...(e instanceof SimFailed ? namer.fromText(e.text) : [])]) : [];
+    const named = namer ? relayedDropped(dedupe([...namer.fromEvents(e.events), ...(e instanceof SimFailed ? namer.fromText(e.text) : [])])) : [];
     const codes = named.length ? fmtErrors(named) : contractCodes(e).map((c) => `Error(Contract, #${c})`).join("; ");
     const host = hostMessages(e.events);
     const hostLine = e instanceof SimFailed ? hostErrorLine(e.text) : undefined;

@@ -3,8 +3,8 @@
 //
 //   npm run build -w web && npm run e2e:migrate -w web
 //
-// test key -> "Make a test wallet loan" (5,000 XLM at HF 1.10 from the key
-// itself) -> deploy account -> the plan and fee estimate shown before signing
+// test key -> "Make a test wallet loan" (5,000 XLM, HF 1.10 at XLM $0.225, from
+// the key itself) -> deploy account -> the plan and fee estimate shown before signing
 // -> each migrate transaction, planned from fresh chain state, read back and
 // signed -> reserve -> set protection -> crash drill (a rescue must land on the
 // moved loan and show in the history). The wallet must end with no debt and no
@@ -83,13 +83,14 @@ async function setInput(testid, value) {
 /** Clicks an action, checks the readback, signs, waits for it to land. */
 async function signed(name, testid, expect = []) {
   const s0 = Date.now();
-  await page.click(`[data-testid="${testid}"]`);
+  if (testid) await page.click(`[data-testid="${testid}"]`); // null: the page opened the readback by itself
   await until(`${name}: readback`, () => !!document.querySelector('[data-testid="readback"]'));
   const readback = await page.$eval('[data-testid="readback"]', (el) => el.innerText);
   for (const e of expect) if (!readback.includes(e)) throw new Error(`${name}: readback lacks "${e}":\n${readback}`);
   const n = (await page.$$('[data-testid="log"] li a.txlink')).length;
   await page.click('[data-testid="sign"]');
-  await until(`${name}: landed`, (k) => !document.querySelector('[data-testid="readback"]') && document.querySelectorAll('[data-testid="log"] li a.txlink').length > k, STEP_TIMEOUT, n);
+  // The tx's log line is pushed after its readback closed; the page may open the next readback right after (the test loan after its trustline).
+  await until(`${name}: landed`, (k) => document.querySelectorAll('[data-testid="log"] li a.txlink').length > k, STEP_TIMEOUT, n);
   await until(`${name}: settled`, () => document.body.dataset.busy === "false", STEP_TIMEOUT);
   // The signed transaction's own line ("<title>: done."), not a follow-up such as friendbot funding the new account.
   const last = await page.$$eval(
@@ -141,7 +142,9 @@ try {
   console.log(`[${secs()}] signer: ${await text("signer")}`);
 
   // ---------- a plain wallet loan, the kind most Blend users have ----------
-  await signed("make a test wallet loan", "make-test-wallet-loan", ["Open a test loan from your wallet", "submit", "supply collateral", "borrow"]);
+  // a fresh key has no PUSD trustline: the page reads that back first, then the loan by itself
+  await signed("add a PUSD trustline", "make-test-wallet-loan", ["trustline"]);
+  await signed("make a test wallet loan", null, ["Open a test loan from your wallet", "submit", "supply collateral", "borrow"]);
   await until("the wallet loan is found", () => !!document.querySelector('[data-testid="wallet-loan-found"]'));
   report.walletLoan = await text("wallet-loan");
   console.log(`[${secs()}] ${report.walletLoan}`);
@@ -153,6 +156,8 @@ try {
   console.log(`[${secs()}] estimate: ${report.estimate}`);
   const planned = Number(/^(\d+) transaction/.exec(report.estimate)?.[1] ?? "0");
   if (planned < 1) throw new Error(`no transaction count in the estimate: ${report.estimate}`);
+  report.betweenTransactions = await text("between-transactions");
+  if (!/neither half is protected/.test(report.betweenTransactions)) throw new Error(`no warning about the gap between transactions: ${report.betweenTransactions}`);
 
   // ---------- each transaction, planned from chain state just before it ----------
   report.moves = [];

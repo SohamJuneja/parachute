@@ -23,7 +23,7 @@
 import { Address, Asset, type Keypair, Operation, type rpc, scValToNative, type Transaction, xdr } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
 import { mulCeil, mulFloor, SCALAR_12, SCALAR_7 } from "./auction.ts";
-import { type Chain, contractExists, contractIdFor, fmt7, REQ, request, S7, type Sent, sha256, sv, txLink, view } from "./chain.ts";
+import { type Chain, contractExists, contractIdFor, fmt7, type InvokeOpts, type ReadWriteRule, REQ, request, S7, type Sent, sha256, sv, txLink, view } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { describeError, ErrorNamer } from "./errors.ts";
 import { HF_NO_DEBT } from "./market.ts";
@@ -105,9 +105,16 @@ export type Plan = {
   /** what the action does, in plain words, shown before the readback of the transaction itself */
   summary: string[];
   build:
-    | { kind: "soroban"; op: xdr.Operation; owners?: Record<string, string>; cpuMarginPct?: number }
+    | { kind: "soroban"; op: xdr.Operation; owners?: Record<string, string>; cpuMarginPct?: number; readWrite?: ReadWriteRule[] }
     | { kind: "classic"; ops: xdr.Operation[] };
 };
+
+/** The prepareOp options a Soroban plan asks for. */
+export const planOpts = (b: { owners?: Record<string, string>; cpuMarginPct?: number; readWrite?: ReadWriteRule[] }): InvokeOpts => ({
+  owners: b.owners,
+  cpuMarginPct: b.cpuMarginPct,
+  readWrite: b.readWrite,
+});
 
 export function deployPlan(st: Deployment, owner: string, index: number): Plan {
   const delegate = st.contracts.rescue_delegate!;
@@ -289,7 +296,7 @@ export function readback(tx: Transaction, st: Deployment, names: Names): Readbac
       return `Parachute guard.register ${name(acct)}: trigger ${fmtHf(BigInt(trigger))}, target ${fmtHf(BigInt(target))}, cap ${fmtAmount(BigInt(cap))} PUSD`;
     }
     if (fn === "migrate" && contract === st.contracts.migrator) {
-      const [wallet, acct, , own, steps, last, minHf] = args as [string, string, string, bigint, { withdraw: bigint; borrow: bigint }[], bigint | null | undefined, bigint];
+      const [wallet, acct, , , own, steps, last, minHf] = args as [string, string, unknown, string, bigint, { withdraw: bigint; borrow: bigint }[], bigint | null | undefined, bigint];
       const n = Array.isArray(steps) ? steps.length : 0;
       const borrowed = (Array.isArray(steps) ? steps : []).reduce((s, x) => s + BigInt(x.borrow), 0n);
       const what = last === null || last === undefined ? "all of it: the wallet ends with no debt and no collateral here" : `one chunk, last withdrawal ${fmtAmount(BigInt(last), 7)} XLM; both loans must end at HF ${fmtHf(BigInt(minHf) > 10_100_000n ? BigInt(minHf) : 10_100_000n)} or more (one that owes nothing passes)`;

@@ -17,6 +17,12 @@ import {
   estimateMigration,
   type MigrateEstimate,
   type MigrateState,
+  type MigrateTx,
+  moveOutcome,
+  retryableTxFailure,
+  TxFailed,
+  view,
+  sv,
   nextMigrateTx,
   readMigrateState,
   reservePlan,
@@ -24,12 +30,14 @@ import {
   walletLoanPlan,
   ErrorNamer,
   findProtectAccounts,
+  fmtAmount,
   fundPlan,
   type Loan,
   makeChain,
   mergeDeployment,
   namesFor,
   openPlan,
+  planOpts,
   pausePlan,
   type Plan,
   prepareClassic,
@@ -60,7 +68,8 @@ export const EXPLORER = "https://stellar.expert/explorer/testnet";
 export type Stage = "connect" | "deploy" | "fund" | "open" | "migrate" | "reserve" | "protect" | "dashboard";
 export type LogKind = "tx" | "info" | "warn" | "error";
 export type LogEntry = { id: number; at: number; kind: LogKind; text: string; hash?: string };
-export type Pending = { plan: Plan; tx: Transaction; rb: Readback; preparedAt: number };
+/** `move`: for a migrate transaction, the chain state it was planned on, to tell what happened when its result is unknown. */
+export type Pending = { plan: Plan; tx: Transaction; rb: Readback; preparedAt: number; move?: { state: MigrateState; tx: MigrateTx } };
 
 export type ProtectState = {
   signer: { kind: Signer["kind"]; address: string; label: string } | null;
@@ -331,25 +340,45 @@ export class ProtectSession {
         return;
       }
       this.set({ walletLoan: r.state, moving: true });
-      await this.prepare(r.plan);
+      await this.prepare(r.plan, { state: r.state, tx: r.tx });
     });
   }
 
-  /** Test key only: open a plain loan from the test key itself (trustline first), so there is a wallet loan to move. */
+  /**
+   * A plain loan from the signer's own wallet on the demo pool, so there is a
+   * wallet loan to move: with a test key or a real wallet (Varial and the
+   * others sign it like any other transaction). Adds the PUSD trustline first
+   * when the wallet has none, then reads back the supply-and-borrow.
+   */
   makeTestWalletLoan(): Promise<void> {
-    return this.guarded("Opening a test loan from your test key...", async () => {
-      await this.freshPrices();
-      const owner = this.owner();
-      // changeTrust on an existing trustline only sets its limit again, so it is safe to send every time.
-      const tl = trustlinePlan(st).build;
-      if (tl.kind === "classic") {
-        const sent = await sendAndPoll(this.chain, await this.signer!.signTx(await prepareClassic(this.chain, owner, tl.ops)), "trustline");
-        this.push("tx", "Added a PUSD trustline to your test key.", sent.hash);
-      }
-      const market = await readMarketView(this.chain, st);
-      const borrow = borrowFor(TEST_LOAN_XLM, TEST_LOAN_HF, market) + S7; // one more PUSD so the HF lands just under 1.10
-      await this.prepare(walletLoanPlan(st, owner, TEST_LOAN_XLM, borrow, TEST_LOAN_HF));
+    return this.guarded("Preparing a test loan from your wallet...", async () => {
+      if (await this.hasPusdTrustline()) return this.prepareTestLoan();
+      this.testLoanNext = true;
+      this.push("info", "Your wallet has no PUSD trustline yet: add it first (it locks 0.5 XLM), then the test loan is read back for you to sign.");
+      await this.prepare(trustlinePlan(st));
     });
+  }
+  private testLoanNext = false;
+  /** The PUSD SAC answers balance() only for an account with a trustline. */
+  private hasPusdTrustline(): Promise<boolean> {
+    return view(this.chain, st.assets.pusd!.sac, "balance", [sv.addr(this.owner())]).then(
+      () => true,
+      () => false,
+    );
+  }
+  private async prepareTestLoan(): Promise<void> {
+    await this.freshPrices();
+    const owner = this.owner();
+    const xlm = BigInt(await view<bigint>(this.chain, st.assets.xlm!.sac, "balance", [sv.addr(owner)]));
+    // keep 100 XLM for fees, reserves and the account deploy
+    const collateral = xlm - TEST_LOAN_KEEP < TEST_LOAN_XLM ? ((xlm - TEST_LOAN_KEEP) / S7) * S7 : TEST_LOAN_XLM;
+    if (collateral < 100n * S7) throw new Error(`Your wallet holds ${fmtAmount(xlm)} XLM: fund it with friendbot first (10,000 testnet XLM).`);
+    const market = await readMarketView(this.chain, st);
+    // HF 1.10 at the lower of today's price and the demos' low, so another
+    // tab's crash cannot push the loan under the 1.01 floor mid-move
+    const sizedAt = market.xlmPrice < DEMO_LOW_XLM ? market.xlmPrice : DEMO_LOW_XLM;
+    const borrow = borrowFor(collateral, TEST_LOAN_HF, { ...market, xlmPrice: sizedAt }) + S7; // one more PUSD so the HF lands just under 1.10 there
+    await this.prepare(walletLoanPlan(st, owner, collateral, borrow, (TEST_LOAN_HF * market.xlmPrice) / sizedAt));
   }
 
   /** Go to protection without a reserve (rescues need one, so the settings step warns). */
@@ -374,21 +403,22 @@ export class ProtectSession {
     return this.guarded("Preparing the transaction...", () => this.prepare(plan));
   }
 
-  private async prepare(plan: Plan): Promise<void> {
+  private async prepare(plan: Plan, move?: Pending["move"]): Promise<void> {
     {
       if (plan.id === "open") await this.freshPrices();
       const tx =
         plan.build.kind === "soroban"
-          ? await prepareOp(this.chain, this.owner(), plan.build.op, plan.title, { owners: plan.build.owners, cpuMarginPct: plan.build.cpuMarginPct })
+          ? await prepareOp(this.chain, this.owner(), plan.build.op, plan.title, planOpts(plan.build))
           : await prepareClassic(this.chain, this.owner(), plan.build.ops);
       const names = namesFor(st, { [this.owner()]: `your ${this.state.signer!.kind === "testkey" ? "test key" : "wallet"} (${short(this.owner())})` });
       const acct = this.state.account ?? (plan.id === "deploy" ? protectAccountId(this.chain, this.owner(), this.state.slot) : null);
       if (acct) names[acct] = `your Parachute account (${short(acct)})`;
-      this.set({ pending: { plan, tx, rb: readback(tx, st, names), preparedAt: Date.now() } });
+      this.set({ pending: { plan, tx, rb: readback(tx, st, names), preparedAt: Date.now(), move } });
     }
   }
 
   cancel(): void {
+    this.testLoanNext = false;
     this.set({ pending: null });
   }
 
@@ -407,11 +437,9 @@ export class ProtectSession {
       try {
         sent = await sendAndPoll(this.chain, signed, p.plan.title);
       } catch (e) {
-        if (!p.plan.id.startsWith("migrate-")) throw e;
-        // A busy pool can change between simulation and the ledger. The whole transaction reverts,
-        // so the next review plans it again from fresh chain state.
+        if (!p.move) throw e;
         this.set({ pending: null });
-        throw new Error(`${this.describe(e)} Nothing moved: the transaction reverted whole. Review it again to plan it from fresh chain state.`);
+        throw new Error(await this.moveFailure(e, p.move));
       }
       this.set({ pending: null });
       this.push("tx", `${p.plan.title}: done.`, sent.hash);
@@ -419,7 +447,39 @@ export class ProtectSession {
     });
   }
 
+  /**
+   * What to tell the visitor when a migrate transaction did not succeed. A
+   * TxFailed reverted whole, so nothing moved. Anything else (not confirmed in
+   * time, an RPC error) leaves the result unknown: read the chain and say
+   * what it shows.
+   */
+  private async moveFailure(e: unknown, move: NonNullable<Pending["move"]>): Promise<string> {
+    const why = this.describe(e);
+    if (e instanceof TxFailed) {
+      const again = retryableTxFailure(e)
+        ? "The pool changed between preparing it and the ledger it reached. Review it again: it is planned from fresh chain state."
+        : "Review it again to plan it from fresh chain state.";
+      return `${why}. It reverted whole: nothing moved. ${again}`;
+    }
+    try {
+      const now = await readMigrateState(this.chain, st, this.owner(), this.acct());
+      const o = moveOutcome(move.state, now, move.tx);
+      this.set({ walletLoan: now.book.wc > 0n || now.book.wd > 0n ? now : null });
+      if (o.landed) this.set({ moveN: this.state.moveN + 1 });
+      await this.refreshLoan();
+      return `${why}. ${o.text}`;
+    } catch (e2) {
+      return `${why}. The chain could not be read just now (${this.describe(e2)}), so it is not known whether it landed: check the explorer for your wallet before reviewing again.`;
+    }
+  }
+
   private async after(plan: Plan, ledger: number): Promise<void> {
+    if (plan.id === "trustline" && this.testLoanNext) {
+      this.testLoanNext = false;
+      this.set({ busy: "Preparing the test loan..." });
+      await this.refreshLoan();
+      return this.prepareTestLoan();
+    }
     if (plan.id === "deploy") {
       const id = protectAccountId(this.chain, this.owner(), this.state.slot);
       localStorage.setItem(startKey(id), String(ledger));
@@ -507,8 +567,12 @@ export class ProtectSession {
   }
 }
 
-/** The test wallet loan: 5,000 XLM at HF 1.10, so its move takes 12 steps in 2 transactions. */
+/** The test wallet loan: 5,000 XLM, HF 1.10 at XLM $0.225 (about 1.47 at $0.30). */
 const TEST_LOAN_XLM = 5_000n * S7;
+const TEST_LOAN_KEEP = 100n * S7;
 const TEST_LOAN_HF = 11_000_000n;
+/** The lowest XLM price the demo pool's runs set: npm run demo and drill:auction
+ *  hold $0.225 (scripts/demo.ts:229, scripts/drill-auction.ts:85). */
+const DEMO_LOW_XLM = 2_250_000n;
 
 export const short = (a: string): string => (a.length > 14 ? `${a.slice(0, 5)}...${a.slice(-4)}` : a);

@@ -384,7 +384,60 @@ export type InvokeOpts = {
    * 2026-12-26). The resource fee margin covers the extra instructions.
    */
   cpuMarginPct?: number;
+  /** contract data keys to declare read-write even where simulation only read them (withReadWrite) */
+  readWrite?: ReadWriteRule[];
 };
+
+/** Contract data keys of `contract` whose key is a vec starting with one of `symbols` (a #[contracttype] enum variant). */
+export type ReadWriteRule = { contract: string; symbols: string[] };
+/**
+ * What one key moved to read-write adds: testnet CONFIG_SETTING (2026-12-27)
+ * fee_write_ledger_entry 1,250 and fee_write1_kb 437 stroops, so about 1,470
+ * for a 512-byte entry; rounded up. Write fees are charged on the declared
+ * footprint, written or not.
+ */
+export const RW_FEE_PER_KEY = 4_000n;
+export const RW_BYTES_PER_KEY = 512;
+
+/**
+ * Moves read-only footprint keys that match `rules` to read-write, and adds
+ * their write bytes and fee. Why: simulation runs against the last closed
+ * ledger. If another transaction in that ledger already updated a Blend
+ * reserve's emission index (EmisData) or a user's emission entry (UserEmis),
+ * simulation sees no time to accrue and only reads the entry; in the next
+ * ledger the same call writes it, and the host refuses "trying to access
+ * contract data key outside of the footprint" (Blend TestnetV2, tx 5c76dd85,
+ * EmisData(6), 2026-12-26). Declaring it read-write costs a few thousand
+ * stroops and removes the race. Returns how many keys moved.
+ */
+export function withReadWrite(sim: rpc.Api.SimulateTransactionSuccessResponse, rules: ReadWriteRule[]): number {
+  if (!rules.length) return 0;
+  const data = sim.transactionData;
+  const ro = data.getReadOnly();
+  const rw = data.getReadWrite();
+  const keep: typeof ro = [];
+  const moved: typeof ro = [];
+  for (const k of ro) (readWriteMatch(k, rules) ? moved : keep).push(k);
+  if (!moved.length) return 0;
+  data.setFootprint(keep, [...rw, ...moved]);
+  const r = data.build().resources;
+  data.setResources(r.instructions, r.diskReadBytes, r.writeBytes + RW_BYTES_PER_KEY * moved.length);
+  const fee = BigInt(sim.minResourceFee) + RW_FEE_PER_KEY * BigInt(moved.length);
+  data.setResourceFee(fee.toString());
+  sim.minResourceFee = fee.toString();
+  return moved.length;
+}
+
+function readWriteMatch(k: xdr.LedgerKey, rules: ReadWriteRule[]): boolean {
+  if (k.type !== "contractData") return false;
+  const contract = Address.fromScAddress(k.contractData.contract).toString();
+  const rule = rules.find((r) => r.contract === contract);
+  if (!rule) return false;
+  const v = k.contractData.key;
+  if (v.type !== "scvVec" || !v.vec?.length) return false;
+  const head = v.vec[0]!;
+  return head.type === "scvSymbol" && rule.symbols.includes(head.sym.toString());
+}
 
 /** The simulation found archived entries and nobody was given to pay for their restore. */
 export class NeedsRestore extends Error {}
@@ -513,6 +566,7 @@ export async function prepareOp(c: Chain, source: string, op: xdr.Operation, lab
     finalSim = sim2;
   }
   if (opts.cpuMarginPct) withCpuMargin(finalSim, opts.cpuMarginPct);
+  if (opts.readWrite) withReadWrite(finalSim, opts.readWrite);
   return rpc.assembleTransaction(finalTx, withFeeMargin(finalSim)).build();
 }
 

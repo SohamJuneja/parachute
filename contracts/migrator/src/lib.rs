@@ -33,7 +33,7 @@
 
 use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contracttype, token::TokenClient, vec,
-    Address, Env, Map, Vec,
+    Address, BytesN, Env, Map, Vec,
 };
 
 // Blend v2.0.0 request types (pool/src/pool/actions.rs:23-34).
@@ -52,7 +52,8 @@ pub const FLOOR: i128 = 1_0100000;
 /// the network caps a transaction's events at 16,384 bytes
 /// (CONFIG_SETTING_CONTRACT_EVENTS_V0 txMaxContractEventsSizeBytes, testnet and
 /// mainnet). 9 steps measured 16,076 bytes on testnet; 8 leaves room for this
-/// contract's own event. tests/limits.rs pins it.
+/// contract's own event. tests/migrate.rs steps_per_call_stay_under_the_events_cap
+/// pins it.
 pub const MAX_STEPS: u32 = 8;
 
 /// Same TTL policy as the account and the guard (contracts/account/src/lib.rs).
@@ -143,6 +144,8 @@ pub enum MigrateError {
     EndHfTooLow = 606,
     /// wallet and account are the same address, or collateral is the debt asset
     SameAddress = 607,
+    /// `account` is not the contract the wallet deployed with `salt`
+    NotWalletsAccount = 608,
 }
 
 /// One per migrate call.
@@ -190,7 +193,8 @@ impl Migrator {
     }
 
     /// Moves the wallet's `collateral` position and debt-asset liability into
-    /// `account`, which the wallet must own.
+    /// `account`: the contract the wallet deployed with `salt`, which the
+    /// wallet must own.
     ///
     /// - `own_repay`: debt the wallet repays from its own balance first; the
     ///   account borrows the same amount back to the wallet at the end.
@@ -206,6 +210,7 @@ impl Migrator {
         env: Env,
         wallet: Address,
         account: Address,
+        salt: BytesN<32>,
         collateral: Address,
         own_repay: i128,
         steps: Vec<Step>,
@@ -227,6 +232,14 @@ impl Migrator {
         let debt = cfg.debt_asset.clone();
         if wallet == account || collateral == debt {
             return Err(MigrateError::SameAddress);
+        }
+        // The account must be the contract the wallet itself deployed with
+        // `salt` (createContract with the wallet as deployer; packages/core
+        // deployPlan). A look-alike contract whose owner() names the wallet
+        // could take the loan and let its maker withdraw; only the wallet can
+        // deploy at this address, so it is checked before any call to it.
+        if env.deployer().with_address(wallet.clone(), salt).deployed_address() != account {
+            return Err(MigrateError::NotWalletsAccount);
         }
         if AccountClient::new(&env, &account).owner() != wallet {
             return Err(MigrateError::NotOwner);

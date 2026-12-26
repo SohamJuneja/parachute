@@ -8,7 +8,10 @@
 //   1. under the shared oracle lock, XLM $0.30;
 //   2. the wallet supplies 10,000 XLM and borrows PUSD to HF 1.05, keeps 15% of
 //      it for the reserve and spends the rest (sent back to the issuer);
-//   3. deploys its Parachute account, prints the estimate, and moves the loan
+//   3. deploys its Parachute account; a second key deploys a look-alike (a real
+//      Parachute account owned by the wallet, at that key's address) and the
+//      drill checks in simulation that the migrator refuses it with
+//      NotWalletsAccount (608) but not the wallet's own; prints the estimate, and moves the loan
 //      with as many migrator transactions as the planner needs (4 at HF 1.05,
 //      then one wallet-only transaction that collects the dust the closing one
 //      leaves, packages/core/src/migrate.ts), each planned from chain state
@@ -27,7 +30,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Asset, Keypair, Operation, type Transaction } from "@stellar/stellar-sdk";
+import { Address, Asset, Keypair, Operation, type Transaction, xdr } from "@stellar/stellar-sdk";
 import * as core from "../packages/core/src/index.ts";
 import { poolViews } from "../packages/core/src/keeper-run.ts";
 import { chain, explain, loadState, log, REQ, request, ROOT, S7, sv, txLink } from "./lib/net.ts";
@@ -76,7 +79,7 @@ async function main(): Promise<void> {
   };
   const sendPlan = async (p: core.Plan) => {
     const b = p.build;
-    const tx = b.kind === "soroban" ? await core.prepareOp(chain, me, b.op, p.title, { owners: b.owners, cpuMarginPct: b.cpuMarginPct }) : await core.prepareClassic(chain, me, b.ops);
+    const tx = b.kind === "soroban" ? await core.prepareOp(chain, me, b.op, p.title, core.planOpts(b)) : await core.prepareClassic(chain, me, b.ops);
     return send(p.title, tx);
   };
 
@@ -117,6 +120,7 @@ async function main(): Promise<void> {
     const acct = core.protectAccountId(chain, me, 0);
     await sendPlan(core.deployPlan(st, me, 0));
     result.account = acct;
+    result.lookAlike = await lookAlikeProbe(st, me, acct, sent);
     const s1 = await core.readMigrateState(chain, st, me, acct);
     const est = await core.estimateMigration(chain, st, s1);
     log(`estimate: ${est.text}`);
@@ -129,18 +133,36 @@ async function main(): Promise<void> {
       if (lock) await lock.renew();
       const next = await core.nextMigrateTx(chain, st, me, acct, n);
       if (!next) break;
-      const what = next.tx.kind === "collect" ? "the wallet collects its dust (no migrator call)" : next.tx.end.wd === 0n ? "closes the wallet's loan" : "a chunk";
+      const what =
+        next.tx.kind === "collect"
+          ? "the wallet collects its dust (no migrator call)"
+          : next.tx.kind === "cancel-auction"
+            ? `cancels Blend's liquidation auction on the ${next.tx.auctionOf}`
+            : next.tx.end.wd === 0n
+              ? "closes the wallet's loan"
+              : "a chunk";
       log(`${next.plan.title}: ${next.tx.steps.length} steps, ${what} (wallet HF ${next.state.book.wd === 0n ? "no debt" : core.fmt7(next.state.walletHf)})`);
       let r: Awaited<ReturnType<typeof sendPlan>>;
       try {
         r = await sendPlan(next.plan);
       } catch (e) {
-        // A busy pool can change between simulation and the ledger (seen on TestnetV2: another user's
-        // submit made this one write the reserve's EmisData, which simulation had only read). The
-        // transaction reverts whole, so plan it again from fresh state and resend.
         const msg = explain(e);
-        if (!/txFailed/.test(msg) || ++failures > 3) throw e;
-        log(`    failed and reverted whole (${msg.slice(0, 160)}); planning it again from chain state`);
+        if (e instanceof core.TxNotFound || e instanceof core.RpcFailure) {
+          // the result is unknown: read the chain and go on from what it shows
+          const o = core.moveOutcome(next.state, await core.readMigrateState(chain, st, me, acct), next.tx);
+          log(`    no result (${msg.slice(0, 120)}). ${o.text}`);
+          retries.push({ n, error: msg, unknown: true, landed: o.landed });
+          if (o.landed || ++failures <= 3) {
+            if (!o.landed) n--;
+            continue;
+          }
+          throw e;
+        }
+        // Resend only what the ledger can change (core retryableTxFailure: a footprint or instruction
+        // count that held in simulation, a sequence or time bound); a contract's refusal by code
+        // (migrator EndHfTooLow 606, Blend AuctionInProgress 1212) would fail again.
+        if (!core.retryableTxFailure(e) || ++failures > 3) throw e;
+        log(`    failed and reverted whole, nothing moved (${msg.slice(0, 160)}); planning it again from chain state`);
         retries.push({ n, error: msg });
         n--;
         continue;
@@ -148,7 +170,7 @@ async function main(): Promise<void> {
       fees += BigInt(r.feeCharged);
       const [hw, ha] = await Promise.all([next.tx.end.wd === 0n ? Promise.resolve(null) : health(me), health(acct)]);
       log(`    after: wallet HF ${hw === null ? "no debt" : core.fmt7(BigInt(hw))}, account HF ${core.fmt7(BigInt(ha))}, fee ${core.fmt7(BigInt(r.feeCharged))} XLM`);
-      moves.push({ tx: r.hash, steps: next.tx.steps.length, kind: next.tx.kind === "collect" ? "collect" : next.tx.end.wd === 0n ? "closing" : "chunk", walletHf: hw === null ? "no debt" : core.fmt7(BigInt(hw)), accountHf: core.fmt7(BigInt(ha)), fee: core.fmt7(BigInt(r.feeCharged)) });
+      moves.push({ tx: r.hash, steps: next.tx.steps.length, kind: next.tx.kind !== "migrate" ? next.tx.kind : next.tx.end.wd === 0n ? "closing" : "chunk", walletHf: hw === null ? "no debt" : core.fmt7(BigInt(hw)), accountHf: core.fmt7(BigInt(ha)), fee: core.fmt7(BigInt(r.feeCharged)) });
     }
     const s2 = await core.readMigrateState(chain, st, me, acct);
     if (s2.book.wc !== 0n || s2.book.wd !== 0n) throw new Error("the wallet still has a loan after the move");
@@ -212,6 +234,50 @@ async function main(): Promise<void> {
     result.links = links.map(([label, hash]) => ({ label, tx: hash, url: txLink(hash) }));
     if (out) writeFileSync(out, JSON.stringify(result, null, 2) + "\n");
   }
+}
+
+// The phishing case: someone else deploys a genuine Parachute account whose
+// owner is this wallet (so owner() passes) and gets the wallet to move its loan
+// there. The migrator must refuse it by address, NotWalletsAccount (608), before
+// calling it. Recording-mode simulation only, with an empty step list (the check
+// runs before the steps are read); the real account and salt are simulated too,
+// and must get past that check.
+async function lookAlikeProbe(st: core.Deployment, me: string, acct: string, sent: (l: string, h?: string) => void): Promise<Record<string, unknown>> {
+  const attacker = Keypair.random();
+  await chain.server.fundAddress(attacker.publicKey());
+  const salt = core.protectSalt(0);
+  const deploy = Operation.createCustomContract({
+    address: new Address(attacker.publicKey()),
+    wasmHash: Buffer.from(st.wasm.account!, "hex"),
+    salt: Buffer.from(salt),
+    constructorArgs: [sv.addr(me), sv.addr(attacker.publicKey())],
+  });
+  const tx = await core.prepareOp(chain, attacker.publicKey(), deploy, "look-alike account");
+  tx.sign(attacker);
+  const r = await core.sendAndPoll(chain, tx, "look-alike account");
+  sent("probe: another key deploys a Parachute account owned by the wallet", r.hash);
+  const fake = core.protectAccountId(chain, attacker.publicKey(), 0);
+  const owner = await core.view<string>(chain, fake, "owner", []);
+  if (owner !== me) throw new Error(`look-alike ${fake}: owner() is ${owner}, expected the wallet`);
+  const attempt = async (account: string): Promise<string> => {
+    const op = Operation.invokeContractFunction({
+      contract: st.contracts.migrator!,
+      function: "migrate",
+      args: [sv.addr(me), sv.addr(account), sv.bytes(salt), sv.addr(st.assets.xlm!.sac), sv.i128(0n), sv.vec([]), xdr.ScVal.scvVoid(), sv.i128(core.MIGRATE_FLOOR)],
+    });
+    try {
+      await core.prepareOp(chain, me, op, "probe");
+      return "passed simulation";
+    } catch (e) {
+      return explain(e);
+    }
+  };
+  const [onFake, onReal] = await Promise.all([attempt(fake), attempt(acct)]);
+  log(`probe: look-alike ${fake} (owner() is the wallet): ${onFake.slice(0, 160)}`);
+  log(`probe: the wallet's own account, same call: ${onReal.slice(0, 160)}`);
+  if (!/NotWalletsAccount|#608\b/.test(onFake)) throw new Error(`the migrator did not refuse the look-alike account: ${onFake}`);
+  if (/NotWalletsAccount|#608\b/.test(onReal)) throw new Error(`the migrator refused the wallet's own account: ${onReal}`);
+  return { account: fake, deployer: attacker.publicKey(), owner, fake: onFake, real: onReal };
 }
 
 main().catch((e) => {
