@@ -110,18 +110,57 @@ export class ErrorNamer {
     return dedupe(out);
   }
 
-  /** From the diagnostic events of a failed transaction. */
+  /**
+   * From the diagnostic events of a failed transaction or simulation: the
+   * contract error that failed the call, named once, by the contract that
+   * raised it.
+   *
+   * Only `error` events count (first topic the symbol "error", second the
+   * Error); a contract's own events can carry an Error value as a topic too.
+   * They are in the order they happened, and the last one is the failure.
+   * Walking back from it, each frame that passed the failure up shows the same
+   * Error. For a refusal inside __check_auth that Error is the host's
+   * Error(Auth, InvalidAction), and the host's "failed account authentication
+   * with error" event names the contract error behind it in its data: from
+   * there on the walk follows that code. The walk stops at the first event
+   * with another Error: an error a contract recovered from (a try_ call that
+   * failed, and the caller went on), or an unrelated one, which did not fail
+   * the call. Of the events left, the earliest from a contract raised the code
+   * (the first, originating one). Empty when the failure carries no contract
+   * error (a host refusal such as an unauthorized call).
+   */
   fromEvents(events: xdr.DiagnosticEvent[]): NamedError[] {
-    const out: NamedError[] = [];
+    type Err = { contract: string | null; key: string; code?: number; dataCode?: number };
+    const keyOf = (v: xdr.ScVal): { key: string; code?: number } | null => {
+      if (v.type !== "scvError") return null;
+      const e = v.value;
+      if (e.type === "sceContract") return { key: `contract:${e.value}`, code: Number(e.value) };
+      const c = e.value as { name?: string; value?: number } | undefined;
+      return { key: `${e.type}:${c?.name ?? c?.value ?? "?"}` };
+    };
+    const errs: Err[] = [];
     for (const d of events) {
       const ev = d.event;
-      if (!ev.contractId || ev.body.type !== "v0") continue;
-      const contract = StrKey.encodeContract(Buffer.from(ev.contractId.toBytes()));
-      for (const t of ev.body.v0.topics) {
-        if (t.type === "scvError" && t.value.type === "sceContract") out.push(this.name(contract, t.value.value));
-      }
+      if (ev.body.type !== "v0") continue;
+      const [t0, t1] = ev.body.v0.topics;
+      if (!t0 || t0.type !== "scvSymbol" || t0.value.toString() !== "error" || !t1) continue;
+      const k = keyOf(t1);
+      if (!k) continue;
+      const data = ev.body.v0.data;
+      const items = data.type === "scvVec" ? (data.value ?? []) : [data];
+      const dataCode = items.map(keyOf).find((x) => x?.code !== undefined)?.code;
+      errs.push({ contract: ev.contractId ? StrKey.encodeContract(Buffer.from(ev.contractId.toBytes())) : null, key: k.key, code: k.code, dataCode });
     }
-    return dedupe(out);
+    let cur = errs.at(-1)?.key;
+    let origin: Err | undefined;
+    for (let i = errs.length - 1; i >= 0 && cur; i--) {
+      const e = errs[i]!;
+      if (e.key !== cur) break;
+      if (e.code !== undefined) {
+        if (e.contract) origin = e;
+      } else if (e.dataCode !== undefined) cur = `contract:${e.dataCode}`;
+    }
+    return origin ? [this.name(origin.contract!, origin.code!)] : [];
   }
 }
 

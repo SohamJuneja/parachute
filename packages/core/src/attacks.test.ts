@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { xdr } from "@stellar/stellar-sdk";
-import { ATTACKS, diagnose, eventsLine, type Expect, headlineFor, matches, type Outcome, primaryError, refText, refUrl, replayExpect, type TestRef } from "./attacks.ts";
+import { ATTACKS, diagnose, eventsLine, type Expect, headlineFor, matches, type Outcome, primaryError, refText, refUrl, replayExpect, type TestRef, UNVERIFIED } from "./attacks.ts";
 import { mergeDeployment, type StaticDeployment } from "./deployment.ts";
 import { ErrorNamer } from "./errors.ts";
 
@@ -119,7 +119,9 @@ test("when no event carries the delegate's error, the headline is an auth failur
   const ok = matches(o, WRONG_PARTIES, st.contracts.rescue_delegate);
   assert.equal(ok, false);
   const h = headlineFor(o, WRONG_PARTIES, ok);
-  assert.deepEqual(h.headline, { tag: "Refused", error: "auth failure" });
+  assert.deepEqual(h.headline, { tag: "Refused, reason not shown", error: "auth failure" });
+  assert.equal(h.headline.tag, UNVERIFIED);
+  assert.notEqual(h.headline.tag, headlineFor(refused({}), WRONG_PARTIES, true).headline.tag, "an unverified refusal has its own tag");
   assert.match(h.unshown!, /RescueError::WrongParties \(206\), is what the test proves/);
   // and with no events at all
   const bare = refused({ host: AUTH });

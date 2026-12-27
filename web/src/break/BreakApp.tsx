@@ -312,10 +312,16 @@ function Attack({ a, e, canRun, onRun }: { a: AttackInfo; e: Entry | undefined; 
           <p className="attempt">{a.attempt}</p>
           {r ? (
             <>
-              <p className="brk-why">
-                {r.why}
-                {r.unshown && <> {r.unshown}</>}
-              </p>
+              {/* The why sentence explains the expected refusal, so it is shown only when the chain showed that refusal. */}
+              {r.ok ? (
+                <p className="brk-why" data-testid={`why-${a.id}`}>
+                  {r.why}
+                </p>
+              ) : r.unshown ? (
+                <p className="brk-why" data-testid={`why-${a.id}`}>
+                  {r.unshown}
+                </p>
+              ) : null}
               <dl>
                 <dt>Simulated</dt>
                 <dd className="mono">{r.call}</dd>

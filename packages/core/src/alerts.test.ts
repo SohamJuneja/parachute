@@ -35,6 +35,8 @@ const B = cid(2);
 const NOT_REGISTERED = cid(3);
 const KEEPER = "GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD";
 const HOUR = 60 * 60_000;
+/** The rescue ledger's close; the fake Telegram dates its messages 4 s later. */
+const CLOSED_AT = "2027-01-15T08:00:00Z";
 
 type Call = { method: string; params: Record<string, unknown>; url: string };
 
@@ -99,7 +101,7 @@ const loan = (o: Partial<LoanStatus> = {}): LoanStatus => ({
 const rescue = (o: Partial<AlertRescue> = {}): AlertRescue => ({
   hash: "ab".repeat(32),
   ledger: 100,
-  closedAt: new Date(Date.now() - 4_000).toISOString().replace(/\.\d+Z$/, "Z"),
+  closedAt: CLOSED_AT,
   account: A,
   keeper: KEEPER,
   sent: 5_060_000_000n,
@@ -225,6 +227,7 @@ test("pollTelegram: replies go to the chat that asked, the offset moves past eac
 
 test("rescue alert: HF before and after, repaid, fee, keeper, tx link; one per account an hour; only to watchers", async () => {
   const { tg, source, bot, logs, now } = setup();
+  tg.now = () => Date.parse(CLOSED_AT) / 1000 + 4;
   bot.subs.chats["42"] = { accounts: [A], since: "" };
   bot.subs.chats["43"] = { accounts: [A, B], since: "" };
   source.events = [rescue(), rescue({ account: NOT_REGISTERED, hash: "cd".repeat(32) })];
@@ -245,7 +248,8 @@ test("rescue alert: HF before and after, repaid, fee, keeper, tx link; one per a
   const line = logs.find((l) => l.msg === "alert sent")!.f!;
   assert.equal(line.kind, "rescued");
   assert.equal(line.tx, "ab".repeat(32));
-  assert.ok(Number(line.delayS) >= 3 && Number(line.delayS) <= 6, `delayS ${line.delayS}`);
+  assert.equal(line.delayS, 4);
+  assert.equal(line.telegramDate, "2027-01-15T08:00:04.000Z");
 
   // A second rescue of A within the hour is held back; B's goes out.
   now.t += 10 * 60_000;

@@ -38,7 +38,8 @@ async function main(): Promise<void> {
     console.log(`   events:   ${r.events}`);
     if (r.unshown) console.log(`   note:     ${r.unshown}`);
     console.log(`   expected: ${core.expectText(r.expected)} ${r.expected.kind === "host" ? `naming the ${r.expectedFrom.role} as unauthorized` : `from the ${r.expectedFrom.role}`}  ${core.refText(r.ref)}${a.also ? `, ${a.also.map(core.refText).join(", ")}` : ""}`);
-    console.log(`   why:      ${r.why}`);
+    // The why sentence explains the expected refusal: printed only when the chain showed it.
+    if (r.ok) console.log(`   why:      ${r.why}`);
     if (a.next) console.log(`   next:     ${core.expectText(a.next.expect)} ${core.refText(a.next.ref)}: ${a.next.text}`);
   }
   console.log(`\n${list.length - bad} of ${list.length} refused with the expected error shown in the diagnostic events`);

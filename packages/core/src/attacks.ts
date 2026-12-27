@@ -319,12 +319,15 @@ export function matches(o: Outcome, e: Expect, from?: string): boolean {
 const AUTH_FAILURE = "Error(Auth, InvalidAction)";
 
 /** The headline and, when the events do not carry the expected reason, the note that the test proves it. */
+/** The tag of a refusal whose reason the chain did not show: not counted, and not shown as "Refused". */
+export const UNVERIFIED = "Refused, reason not shown";
+
 export function headlineFor(o: Outcome, e: Expect, ok: boolean): { headline: { tag: string; error: string }; unshown?: string } {
   if (!o.refused) return { headline: { tag: "NOT refused", error: o.raw } };
   if (ok) return { headline: { tag: "Refused", error: e.kind === "contract" ? `${e.name} (${e.code})` : e.text } };
   if (o.host === AUTH_FAILURE) {
     return {
-      headline: { tag: "Refused", error: "auth failure" },
+      headline: { tag: UNVERIFIED, error: "auth failure" },
       unshown: `The diagnostic events do not name the contract error behind it. The specific reason, ${expectText(e)}, is what the test proves.`,
     };
   }

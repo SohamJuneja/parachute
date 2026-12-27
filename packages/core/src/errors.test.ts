@@ -1,7 +1,7 @@
 // npm test: the error formatter and the transient-retry rules (no network).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { xdr } from "@stellar/stellar-sdk";
+import { Address, StrKey, xdr } from "@stellar/stellar-sdk";
 import { isTransient, resultCode, retry, RpcFailure, SimFailed, TryAgainLater, TxFailed, TxNotFound } from "./chain.ts";
 import { contractCodes, describeError, ErrorNamer, retryableTxFailure } from "./errors.ts";
 
@@ -137,4 +137,63 @@ test("608 is named, and only ledger-dependent host refusals are retryable", () =
   assert.equal(retryableTxFailure(tx("txFailed (invokeHostFunction: invokeHostFunctionTrapped)", [endHf])), false, "a contract's refusal (606) repeats");
   assert.equal(retryableTxFailure(tx("txFailed (invokeHostFunction: invokeHostFunctionTrapped)", [])), false, "no reason known: do not resend");
   assert.equal(retryableTxFailure(new Error("outside of the footprint")), false, "only a failed transaction");
+});
+
+/** A diagnostic event: 'error' events have the symbol "error" as their first topic. */
+const diag = (contract: string | null, topics: xdr.ScVal[], data: xdr.ScVal) =>
+  new xdr.DiagnosticEvent({
+    inSuccessfulContractCall: false,
+    event: new xdr.ContractEvent({
+      ext: xdr.ExtensionPoint.v0(),
+      contractId: contract ? (new Address(contract).toScAddress().value as never) : null,
+      type: xdr.ContractEventType.diagnostic,
+      body: xdr.ContractEventBody.v0(new xdr.ContractEventV0({ topics, data })),
+    }),
+  });
+const errTopics = (e: xdr.ScError) => [xdr.ScVal.scvSymbol("error"), xdr.ScVal.scvError(e)];
+const escalating = xdr.ScVal.scvString("escalating Ok(ScErrorType::Contract) frame-exit to Err");
+
+test("fromEvents names the error that failed the call, once, by the contract that raised it; a recovered error is not it", () => {
+  const guard = StrKey.encodeContract(Buffer.alloc(32, 1));
+  const pool = StrKey.encodeContract(Buffer.alloc(32, 2));
+  const namer = new ErrorNamer({ contracts: { guard, pool }, users: {}, assets: {} } as never);
+  const events = [
+    // The pool failed a call the guard made with try_ (InvalidHf 1205), and the guard went on: recovered.
+    diag(pool, errTopics(xdr.ScError.sceContract(1205)), escalating),
+    // A contract event of the guard's own with an Error value as a topic: not an error event.
+    diag(guard, [xdr.ScVal.scvSymbol("note"), xdr.ScVal.scvError(xdr.ScError.sceContract(999))], xdr.ScVal.scvVoid()),
+    // Then the guard refused: it raised HfAboveTrigger (302), and the host reports the failed call with it.
+    diag(guard, errTopics(xdr.ScError.sceContract(302)), escalating),
+    diag(null, errTopics(xdr.ScError.sceContract(302)), xdr.ScVal.scvVec([xdr.ScVal.scvString("contract call failed"), xdr.ScVal.scvSymbol("rescue"), xdr.ScVal.scvVec([])])),
+  ];
+  assert.deepEqual(namer.fromEvents(events), [{ contract: guard, role: "guard", code: 302, name: "GuardError::HfAboveTrigger" }]);
+  const out = describeError(new SimFailed("rescue: simulation failed", "", events), namer);
+  assert.match(out, /GuardError::HfAboveTrigger \(302\)/);
+  assert.doesNotMatch(out, /1205|InvalidHf|999/);
+
+  // The order matters, not the code: with the pool's error last, it is the failure.
+  assert.deepEqual(namer.fromEvents([events[2]!, events[0]!]).map((e) => e.code), [1205]);
+});
+
+test("fromEvents: a refusal in __check_auth is named by the contract that raised it, from the host's failed-authentication data", () => {
+  const delegate = StrKey.encodeContract(Buffer.alloc(32, 3));
+  const account = StrKey.encodeContract(Buffer.alloc(32, 4));
+  const namer = new ErrorNamer({ contracts: { rescue_delegate: delegate }, users: {}, assets: {} } as never);
+  const failedAuth = diag(
+    null,
+    errTopics(xdr.ScError.sceAuth(xdr.ScErrorCode.scecInvalidAction)),
+    xdr.ScVal.scvVec([xdr.ScVal.scvString("failed account authentication with error"), new Address(account).toScVal(), xdr.ScVal.scvError(xdr.ScError.sceContract(206))]),
+  );
+  const events = [
+    // A recovered error first, then the delegate's refusal (WrongParties 206), the account passing it up, and the host's auth failure.
+    diag(delegate, errTopics(xdr.ScError.sceContract(201)), escalating),
+    diag(delegate, errTopics(xdr.ScError.sceContract(206)), escalating),
+    diag(account, errTopics(xdr.ScError.sceContract(206)), xdr.ScVal.scvString("delegate_account_auth")),
+    failedAuth,
+  ];
+  assert.deepEqual(namer.fromEvents(events), [{ contract: delegate, role: "rescue_delegate", code: 206, name: "RescueError::WrongParties" }]);
+
+  // A host refusal with no contract error behind it, after a recovered one: nothing to name.
+  const unauthorized = diag(null, errTopics(xdr.ScError.sceAuth(xdr.ScErrorCode.scecInvalidAction)), xdr.ScVal.scvVec([xdr.ScVal.scvString("Unauthorized function call for address"), new Address(account).toScVal()]));
+  assert.deepEqual(namer.fromEvents([events[0]!, unauthorized]), []);
 });

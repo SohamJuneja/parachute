@@ -124,14 +124,16 @@ try {
       tag: el.querySelector(`[data-testid^="tag-"]`)?.textContent.trim() ?? "",
       got: el.querySelector(`[data-testid^="got-"]`)?.textContent.trim() ?? "",
       events: el.querySelector(`[data-testid^="events-"]`)?.textContent.trim() ?? "",
+      // the why sentence is shown only for a result that matched
+      why: el.querySelector(`[data-testid^="why-"]`)?.textContent.trim() ?? "",
       text: el.innerText,
     }));
     const ref = refs.find((x) => r.text.includes(x));
     // 6b: 202 must cite the stale-arm test, 201 the expired-arm test
     const refOk = id !== "6b" ? !!ref : (/202/.test(r.got) ? ref === refs[0] : ref === refs[1]);
-    const good = r.ok === "true" && r.tag === "Refused" && want.test(r.got) && events.test(r.events) && refOk;
+    const good = r.ok === "true" && r.tag === "Refused" && want.test(r.got) && events.test(r.events) && refOk && r.why.length > 0;
     console.log(`  ${good ? "ok  " : "MISS"} ${id.padEnd(3)} ${r.got}  (${ref ?? "no ref"})\n       ${r.events}`);
-    if (!good) fail(`attack ${id}: data-ok ${r.ok}, tag "${r.tag}", got "${r.got}", events "${r.events}", wanted ${want}, ${events} and ${refs}\n${r.text}`);
+    if (!good) fail(`attack ${id}: data-ok ${r.ok}, tag "${r.tag}", why "${r.why.slice(0, 60)}", got "${r.got}", events "${r.events}", wanted ${want}, ${events} and ${refs}\n${r.text}`);
     if (id !== "1") await page.click(`[data-testid="details-${id}"]`); // close it again; the screenshot keeps attack 1 open as the example
   }
   const tally = await page.$eval('[data-testid="tally"]', (el) => el.textContent.trim());
