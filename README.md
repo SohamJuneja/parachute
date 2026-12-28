@@ -50,6 +50,10 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 
 **Blend's auctions protect lenders. Parachute protects borrowers.**
 
+**$23.8M of open debt on Blend's live pool today, across 12 loans: that is what Parachute can protect.** On 2026-12-28 at 20:52 UTC, Blend's mainnet pool Fixed v2.1 held at least 12 open loans with $23.8M of debt, 99.6% of the pool's. None was under HF 1.10 and the lowest was 1.17 ([research/live-risk.md](research/live-risk.md)). Calm does not last: the same 7 days held 4 liquidation fills on 2 borrowers, the last two 12 hours before that snapshot, and Blend's mainnet pools have had 449 since May 2025 ([research/README.md](research/README.md)).
+
+These counts are a lower bound: Stellar RPC keeps about 7 days of events, so `npm run live-risk` (read-only, free RPC) cannot see a loan untouched since then.
+
 Every lending market has to close a loan before its collateral stops covering its debt, or the lenders lose money. On Blend, as on most lending markets, that is a liquidation: when a loan's health factor drops below 1.0, anyone can open an auction on it, and the auction offers its collateral at a discount that grows every ledger until a liquidator decides it is worth taking. The discount is what pays liquidators to step in, and it keeps the pool whole. For the borrower it is the cost: you lose the discount, and you are forced to sell at the bottom of the move.
 
 Take the February 2026 crash. On Blend's mainnet pools, 19 liquidation fills from that window that we could price lost borrowers **$25,562** to the auction discount. A Parachute rescue of the same debt at the default trigger would have charged **$601** in fees (25 bps), about 42 times less. Even at the 200 bps maximum fee it is $4,809.
@@ -194,6 +198,16 @@ Most Blend loans sit in a plain wallet, where nothing can rescue them. On [/prot
 - Only XLM collateral and the pool's debt asset move.
 
 **Drills** (2026-12-27). On the demo pool a 10,000 XLM loan at HF 1.05 moved in 4 transactions plus a dust collect, for 0.114 XLM in fees, and on Blend's own TestnetV2 pool a 2,000 XLM loan at HF 1.04 in 5 plus the dust collect, for 0.174 XLM, with no retries; in both, the migrator refused a look-alike account with NotWalletsAccount (608), and public keeper Italy North rescued the moved loan 11 seconds after the price drop or registration. Every transaction is linked in [research/migrate-drill/](research/migrate-drill/README.md).
+
+## Alerts
+
+Parachute can tell you on Telegram when something happens to a protected loan. After "Turn on protection", /protect shows a "Get alerts on Telegram" link to [@parachute_alerts_bot](https://t.me/parachute_alerts_bot), which opens the bot with your account filled in. Or send it `/watch <C... account>`; `/unwatch <account>` stops one, `/unwatch` alone stops all, and `/list` shows what the chat watches.
+
+You get an alert when a keeper rescues the loan, when its health factor is within 0.02 of your trigger, when the reserve is below what one rescue needs, and when protection has been paused for over 24 h. You get at most one alert of each kind per account an hour.
+
+Alerts are off-chain only: the bot reads the chain and never signs anything. It runs as [keeper/src/alerts-service.ts](keeper/src/alerts-service.ts) on the Italy North keeper VM. Subscriptions live in a root-only directory there (`/var/lib/parachute-alerts`, mode 0700). The bot token is set from a hidden prompt ([deploy/azure/set-alerts-secret.sh](deploy/azure/set-alerts-secret.sh)), never from a file in the repo.
+
+Drill (2026-12-28, testnet): `npm run drill:keeper -- --alerts-chat <id>` opened a loan, subscribed a chat and dropped the price. The public keeper Malaysia West rescued it 35 s later ([03cf1b1f](https://stellar.expert/explorer/testnet/tx/03cf1b1fdb10fe994cf7b4f84a80d83b50a21d84158b2ded569d90562f31ae96)), and Telegram took the alert 2 s after the rescue ledger closed.
 
 ## How to run
 
