@@ -31,6 +31,10 @@ const SCREENSHOT = process.env.E2E_SCREENSHOT ? fromCaller(process.env.E2E_SCREE
 // E2E_WIDTH runs the whole flow at that viewport width (390 for a phone) and fails on sideways overflow after any step.
 const WIDTH = process.env.E2E_WIDTH ? Number(process.env.E2E_WIDTH) : null;
 const STEP_TIMEOUT = 3 * 60_000;
+// A move transaction waits while another visitor's crash demo holds the shared
+// oracle (one hold is at most 120 ledgers, demo_oracle MAX_HOLD_LEDGERS, and
+// a queue of them can follow), then plans it again for a fresh readback.
+const LOCK_WAIT_TIMEOUT = 15 * 60_000;
 // The drill may wait for another visitor's oracle lock (up to about 200 s) and then runs about 8 transactions.
 const DRILL_TIMEOUT = 10 * 60_000;
 
@@ -48,7 +52,7 @@ const browser = await puppeteer.launch({
 });
 const t0 = Date.now();
 const secs = () => `${((Date.now() - t0) / 1000).toFixed(0)} s`;
-const report = { url: base, width: WIDTH ?? 1366, steps: [], log: [], consoleErrors: [], walletKit: null, history: [], overflow: [] };
+const report = { url: base, width: WIDTH ?? 1366, steps: [], log: [], consoleErrors: [], walletKit: null, history: [], overflow: [], replans: [] };
 let failed = false;
 
 const page = await browser.newPage();
@@ -84,13 +88,32 @@ async function setInput(testid, value) {
 async function signed(name, testid, expect = []) {
   const s0 = Date.now();
   if (testid) await page.click(`[data-testid="${testid}"]`); // null: the page opened the readback by itself
-  await until(`${name}: readback`, () => !!document.querySelector('[data-testid="readback"]'));
-  const readback = await page.$eval('[data-testid="readback"]', (el) => el.innerText);
+  // a move first waits out another visitor's crash demo, so its readback can take that long
+  await until(`${name}: readback`, () => !!document.querySelector('[data-testid="readback"]'), name.startsWith("move tx") ? LOCK_WAIT_TIMEOUT : STEP_TIMEOUT);
+  let readback = await page.$eval('[data-testid="readback"]', (el) => el.innerText);
   for (const e of expect) if (!readback.includes(e)) throw new Error(`${name}: readback lacks "${e}":\n${readback}`);
   const n = (await page.$$('[data-testid="log"] li a.txlink')).length;
-  await page.click('[data-testid="sign"]');
-  // The tx's log line is pushed after its readback closed; the page may open the next readback right after (the test loan after its trustline).
-  await until(`${name}: landed`, (k) => document.querySelectorAll('[data-testid="log"] li a.txlink').length > k, STEP_TIMEOUT, n);
+  const replanned = () => page.$$eval('[data-testid="log"] li .text', (els) => els.filter((e) => /planned it again from fresh chain state/i.test(e.textContent ?? "")).length);
+  for (let r0 = await replanned(), tries = 0; ; tries++) {
+    await page.click('[data-testid="sign"]');
+    await page.waitForFunction(() => document.body.dataset.busy === "true" || !document.querySelector('[data-testid="readback"]'), { timeout: 30_000 });
+    // The tx's log line is pushed after its readback closed; the page may open the next readback right after (the test loan after its trustline).
+    // A move may instead wait for a crash demo and open its readback again, planned from fresh state: read it back again and sign it.
+    await until(
+      `${name}: landed`,
+      ([k, r]) => document.querySelectorAll('[data-testid="log"] li a.txlink').length > k || [...document.querySelectorAll('[data-testid="log"] li .text')].filter((e) => /planned it again from fresh chain state/i.test(e.textContent ?? "")).length > r,
+      name.startsWith("move tx") ? LOCK_WAIT_TIMEOUT : STEP_TIMEOUT,
+      [n, r0],
+    );
+    if ((await page.$$('[data-testid="log"] li a.txlink')).length > n) break;
+    if (tries >= 3) throw new Error(`${name}: planned again ${tries + 1} times`);
+    r0 = await replanned();
+    await until(`${name}: readback again`, () => !!document.querySelector('[data-testid="readback"]'));
+    readback = await page.$eval('[data-testid="readback"]', (el) => el.innerText);
+    for (const e of expect) if (!readback.includes(e)) throw new Error(`${name}: new readback lacks "${e}":\n${readback}`);
+    report.replans.push({ step: name, at: secs() });
+    console.log(`[${secs()}] ${name}: waited for a crash demo, planned again: signing the new readback`);
+  }
   await until(`${name}: settled`, () => document.body.dataset.busy === "false", STEP_TIMEOUT);
   // The signed transaction's own line ("<title>: done."), not a follow-up such as friendbot funding the new account.
   const last = await page.$$eval(

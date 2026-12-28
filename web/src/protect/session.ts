@@ -25,7 +25,9 @@ import {
   TxFailed,
   view,
   sv,
+  lockStatus,
   nextMigrateTx,
+  waitForFreeOracle,
   readMigrateState,
   reservePlan,
   S7,
@@ -333,19 +335,45 @@ export class ProtectSession {
 
   /** The next migrate transaction, planned from chain state read now, then the usual readback and one signature. */
   moveNext(): Promise<void> {
-    return this.guarded("Planning the next transaction from chain state...", async () => {
-      await this.freshPrices();
-      const r = await nextMigrateTx(this.chain, st, this.owner(), this.acct(), this.state.moveN);
-      if (!r) {
-        const notice = accountAuctionNotice(await readMigrateState(this.chain, st, this.owner(), this.acct()));
-        if (notice) this.push("warn", notice);
-        this.set({ walletLoan: null });
-        await this.refreshLoan();
-        return;
-      }
-      this.set({ walletLoan: r.state, moving: true });
-      await this.prepare(r.plan, { state: r.state, tx: r.tx });
+    return this.guarded("Planning the next transaction from chain state...", () => this.planNextMove());
+  }
+  private async planNextMove(): Promise<void> {
+    await this.waitForCrashDemo();
+    this.set({ busy: "Planning the next transaction from chain state..." });
+    await this.freshPrices();
+    const r = await nextMigrateTx(this.chain, st, this.owner(), this.acct(), this.state.moveN);
+    if (!r) {
+      const notice = accountAuctionNotice(await readMigrateState(this.chain, st, this.owner(), this.acct()));
+      if (notice) this.push("warn", notice);
+      this.set({ walletLoan: null });
+      await this.refreshLoan();
+      return;
+    }
+    this.set({ walletLoan: r.state, moving: true });
+    await this.prepare(r.plan, { state: r.state, tx: r.tx });
+  }
+
+  /**
+   * Before a move transaction: while another run holds the shared oracle's
+   * lock (another visitor's crash demo), XLM can be down in any ledger, under
+   * the move's 1.01 floor, and the move would revert. Wait until that run puts
+   * the price back and releases (core waitForFreeOracle); this tab's own helper
+   * key does not count. Returns true when it waited: what was planned before
+   * is stale, plan again from fresh chain state.
+   */
+  private async waitForCrashDemo(): Promise<boolean> {
+    let told = false;
+    const waited = await waitForFreeOracle(this.chain, st, this.owner(), {
+      self: this.helperId() ? [this.helperId()!] : [],
+      onWait: (w) => {
+        const text = `Waiting for another visitor's crash demo, about ${w.secondsLeft} s.`;
+        if (!told) this.push("warn", `${text} It holds the shared oracle and may have XLM down, under your move's 1.01 floor. The move goes on from fresh chain state once that demo puts the price back.`);
+        told = true;
+        this.set({ busy: text });
+      },
     });
+    if (waited > 0) this.push("info", `The shared oracle is free again (waited ${Math.round(waited / 1000)} s).`);
+    return waited > 0;
   }
 
   /**
@@ -435,7 +463,19 @@ export class ProtectSession {
       return p.plan.id.startsWith("migrate-") ? this.moveNext() : this.propose(p.plan);
     }
     return this.guarded(`Waiting for your ${this.state.signer!.label} signature...`, async () => {
+      if (p.move && (await this.waitForCrashDemo())) {
+        this.set({ pending: null });
+        this.push("info", "That transaction was planned before the crash demo: planned it again from fresh chain state. Check the readback again and sign.");
+        return this.planNextMove();
+      }
+      this.set({ busy: `Waiting for your ${this.state.signer!.label} signature...` });
       const signed = await this.signer!.signTx(p.tx);
+      // a crash demo may have started while the wallet was open: then the signed transaction is not sent
+      if (p.move && (await this.waitForCrashDemo())) {
+        this.set({ pending: null });
+        this.push("info", "Did not send the transaction you signed: a crash demo started while you signed it. Planned it again from fresh chain state. Check the readback again and sign.");
+        return this.planNextMove();
+      }
       this.set({ busy: "Submitting and waiting for the ledger..." });
       let sent: Awaited<ReturnType<typeof sendAndPoll>>;
       try {
@@ -461,9 +501,13 @@ export class ProtectSession {
   private async moveFailure(e: unknown, move: NonNullable<Pending["move"]>, hash: string): Promise<string> {
     const why = this.describe(e);
     if (e instanceof TxFailed) {
-      const again = retryableTxFailure(e)
-        ? "The pool changed between preparing it and the ledger it reached. Review it again: it is planned from fresh chain state."
-        : "Review it again to plan it from fresh chain state.";
+      const held = await lockStatus(this.chain, st, this.owner()).catch(() => undefined);
+      const again =
+        held && held.holder !== this.helperId()
+          ? "Another visitor's crash demo took the shared oracle as it landed. Review it again: the page waits for that demo, then plans from fresh chain state."
+          : retryableTxFailure(e)
+            ? "The pool changed between preparing it and the ledger it reached. Review it again: it is planned from fresh chain state."
+            : "Review it again to plan it from fresh chain state.";
       return `${why}. It reverted whole: nothing moved. ${again}`;
     }
     try {
@@ -526,6 +570,16 @@ export class ProtectSession {
   reserve = (amount: bigint): Promise<void> => this.propose(reservePlan(st, this.owner(), this.acct(), amount));
 
   // ---------- helper key: prices and the crash drill (no wallet signature) ----------
+
+  /** This tab's helper key's address, if it has one (its lock is ours, not another visitor's). */
+  private helperId(): string | null {
+    try {
+      const saved = localStorage.getItem(HELPER_KEY);
+      return saved ? Keypair.fromSecret(saved).publicKey() : null;
+    } catch {
+      return null;
+    }
+  }
 
   private async helper(): Promise<Keypair> {
     let kp: Keypair | null = null;

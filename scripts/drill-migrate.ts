@@ -7,7 +7,11 @@
 // Demo pool (default):
 //   1. under the shared oracle lock, XLM $0.30;
 //   2. the wallet supplies 10,000 XLM and borrows PUSD to HF 1.05, keeps 15% of
-//      it for the reserve and spends the rest (sent back to the issuer);
+//      it for the reserve and spends the rest (sent back to the issuer), and
+//      the drill releases the lock: the move runs as on /protect, with no lock,
+//      and before each move transaction waits while another run holds one
+//      (core waitForFreeOracle: that run's crash demo may have XLM under the
+//      move's 1.01 floor), then plans from chain state read after it;
 //   3. deploys its Parachute account; a second key deploys a look-alike (a real
 //      Parachute account owned by the wallet, at that key's address) and the
 //      drill checks in simulation that the migrator refuses it with
@@ -18,7 +22,7 @@
 //      read just before it;
 //   4. puts the kept PUSD in the account as its reserve and registers with the
 //      guard (trigger 1.05, target 1.15, cap = the reserve);
-//   5. drops XLM so the moved loan is at about HF 1.02, releases the lock (while
+//   5. takes the lock again, drops XLM so the moved loan is at about HF 1.02, releases the lock (while
 //      a run holds it the public keepers leave due loans to that run,
 //      keeper-state.ts lockDeferral), and waits for the guard's rescue event
 //      with a keeper from deployments/public-keeper.json;
@@ -117,6 +121,10 @@ async function main(): Promise<void> {
     const s0 = await core.readMigrateState(chain, st, me, core.protectAccountId(chain, me, 0));
     log(`plain wallet loan: ${core.fmt7(s0.book.wc)} XLM, ${core.fmt7(s0.book.wd)} ${debtCode}, HF ${core.fmt7(s0.walletHf)}`);
     result.walletLoan = { collateral: core.fmt7(s0.book.wc), debt: core.fmt7(s0.book.wd), hf: core.fmt7(s0.walletHf) };
+    if (lock) {
+      await lock.release();
+      log("released the oracle lock: the move takes none, it waits out other runs' locks");
+    }
 
     // ---------- 2. account, estimate, move ----------
     const acct = core.protectAccountId(chain, me, 0);
@@ -130,9 +138,27 @@ async function main(): Promise<void> {
     const moves: Record<string, unknown>[] = [];
     let fees = 0n;
     const retries: Record<string, unknown>[] = [];
-    for (let n = 1, failures = 0, at = 0; n <= 12; n++) {
+    const lockWaits: Record<string, unknown>[] = [];
+    // before a move transaction on the demo pool: wait while another run holds the oracle lock
+    const waitForCrashDemo = async (n: number): Promise<boolean> => {
+      if (!lock) return false;
+      let told = false;
+      const waited = await core.waitForFreeOracle(chain, st, me, {
+        self: [me],
+        onWait: (w) => {
+          if (!told || w.secondsLeft % 30 === 0) log(`    waiting for another visitor's crash demo, about ${w.secondsLeft} s (${w.holder} holds the oracle lock)`);
+          told = true;
+        },
+      });
+      if (waited > 0) {
+        log(`    the oracle is free again after ${Math.round(waited / 1000)} s: planning from fresh chain state`);
+        lockWaits.push({ n, seconds: Math.round(waited / 1000) });
+      }
+      return waited > 0;
+    };
+    for (let n = 1, failures = 0, at = 0, lockRetries = 0; n <= 12; n++) {
       if (n !== at) [at, failures] = [n, 0];
-      if (lock) await lock.renew();
+      await waitForCrashDemo(n);
       const next = await core.nextMigrateTx(chain, st, me, acct, n);
       if (!next) break;
       const what =
@@ -149,6 +175,14 @@ async function main(): Promise<void> {
         r = await sendPlan(next.plan);
       } catch (e) {
         const msg = explain(e);
+        // another run took the lock between our check and the ledger: its price, not ours, failed the move
+        const held = lock && e instanceof core.TxFailed ? await core.lockStatus(chain, st, me).catch(() => undefined) : undefined;
+        if (held && held.holder !== me && ++lockRetries <= 5) {
+          log(`    failed and reverted whole, nothing moved (${msg.slice(0, 120)}); ${held.holder} took the oracle lock meanwhile`);
+          retries.push({ n, error: msg, lockHeldBy: held.holder });
+          n--;
+          continue;
+        }
         if (e instanceof core.TxNotFound || e instanceof core.RpcFailure) {
           // the result is unknown: read the chain and go on from what it shows
           const o = await core.moveOutcome(chain, lastHash, next.state, () => core.readMigrateState(chain, st, me, acct), next.tx);
@@ -181,6 +215,7 @@ async function main(): Promise<void> {
     log(`migrator balances: ${migBal.map((b) => core.fmt7(BigInt(b))).join(" XLM, ")} ${debtCode}`);
     result.moves = moves;
     result.retries = retries;
+    result.lockWaits = lockWaits;
     result.feesXlm = core.fmt7(fees);
     result.migratorBalances = migBal.map((b) => String(b));
 
@@ -193,7 +228,10 @@ async function main(): Promise<void> {
     // ---------- 4. the drop, and a public keeper ----------
     const from = (await chain.server.getLatestLedger()).sequence;
     if (lock) {
-      const price = (3_000_000n * 10_200_000n) / hfReg; // HF about 1.02
+      await lock.acquire();
+      log("took the oracle lock again for the drop");
+      await setXlm(3_000_000n);
+      const price = (3_000_000n * 10_200_000n) / BigInt(await health(acct)); // HF about 1.02
       await setXlm(price);
       dropped = true;
       log(`HF now ${core.fmt7(BigInt(await health(acct)))}`);

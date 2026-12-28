@@ -1,0 +1,179 @@
+{
+  "pool": "demo pool",
+  "at": "2026-12-28T19:38:26.929Z",
+  "wallet": "GCKSKTJIY2LNGWJNBWBSJXXLTZKFASRE62GSAC6AFE4VS5OOHGBWFQZQ",
+  "walletLoan": {
+    "collateral": "10000.0000000",
+    "debt": "2036.0000015",
+    "hf": "1.0498526"
+  },
+  "account": "CDRMTMLFBAGEIYZKP22VQJCM7K2R54NOJ47LQWGKGMSZ7ZPY6XTNRTPR",
+  "lookAlike": {
+    "account": "CCO64AGDX2FGZ7FZSAA7QTELGKR7KHELB4OHMK63GX525I7A6NCUPIST",
+    "deployer": "GCBWJLIQMTTRHNMGAYQVC5YZPRBIQQ5BPPNT2JEZU3BFEYMIZXTFKVV7",
+    "owner": "GCKSKTJIY2LNGWJNBWBSJXXLTZKFASRE62GSAC6AFE4VS5OOHGBWFQZQ",
+    "fake": "probe: simulation failed: MigrateError::NotWalletsAccount (608) from migrator",
+    "real": "probe: simulation failed: PoolError::InvalidHf (1205) from pool; host: failing with contract error / contract call failed"
+  },
+  "estimate": {
+    "txs": 5,
+    "steps": [
+      8,
+      8,
+      8,
+      2,
+      0
+    ],
+    "totalFeeXlm": "0.2119387"
+  },
+  "moves": [
+    {
+      "tx": "962d6615e67b54bc46e897d179efab6cc77dda172b7d6567d35cc26c216a0f7c",
+      "steps": 8,
+      "kind": "chunk",
+      "walletHf": "1.0498708",
+      "accountHf": "1.0498130",
+      "fee": "0.1224677"
+    },
+    {
+      "tx": "4144dbebf2171d7363afe6264cfdb249f6ea0ce80b521b922af83eaf2d8207bf",
+      "steps": 8,
+      "kind": "chunk",
+      "walletHf": "1.0499203",
+      "accountHf": "1.0498128",
+      "fee": "0.0131367"
+    },
+    {
+      "tx": "5e2f2b3919f42adadae5070bc0637df71a27eca98ba6498795cd4982d512e951",
+      "steps": 8,
+      "kind": "chunk",
+      "walletHf": "1.0505384",
+      "accountHf": "1.0498128",
+      "fee": "0.0131364"
+    },
+    {
+      "tx": "2bbd50098369e18582914ad391470605955e2f0ec320726fbc459a77f9c284e3",
+      "steps": 2,
+      "kind": "closing",
+      "walletHf": "no debt",
+      "accountHf": "1.0498509",
+      "fee": "0.0060330"
+    },
+    {
+      "tx": "80c8c24e377ceb1d640ec8bb2583133928ecc681dfc7412419096d283cff720c",
+      "steps": 0,
+      "kind": "collect",
+      "walletHf": "no debt",
+      "accountHf": "1.0498509",
+      "fee": "0.0014155"
+    }
+  ],
+  "retries": [],
+  "lockWaits": [
+    {
+      "n": 5,
+      "seconds": 159
+    }
+  ],
+  "feesXlm": "0.1561893",
+  "migratorBalances": [
+    "0",
+    "0"
+  ],
+  "rescue": {
+    "tx": "489ad83be2423bacf5f1e89569c2783b638742662387163ebf39563f1eba318d",
+    "keeper": "GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD",
+    "keeperName": "public keeper Italy North",
+    "seconds": 11,
+    "hfBefore": "1.0498509",
+    "hfAfter": "1.1499999",
+    "fee": "0.3989421"
+  },
+  "links": [
+    {
+      "label": "wallet: merge a second friendbot account, PUSD trustline",
+      "tx": "497c887912c088500f43e398eb6ef72b59702a9cad21ce529e93e928ba79afd3",
+      "url": "https://stellar.expert/explorer/testnet/tx/497c887912c088500f43e398eb6ef72b59702a9cad21ce529e93e928ba79afd3"
+    },
+    {
+      "label": "XLM -> $0.3000000",
+      "tx": "5464a389cd41d9387a9ca50175652282aa3aeed9f91d7398f77680032510ba28",
+      "url": "https://stellar.expert/explorer/testnet/tx/5464a389cd41d9387a9ca50175652282aa3aeed9f91d7398f77680032510ba28"
+    },
+    {
+      "label": "wallet: supply 10000.0000000 XLM, borrow 2036.0000000 PUSD",
+      "tx": "197210fd57295dc46cc8f1566a184f33e681138ccc1ecee68702ec5b9c2a475c",
+      "url": "https://stellar.expert/explorer/testnet/tx/197210fd57295dc46cc8f1566a184f33e681138ccc1ecee68702ec5b9c2a475c"
+    },
+    {
+      "label": "wallet: spends 1731.0000000 PUSD (keeps 305.0000000 for the reserve)",
+      "tx": "de241c391568685c7c8b743be740484dcd5c110beda7af7da0d7eb46c204fcf9",
+      "url": "https://stellar.expert/explorer/testnet/tx/de241c391568685c7c8b743be740484dcd5c110beda7af7da0d7eb46c204fcf9"
+    },
+    {
+      "label": "Deploy your Parachute account",
+      "tx": "ed0a3fdf8c91a84463d6ec6eec087d31691000394ee96ef3fbf86fd263e155f8",
+      "url": "https://stellar.expert/explorer/testnet/tx/ed0a3fdf8c91a84463d6ec6eec087d31691000394ee96ef3fbf86fd263e155f8"
+    },
+    {
+      "label": "probe: another key deploys a Parachute account owned by the wallet",
+      "tx": "5e3eeac8b5a43c3f32e531d942b79dae9f7d61d6122813fcff2fc2edace314f8",
+      "url": "https://stellar.expert/explorer/testnet/tx/5e3eeac8b5a43c3f32e531d942b79dae9f7d61d6122813fcff2fc2edace314f8"
+    },
+    {
+      "label": "Move your loan: transaction 1 of 5",
+      "tx": "962d6615e67b54bc46e897d179efab6cc77dda172b7d6567d35cc26c216a0f7c",
+      "url": "https://stellar.expert/explorer/testnet/tx/962d6615e67b54bc46e897d179efab6cc77dda172b7d6567d35cc26c216a0f7c"
+    },
+    {
+      "label": "Move your loan: transaction 2 of 5",
+      "tx": "4144dbebf2171d7363afe6264cfdb249f6ea0ce80b521b922af83eaf2d8207bf",
+      "url": "https://stellar.expert/explorer/testnet/tx/4144dbebf2171d7363afe6264cfdb249f6ea0ce80b521b922af83eaf2d8207bf"
+    },
+    {
+      "label": "Move your loan: transaction 3 of 5",
+      "tx": "5e2f2b3919f42adadae5070bc0637df71a27eca98ba6498795cd4982d512e951",
+      "url": "https://stellar.expert/explorer/testnet/tx/5e2f2b3919f42adadae5070bc0637df71a27eca98ba6498795cd4982d512e951"
+    },
+    {
+      "label": "Move your loan: transaction 4 of 5",
+      "tx": "2bbd50098369e18582914ad391470605955e2f0ec320726fbc459a77f9c284e3",
+      "url": "https://stellar.expert/explorer/testnet/tx/2bbd50098369e18582914ad391470605955e2f0ec320726fbc459a77f9c284e3"
+    },
+    {
+      "label": "Move your loan: transaction 5 of 5, collect the dust",
+      "tx": "80c8c24e377ceb1d640ec8bb2583133928ecc681dfc7412419096d283cff720c",
+      "url": "https://stellar.expert/explorer/testnet/tx/80c8c24e377ceb1d640ec8bb2583133928ecc681dfc7412419096d283cff720c"
+    },
+    {
+      "label": "Put 305 PUSD in your reserve",
+      "tx": "ab74ea316e38ef8baa8af95350c43edb57992b5f3654f227f760a9e9034a9b11",
+      "url": "https://stellar.expert/explorer/testnet/tx/ab74ea316e38ef8baa8af95350c43edb57992b5f3654f227f760a9e9034a9b11"
+    },
+    {
+      "label": "Turn on protection",
+      "tx": "c06ceb6287755e117ad6c2e820fe9c4b54b16f966c64e72a96d903b69fc72904",
+      "url": "https://stellar.expert/explorer/testnet/tx/c06ceb6287755e117ad6c2e820fe9c4b54b16f966c64e72a96d903b69fc72904"
+    },
+    {
+      "label": "XLM -> $0.3000000",
+      "tx": "3926b74fe10e2fbd22b34b58a219059d7ac4e19648ff37ff610673bf6993777e",
+      "url": "https://stellar.expert/explorer/testnet/tx/3926b74fe10e2fbd22b34b58a219059d7ac4e19648ff37ff610673bf6993777e"
+    },
+    {
+      "label": "XLM -> $0.2660869",
+      "tx": "1e087665ea6fbdaf724fd3fa8529ecfa3a24dc0818cd8f879b6d6b6a79a93316",
+      "url": "https://stellar.expert/explorer/testnet/tx/1e087665ea6fbdaf724fd3fa8529ecfa3a24dc0818cd8f879b6d6b6a79a93316"
+    },
+    {
+      "label": "rescue by public keeper Italy North",
+      "tx": "489ad83be2423bacf5f1e89569c2783b638742662387163ebf39563f1eba318d",
+      "url": "https://stellar.expert/explorer/testnet/tx/489ad83be2423bacf5f1e89569c2783b638742662387163ebf39563f1eba318d"
+    },
+    {
+      "label": "XLM -> $0.3000000",
+      "tx": "f9abe1364ffabfed02f39e338ce36778e99ba3c87e4ab01fc4c5cc95752ac107",
+      "url": "https://stellar.expert/explorer/testnet/tx/f9abe1364ffabfed02f39e338ce36778e99ba3c87e4ab01fc4c5cc95752ac107"
+    }
+  ]
+}

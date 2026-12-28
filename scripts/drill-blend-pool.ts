@@ -26,8 +26,9 @@
 // 4. The keeper (.keys/keeper.json) rescues it through the TestnetV2 guard.
 // Prints every transaction link, HF before and after, and the fee.
 
-import { Asset, Keypair, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { Asset, Keypair, xdr } from "@stellar/stellar-sdk";
 import * as core from "../packages/core/src/index.ts";
+import { blendFaucet } from "./lib/blend-faucet.ts";
 import type { BlendTestnetPool, Deployment } from "../packages/core/src/index.ts";
 import { chain, contractIdFor, explain, loadKey, loadState, log, REQ, request, S7, saltFor, saveState, sv, txLink } from "./lib/net.ts";
 
@@ -37,7 +38,6 @@ const ORACLE = "CAZOKR2Y5E2OSWSIBRVZMJ47RUTQPIGVWSAQ2UISGAVC46XKPGDG5PKI";
 const XLM = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 const USDC = "CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU";
 const USDC_ISSUER = "GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56";
-const FAUCET = "https://ewqw4hx7oa.execute-api.us-east-1.amazonaws.com";
 
 const COLLATERAL = 2_000n * S7; // XLM supplied; friendbot gives the account 10,000
 const TRIGGER = 10_500_000n;
@@ -124,12 +124,7 @@ async function main(): Promise<void> {
   await chain.server.requestAirdrop(owner.publicKey());
   log(`owner ${owner.publicKey()} (fresh, friendbot funded; its key is not saved)`);
   try {
-    const res = await fetch(`${FAUCET}/getAssets?userId=${owner.publicKey()}`);
-    const body = await res.text();
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${body.slice(0, 200)}`);
-    const tx = TransactionBuilder.fromXDR(body, st.network.passphrase);
-    tx.sign(owner);
-    const r = await core.sendAndPoll(chain, tx as Parameters<typeof core.sendAndPoll>[1], "Blend testnet faucet");
+    const r = await blendFaucet(owner);
     sent("Blend testnet faucet (getAssets)", r.hash);
     const got = await view<bigint>(USDC, "balance", [sv.addr(owner.publicKey())]);
     log(`  faucet: owner holds ${core.fmt7(got)} USDC`);

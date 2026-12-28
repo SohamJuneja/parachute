@@ -46,6 +46,48 @@ export async function lockStatus(c: Chain, st: Deployment, source: string): Prom
   return r ? toInfo(r) : undefined;
 }
 
+export type FreeOracleOpts = {
+  /** Addresses whose lock does not count (this run's own keys). */
+  self?: string[];
+  pollMs?: number;
+  /** Called on every poll while another address holds the lock. */
+  onWait?: (w: LockWait) => void;
+};
+
+/**
+ * Waits, polling every pollMs, until no other address holds the demo oracle's
+ * lock; it never takes the lock. For a step that moves no price but must not
+ * land while another run's crash demo has XLM down (a loan move checks its
+ * 1.01 floor on the price in its ledger): that run puts the price back before
+ * it releases (protect.ts crashDrill, the web engine). Only for a pool whose
+ * oracle is the demo oracle (TestnetV2's mock has no lock). Returns how long
+ * it waited, 0 when the oracle was free.
+ */
+export async function waitForFreeOracle(c: Chain, st: Deployment, source: string, o: FreeOracleOpts = {}): Promise<number> {
+  const pollMs = o.pollMs ?? LOCK_POLL_MS;
+  const self = new Set(o.self ?? []);
+  let waitingSince: number | null = null;
+  let failedPolls = 0;
+  for (;;) {
+    let cur: LockInfo | undefined;
+    try {
+      cur = await lockStatus(c, st, source);
+      failedPolls = 0;
+    } catch (e) {
+      if (!isTransient(e) || ++failedPolls > LOCK_POLL_FAILURES) throw e;
+      c.warn(`lock_status poll ${failedPolls} of ${LOCK_POLL_FAILURES} failed (${e instanceof Error ? e.message : String(e)}); polling again`);
+      await new Promise((r) => setTimeout(r, pollMs));
+      continue;
+    }
+    if (!cur || self.has(cur.holder)) return waitingSince === null ? 0 : Date.now() - waitingSince;
+    waitingSince ??= Date.now();
+    const latest = await c.server.getLatestLedger().then((l) => l.sequence, (e) => (isTransient(e) ? undefined : Promise.reject(e)));
+    const left = latest === undefined ? cur.ttl : Math.max(0, cur.expiresLedger - latest);
+    o.onWait?.({ holder: cur.holder, expiresLedger: cur.expiresLedger, secondsLeft: left * LEDGER_SECONDS });
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
+}
+
 export type OracleLockOpts = {
   ttl?: number;
   pollMs?: number;

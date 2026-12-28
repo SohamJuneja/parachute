@@ -134,3 +134,25 @@ export function equityAfterFill(
   const liab = mulCeil(mulCeil(d, m.dRate[pusd]!, SCALAR_12), m.price[pusd]!, SCALAR_7);
   return { equity: coll + pusdBalance - liab, xlm: held + walletXlm };
 }
+
+export type Utilization = { supplied: bigint; borrowed: bigint; util: bigint; maxUtil: bigint };
+
+/**
+ * A reserve's utilization the way Blend computes it (pool/src/pool/reserve.rs
+ * utilization: liabilities over supply, 7 decimals, rounded up, capped at 1),
+ * and its max_util (pool/src/storage.rs ReserveConfig). A borrow that would
+ * take it over max_util fails with InvalidUtilRate (1207).
+ */
+export async function reserveUtilization(c: Chain, source: string, pool: string, asset: string): Promise<Utilization> {
+  const r = await read<{ config: { max_util: number }; data: { b_rate: bigint; d_rate: bigint; b_supply: bigint; d_supply: bigint } }>(c, source, pool, "get_reserve", [sv.addr(asset)]);
+  const supplied = mulFloor(BigInt(r.data.b_supply), BigInt(r.data.b_rate), SCALAR_12);
+  const borrowed = mulCeil(BigInt(r.data.d_supply), BigInt(r.data.d_rate), SCALAR_12);
+  return { supplied, borrowed, util: utilizationOf(supplied, borrowed), maxUtil: BigInt(r.config.max_util) };
+}
+
+/** Blend's utilization (7 decimals) for a supply and its liabilities. */
+export function utilizationOf(supplied: bigint, borrowed: bigint): bigint {
+  if (borrowed === 0n) return 0n;
+  if (borrowed >= supplied) return SCALAR_7;
+  return mulCeil(borrowed, SCALAR_7, supplied);
+}

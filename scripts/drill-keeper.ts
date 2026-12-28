@@ -27,8 +27,13 @@
 // blendTestnetPool), whose oracle is a fixed-price mock with admin-only setters
 // (drill-blend-pool.ts header). No lock and no price drop: the account supplies
 // 1,200 XLM and borrows USDC to HF just under 1.04, under its 1.05 trigger,
-// keeps the USDC as the reserve and registers (cap 500); after the rescue it
-// repays what it can from that reserve, since its USDC is near the 95% cap.
+// keeps the USDC as the reserve and registers (cap 500). Blend's USDC there sits
+// near its 95% max utilization (a borrow over it fails with InvalidUtilRate
+// 1207), so before borrowing the drill reads the reserve's utilization and, above
+// 90%, supplies the USDC Blend's testnet faucet gives the drill key (left in
+// the pool), and refuses to borrow if the loan would still go over the max.
+// After the rescue, and also when the drill fails, the account repays its
+// debt from what is left of the reserve.
 // --alerts-chat also drills the Telegram alerts (keeper/src/alerts-service.ts on
 // the Italy North VM): once the account is registered, and before the price
 // drop, it subscribes that chat to the drill account (deploy/azure/alerts-watch.sh,
@@ -48,6 +53,7 @@ import { join } from "node:path";
 import { Keypair } from "@stellar/stellar-sdk";
 import * as core from "../packages/core/src/index.ts";
 import { poolViews } from "../packages/core/src/keeper-run.ts";
+import { blendFaucet } from "./lib/blend-faucet.ts";
 import { chain, explain, loadState, log, read, REQ, request, ROOT, S7, saltFor, sv, txLink } from "./lib/net.ts";
 
 const arg = (n: string): string | undefined => {
@@ -63,6 +69,9 @@ const who = (g: string): string => (core.keeperLabel(listed, g) ? `${core.keeper
 const WAIT_S = Number(process.env.DRILL_WAIT_S ?? 300);
 const alertsChat = arg("--alerts-chat");
 if (alertsChat !== undefined && !/^-?\d{1,20}$/.test(alertsChat)) throw new Error("--alerts-chat takes a Telegram chat id (digits)");
+/** TestnetV2: above this utilization of its USDC the drill supplies faucet USDC before borrowing (7 decimals; DRILL_TOP_UP_ABOVE_PCT, default 90). */
+const TOP_UP_ABOVE_UTIL = BigInt(Math.round(Number(process.env.DRILL_TOP_UP_ABOVE_PCT ?? 90) * 1e5));
+const pct = (u: bigint): string => `${(Number(u) / 1e5).toFixed(2)}%`;
 /** "confirm the rescue alert arrives within 30 s" */
 const ALERT_LIMIT_S = 30;
 
@@ -108,6 +117,26 @@ async function main(): Promise<void> {
   const pool = st.contracts.pool!;
   log(`${view.name}: drill for ${expected.map(who).join(" or ")}; drill key ${helper.publicKey()} (friendbot)`);
 
+  /** TestnetV2: make sure the pool's USDC can take this borrow under its max utilization (see the header). */
+  const roomToBorrow = async (borrow: bigint): Promise<void> => {
+    let u = await core.reserveUtilization(chain, helper.publicKey(), pool, PUSD);
+    log(`${debt} on ${view.name}: ${pct(u.util)} utilized (max ${pct(u.maxUtil)}), ${core.fmt7(u.borrowed)} borrowed of ${core.fmt7(u.supplied)} supplied`);
+    if (u.util > TOP_UP_ABOVE_UTIL) {
+      log(`  above ${pct(TOP_UP_ABOVE_UTIL)}: supplying the drill key's USDC from Blend's testnet faucet first`);
+      log(`  Blend testnet faucet: ${txLink((await blendFaucet(helper)).hash)}`);
+      const got = BigInt(await read<bigint>(helper.publicKey(), PUSD, "balance", [sv.addr(helper.publicKey())]));
+      if (got <= 0n) throw new Error("the Blend faucet gave the drill key no USDC");
+      const me3 = [sv.addr(helper.publicKey()), sv.addr(helper.publicKey()), sv.addr(helper.publicKey())];
+      const r = await core.invoke(chain, helper, pool, "submit", [...me3, sv.vec([request(REQ.SUPPLY, PUSD, got)])], { readWrite: core.blendEmissionKeys(pool), cpuMarginPct: 15 });
+      log(`  supply ${core.fmt7(got)} ${debt} from the drill key (left in the pool): ${txLink(r.hash)}`);
+      u = await core.reserveUtilization(chain, helper.publicKey(), pool, PUSD);
+      log(`  ${debt} now ${pct(u.util)} utilized`);
+    }
+    const after = core.utilizationOf(u.supplied, u.borrowed + borrow);
+    if (after > u.maxUtil) throw new Error(`borrowing ${core.fmt7(borrow)} ${debt} would take it to ${pct(after)} utilized, over the pool's max ${pct(u.maxUtil)} (InvalidUtilRate 1207)`);
+    log(`  the drill's borrow of ${core.fmt7(borrow)} ${debt} takes it to ${pct(after)}`);
+  };
+
   const lock = new core.OracleLock(chain, st, admin, { onWait: (w) => log(`oracle lock held by ${w.holder}, about ${w.secondsLeft}s left; waiting`) });
   const setXlm = async (price: string) => {
     await lock.renew();
@@ -116,6 +145,7 @@ async function main(): Promise<void> {
   };
   let dropped = false;
   let rescue: core.RescueLine | undefined;
+  let cleanUp: (() => Promise<void>) | undefined;
   try {
     if (!blend) {
       await lock.acquire();
@@ -137,8 +167,18 @@ async function main(): Promise<void> {
     const supply = (blend ? 1_200n : 10_000n) * S7;
     // TestnetV2: whole USDC to HF 1.04, then one more so the HF lands just under it
     const borrow = blend ? core.borrowFor(supply, 10_400_000n, await core.readMarketView(chain, st)) + S7 : 1_710n * S7;
+    if (blend) await roomToBorrow(borrow);
     sent(`supply ${core.fmt7(supply)} XLM`, await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, supply)])], sign()));
     sent(`borrow ${core.fmt7(borrow)} ${debt}`, await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.BORROW, PUSD, borrow)])], sign()));
+    // give the pool its USDC back whatever happens next: the account repays its debt with the reserve
+    // the rescue left, or the whole reserve if none landed (Blend refunds any excess)
+    if (blend)
+      cleanUp = async () => {
+        const left = BigInt(await read<bigint>(admin.publicKey(), PUSD, "balance", [sv.addr(acct)]));
+        if (left > 0n) sent(`repay ${core.fmt7(left)} ${debt} from the account (clean-up)`, await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.REPAY, PUSD, left)])], sign()));
+        const u = await core.reserveUtilization(chain, admin.publicKey(), pool, PUSD);
+        log(`${debt} utilization after the clean-up: ${pct(u.util)}`);
+      };
     const from = (await chain.server.getLatestLedger()).sequence;
     sent("guard.register", await core.invoke(chain, owner, st.contracts.guard!, "register", [sv.addr(acct), sv.i128(10_500_000n), sv.i128(11_500_000n), sv.i128(500n * S7)], sign()));
     log(`opened: ${core.fmt7(supply)} XLM supplied, ${core.fmt7(borrow)} ${debt} borrowed and kept as the reserve, registered (trigger 1.05, target 1.15, cap 500)`);
@@ -177,12 +217,14 @@ async function main(): Promise<void> {
       log(`not rescued yet (${Math.round((Date.now() - t0) / 1000)} s, HF ${hf === undefined ? "?" : core.fmt7(hf)})`);
     }
     if (!rescue) throw new Error(`no rescue of ${acct} within ${WAIT_S} s`);
-    if (blend) {
-      // give the pool its USDC back: the account repays its debt with the reserve the rescue left (Blend refunds any excess)
-      const left = BigInt(await read<bigint>(admin.publicKey(), PUSD, "balance", [sv.addr(acct)]));
-      if (left > 0n) sent(`repay ${core.fmt7(left)} ${debt} from the account (clean-up)`, await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.REPAY, PUSD, left)])], sign()));
-    }
   } finally {
+    if (cleanUp) {
+      try {
+        await cleanUp();
+      } catch (e) {
+        log(`clean-up repay failed (the drill account keeps its loan): ${explain(e)}`);
+      }
+    }
     if (!blend) {
       try {
         const cur = await core.lockStatus(chain, st, admin.publicKey());
