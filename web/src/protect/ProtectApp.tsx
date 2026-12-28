@@ -209,6 +209,10 @@ function Progress({ stage, move }: { stage: string; move: boolean }) {
 }
 
 function Connect({ session, busy }: { session: ProtectSession; busy: boolean }) {
+  // The landing page links to #move; the page renders after load, so the browser's own jump misses it.
+  useEffect(() => {
+    if (location.hash === "#move") document.getElementById("move")?.scrollIntoView({ block: "center" });
+  }, []);
   return (
     <Panel title="Connect" testid="step-connect">
       <p>Connect a Stellar wallet set to Testnet (Varial, xBull, Albedo, Lobstr and others through Stellar Wallets Kit). It becomes the owner of your Parachute account.</p>
@@ -222,6 +226,9 @@ function Connect({ session, busy }: { session: ProtectSession; busy: boolean }) 
       </div>
       <p className="muted">
         No extension? The test key is a throwaway testnet key made in this browser and funded by friendbot. You still review every transaction before it is signed.
+      </p>
+      <p id="move">
+        Already have a Blend loan in your wallet? Connect that wallet. After you deploy your Parachute account, the next step moves the loan into it, so a keeper can protect it.
       </p>
     </Panel>
   );

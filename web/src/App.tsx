@@ -210,7 +210,13 @@ export function App() {
 
         <section className="prose next" aria-labelledby="next-h">
           <h2 id="next-h">Your own loan</h2>
-          <p>Open a loan inside a Parachute account with a testnet wallet, set your reserve and trigger, and watch a public keeper stand by. Or attack the contracts first.</p>
+          <p>
+            Open a loan inside a Parachute account with a testnet wallet,{" "}
+            <a href={`${BASE}protect/#move`} data-testid="move-link">
+              or move the one you already have
+            </a>
+            , set your reserve and trigger, and watch a public keeper stand by. Or attack the contracts first.
+          </p>
           <p className="cta-row">
             <a className="cta" href={`${BASE}protect/`} data-testid="protect-link">
               Protect a loan of your own

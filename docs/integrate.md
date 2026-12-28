@@ -11,11 +11,11 @@ npm run example:protect
 
 [examples/protect-a-loan.ts](../examples/protect-a-loan.ts) makes a throwaway wallet key, funds it with friendbot and goes through the whole flow: deploy the account, open a loan inside it, set the reserve, register, read status, pause and resume. It prints a stellar.expert link for every transaction. A run takes about a minute, mostly waiting for ledgers.
 
-## First: existing loans are not moved
+## First: where the loan lives
 
-Parachute protects a loan held by a **Parachute account**, a small contract account the user owns ([contracts/account](../contracts/account)). The rescue repays debt from that account's reserve, and that account is the one that authorizes it. A loan the user already has on Blend from their wallet address stays where it is: nothing here moves it. Your app opens a **new** loan inside the account.
+Parachute protects a loan held by a **Parachute account**, a small contract account the user owns ([contracts/account](../contracts/account)). The rescue repays debt from that account's reserve, and that account is the one that authorizes it. The flow below opens a **new** loan inside the account.
 
-If a user wants their current loan protected, the honest flow is: repay it from the wallet, then open it again inside the Parachute account. Tell them that before they start, including that it means two sets of transactions.
+A loan the user already has in their wallet can be moved into the account instead, without repaying it first: [contracts/migrator](../contracts/migrator) moves it in a few transactions, each one signed by the wallet. How it works, its limits (neither half is protected between the move transactions) and the drills on both pools are in the README's [Already have a Blend loan?](../README.md#already-have-a-blend-loan). /protect's "Move my existing loan" step does it in the browser, and `nextMigrateTx` and `migratePlan` in [packages/core/src/migrate.ts](../packages/core/src/migrate.ts) build each transaction from fresh chain state.
 
 ## What you need
 

@@ -34,6 +34,31 @@ npm run drill:keeper -- --pool blend         # the same on Blend's TestnetV2 poo
 deploy/azure/status.sh 3 '"msg":"rescue"'
 ```
 
+## What a keeper does
+
+On every new ledger a run (`packages/core/src/keeper-run.ts`) covers both guards in `deployments/testnet.json`: the demo pool's and the one for Blend's own TestnetV2 pool (`blendTestnetPool`, fees in USDC). For each guard it:
+
+- finds every account registered with it. `guard.register` emits no event, so candidates come from the addresses in pool events and in the guard's `rescue` events, and each is confirmed by reading the guard's `Key::Account` entry with `getLedgerEntries`;
+- health-checks each one with `guard.health` and rescues any under its trigger with the guard's suggested fee, through the account's rescue delegate (`Keeper.prepare` and `Keeper.submit` in `packages/core/src/rescuer.ts`);
+- skips accounts whose owner paused protection, and any rescue whose fee is worth less than 1.5 times its network fee at the oracle's prices (the one rule in `packages/core/src/economics.ts`, shared with the demo keeper and the stress test);
+- applies one demo-only rule: only while a demo run holds the demo oracle's lock (the web demo, `npm run demo` or a drill, each of which rescues its own loan as part of its story), it leaves that pool's loans under the trigger to the run, for at most 30 minutes. With the lock free, and always on the TestnetV2 pool, it rescues at once.
+
+Stellar RPC keeps about 7 days of events (testnet's `getHealth` reports a `ledgerRetentionWindow` of 120,960 ledgers). `npm run keeper` (the one-off CLI) keeps what it found in `.keeper/state.json` (gitignored); `--once` does a single run.
+
+## The service
+
+`npm run keeper:service` runs that code as a service, the way both public keepers run it:
+
+- it keeps its state in memory only. After a restart it rebuilds it from chain data, scanning events again from each guard's deploy ledger;
+- every 2 minutes each keeper pays itself 1 stroop of XLM with the text memo `parachute: watching N`, N counted over both guards (a text memo holds at most 28 bytes). The badge on the demo page and on `/protect` reads each keeper's latest transactions from Horizon: green when both heartbeats are under 6 minutes old, amber when one is, red when neither is. It counts rescues from both guards' `rescue` events under the keeper named in each event;
+- 5 minutes after it starts and then once a day it extends the ledger entries it depends on to the network's max TTL with `ExtendFootprintTTL`, restoring any archived one with `RestoreFootprint` first (`packages/core/src/ttl.ts`), and logs each entry's `live_until`. Our own and shared entries (both guards and delegates, their code, the oracles, the SACs, the pools, the demo backstop) are kept near the maximum; a watched account's instance and registration are extended once they are within 30 days of expiry, within a 5 XLM budget per pass ([SECURITY.md](../../SECURITY.md#keeping-entries-alive));
+- it logs one JSON object per line, and exits non-zero on a fatal error (bad key, 60 failed runs in a row, 3 failed heartbeats in a row) so systemd restarts it.
+
+## Drills
+
+- **Failover** (2026-12-26, `drill-failover.sh`). Italy North was stopped and Malaysia West rescued a fresh protected loan 12 seconds after XLM dropped to $0.245, HF 1.0208 to 1.1500, fee 2.1953 PUSD ([fd6b3762](https://stellar.expert/explorer/testnet/tx/fd6b37623bdb164cb83771e41c58f93799651e721ef7acb5455d7ada8cf96a0b)). The reverse drill had Italy North rescue in 12 seconds ([248c64ce](https://stellar.expert/explorer/testnet/tx/248c64ce47d5bf2bae18d4acea9000252dff47613e477f07dc360a76aa110980)).
+- **Both running** (2026-12-29, `npm run drill:keeper`). Italy North rescued a fresh protected loan 11 seconds after XLM dropped to $0.245, HF 1.0208 to 1.1500, fee 2.1953 PUSD ([21ed8571](https://stellar.expert/explorer/testnet/tx/21ed8571ac1ea954a918b261b3408e3c21d4e9e5d2c664b55b1a6b8628f76b2d)).
+
 ## Choices
 
 - **No inbound ports.** The NSG has no allow rule, so only Azure's default rules apply, and they deny inbound traffic from the internet. cloud-init also disables sshd. The VM is managed only with `az vm run-command`, which needs no open port ("one of the only ways to troubleshoot and remediate a virtual machine that doesn't have the RDP or SSH port open", https://learn.microsoft.com/en-us/azure/virtual-machines/linux/run-command). The SSH key Azure requires at creation is generated in a temporary directory and deleted.

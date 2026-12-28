@@ -31,6 +31,13 @@ Everything runs on Stellar testnet unless it says otherwise. Times were measured
 | `npm run measure:rescue` | Simulates a normal and an auction-window rescue and prints resources against network limits (sends only setup transactions) | 140 s |
 | `npm run verify:wasm` | Rebuilds every contract, compares it with `wasm/SHA256SUMS` and with what is deployed, and checks each guard's oracle (`-- --build-only` is offline, as CI runs it) | 46 s with a warm cargo cache |
 | `npm run ttl` | One TTL pass: extends every entry the keeper depends on to the network maximum (`-- --read` only prints `live_until`) | 15 s; `--read` 7 s |
+| `npm test` | The TypeScript unit and property tests in `packages/core` (health, auction, fees, keeper state, TTL, migration, attacks) | about 15 s |
+| `cargo test` | Every contract test, including the guard against Blend's real wasm and the one-stroop HF boundary | about 7 min from a cold build |
+| `npm run setup:testnet -- --fresh` | Deploys the whole stack yourself and rewrites `deployments/testnet.json` | about 7 min on a fresh clone, about 4 of them on-chain |
+| `npm run web:dev` | The web app locally | runs until stopped |
+| `npm run web:e2e:mobile` | Checks the demo page and /protect at 390 px for anything that overflows (after `npm run web:build`) | 20 s |
+| `npm run web:gif` | Records `docs/demo.gif` from a live run (needs ffmpeg) | not timed here |
+| `npm run mainnet:rescue -- --dry-run` | Mainnet, simulated only: one rescue on Blend's "Fixed v2.1" pool; nothing is sent ([scripts/mainnet/](scripts/mainnet/README.md)) | not timed here |
 
 ## Layout
 
