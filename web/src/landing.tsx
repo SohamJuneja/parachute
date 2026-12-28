@@ -263,8 +263,11 @@ export function Why() {
     <section className="prose why" data-testid="why" aria-labelledby="why-h">
       <h2 id="why-h">Why early matters</h2>
       <p>
-        When a Blend loan falls under HF 1.00, anyone can open an auction on it. The discount on your collateral grows every ledger until a liquidator takes it, so
-        liquidators wait. In a crash they wait longer.
+        <strong>Blend's auctions protect lenders. Parachute protects borrowers.</strong>
+      </p>
+      <p>
+        Every lending market has to close a loan before its collateral stops covering its debt. On Blend, when a loan falls under HF 1.00, anyone can open an auction
+        on it. The discount on your collateral grows every ledger until a liquidator takes it, so liquidators wait. In a crash they wait longer.
       </p>
       <div className="table-wrap">
         <table data-testid="why-table">

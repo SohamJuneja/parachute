@@ -6,7 +6,7 @@
 
 ![A live run on testnet, sped up: XLM crashes, a keeper rescues the protected loan and its canopy opens, while the unprotected loan hits the ground and a liquidation auction opens on it](docs/demo.gif)
 
-**Blend liquidates you at the bottom. Parachute repays a little, early, from your own reserve. Anyone can pull the cord, but only when the chain says you are falling.**
+**Liquidation hits at the bottom. Parachute repays a little, early, from your own reserve. Anyone can pull the cord, but only when the chain says you are falling.**
 
 Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 
@@ -48,7 +48,9 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 
 ## The problem
 
-When a Blend loan's health factor drops below 1.0, anyone can open a liquidation auction on it. The auction sells your collateral at a discount that grows every ledger until a liquidator decides it is worth taking. You lose the discount, and you are forced to sell at the bottom of the move.
+**Blend's auctions protect lenders. Parachute protects borrowers.**
+
+Every lending market has to close a loan before its collateral stops covering its debt, or the lenders lose money. On Blend, as on most lending markets, that is a liquidation: when a loan's health factor drops below 1.0, anyone can open an auction on it, and the auction offers its collateral at a discount that grows every ledger until a liquidator decides it is worth taking. The discount is what pays liquidators to step in, and it keeps the pool whole. For the borrower it is the cost: you lose the discount, and you are forced to sell at the bottom of the move.
 
 Take the February 2026 crash. On Blend's mainnet pools, 19 liquidation fills from that window that we could price lost borrowers **$25,562** to the auction discount. A Parachute rescue of the same debt at the default trigger would have charged **$601** in fees (25 bps), about 42 times less. Even at the 200 bps maximum fee it is $4,809.
 

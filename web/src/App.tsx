@@ -116,7 +116,7 @@ export function App() {
         <section className="hero" id="demo" aria-label="Live demo">
           <div className="hero-left">
             <div className="hero-copy">
-              <h1>Blend liquidates you at the bottom. Parachute repays a little, early.</h1>
+              <h1>Liquidation hits at the bottom. Parachute repays a little, early.</h1>
               <p className="lead">From your own reserve, sent by anyone, and only when the chain says your loan is falling. Two identical loans on Stellar testnet; one has a Parachute.</p>
               <KeeperBadge />
             </div>
