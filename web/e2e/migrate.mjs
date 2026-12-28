@@ -199,7 +199,10 @@ try {
 } catch (e) {
   failed = true;
   console.error(`FAILED at ${secs()}: ${e?.message ?? e}`);
-  await page.screenshot({ path: join(ROOT, "docs", "screenshot-protect-migrate-failed.png"), fullPage: true }).catch(() => undefined);
+  // A failed run's screenshot goes to E2E_SCREENSHOT when it is set, else to a new temp folder; never to docs/.
+  const shot = process.env.E2E_SCREENSHOT ? SCREENSHOT : join(mkdtempSync(join(tmpdir(), "parachute-e2e-failed-")), "screenshot-protect-migrate-failed.png");
+  mkdirSync(dirname(shot), { recursive: true });
+  await page.screenshot({ path: shot, fullPage: true }).then(() => console.error(`failure screenshot: ${shot}`)).catch(() => undefined);
 } finally {
   report.log = await page
     .$$eval('[data-testid="log"] li', (lis) => lis.map((li) => ({ kind: li.className, text: li.querySelector(".text")?.textContent ?? "", tx: li.querySelector("a.txlink")?.getAttribute("href") ?? null })))

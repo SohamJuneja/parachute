@@ -253,9 +253,11 @@ export function BreakApp() {
             expected error from the expected contract.
           </p>
           <p>
-            One limit of a live chain: the rescue delegate holds an arm only for the ledger of the guard&apos;s own rescue, and a simulation always runs in a later ledger. The delegate
-            checks a call&apos;s shape before it reads the arm, so a submit that pays out to someone else (4a) or a call that is neither pool.submit nor the fee transfer (8b) is refused
-            first. Every other call through the delegate meets NotArmed (201) or ArmStale (202). Where a test proves a further wall behind that one, it is shown as the next wall.
+            One limit of a live chain: the rescue delegate honours an arm only in the ledger of the guard&apos;s own rescue, and only the guard can arm it. A simulation runs at
+            the newest ledger the public RPC has, which is the rescue&apos;s own ledger only just after that rescue lands. The delegate checks a call&apos;s shape before it reads the
+            arm, so a submit that pays out to someone else (4a) or a call that is neither pool.submit nor the fee transfer (8b) is refused first. Every other call through the delegate
+            meets the arm check: NotArmed (201) with no arm, ArmStale (202) for an arm from an earlier ledger, and for the replay (6b) in the rescue&apos;s own ledger ArmConsumed (203),
+            because that rescue already used the arm. Where a test proves a further wall behind that one, it is shown as the next wall.
           </p>
         </section>
       </main>

@@ -11,16 +11,21 @@
 // - paused: HF about 1.43, under its 1.5 trigger without anyone moving the
 //   shared oracle, paused by its owner so no keeper rescues it.
 //
-// One limit of a live chain, stated on the page: the rescue delegate holds an
-// arm only for the ledger of the guard's own rescue (contracts/rescue_delegate
-// `arm`, `arm.ledger != env.ledger().sequence()` is ArmStale), and a
-// simulation always runs in a later ledger. The delegate checks a call's shape
-// before it reads the arm: a root that is neither pool.submit nor the fee
-// transfer is WrongRoot (205, attack 8b) and a submit whose parties are not
-// all the account is WrongParties (206, attack 4a). Every other call through
-// the delegate meets NotArmed (201) or ArmStale (202). The checks behind that
-// wall (fee recipient, request types, a consumed arm) run only inside a
-// rescue; the page shows them as the next wall, with the test that proves each.
+// One limit of a live chain, stated on the page: the rescue delegate honours
+// an arm only in the ledger of the guard's own rescue (contracts/rescue_delegate
+// `arm`; `arm.ledger != env.ledger().sequence()` is ArmStale), and nobody but
+// the guard can arm it. A simulation runs at the RPC's latest ledger
+// (stellar-rpc internal/methods/simulate_transaction.go: params.LedgerSeq =
+// latestLedger, no + 1), so it is the rescue's own ledger only while that is
+// the newest one the RPC has. The delegate checks a call's shape before it
+// reads the arm: a root that is neither pool.submit nor the fee transfer is
+// WrongRoot (205, attack 8b) and a submit whose parties are not all the
+// account is WrongParties (206, attack 4a). Every other call through the
+// delegate meets the arm check: NotArmed (201) with no arm stored, ArmStale
+// (202) for an arm from an earlier ledger, and for a replay (6b) simulated in
+// the rescue's own ledger ArmConsumed (203), because that rescue used the arm.
+// The checks behind that wall (fee recipient, request types) run only inside
+// a rescue; the page shows them as the next wall, with the test that proves each.
 //
 // What counts as shown: the chain returns Error(Auth, InvalidAction) for every
 // refusal inside __check_auth, and the specific reason is only in the
@@ -94,8 +99,8 @@ export type AttackInfo = {
   attempt: string;
   target: "healthy" | "paused" | "replay";
   ref: TestRef;
-  /** the test to cite instead when the chain returns this code (attack 6b: an expired arm is 201) */
-  alt?: { code: number; ref: TestRef };
+  /** the tests to cite instead when the chain returns one of these codes (attack 6b: 201 for an expired arm, 203 for its own ledger) */
+  alts?: { code: number; ref: TestRef }[];
   also?: TestRef[];
   next?: NextWall;
 };
@@ -189,7 +194,10 @@ export const ATTACKS: AttackInfo[] = [
     attempt: "Take the newest rescue that landed on testnet and send its repay again through the same account's rescue delegate.",
     target: "replay",
     ref: { path: PROPS, from: 365, line: 373 },
-    alt: { code: 201, ref: { path: RA, from: 901, line: 911 } },
+    alts: [
+      { code: 201, ref: { path: RA, from: 901, line: 911 } },
+      { code: 203, ref: { path: RA, from: 226, line: 232 } },
+    ],
     next: {
       expect: E.ArmConsumed,
       ref: { path: RA, from: 226, line: 232 },
@@ -318,20 +326,36 @@ export function matches(o: Outcome, e: Expect, from?: string): boolean {
 
 const AUTH_FAILURE = "Error(Auth, InvalidAction)";
 
-/** The headline and, when the events do not carry the expected reason, the note that the test proves it. */
 /** The tag of a refusal whose reason the chain did not show: not counted, and not shown as "Refused". */
 export const UNVERIFIED = "Refused, reason not shown";
+const NOT_AS_EXPECTED = "Refused, but not as expected";
+/** Every tag a result can carry (the narrow-screen e2e lays out the longest). */
+export const HEADLINE_TAGS = ["Refused", UNVERIFIED, NOT_AS_EXPECTED, "NOT refused"] as const;
 
+/**
+ * The headline, and for a result that does not count the note under it.
+ * Expected and shown: "Refused" with the expected error. The events name
+ * another code: "Refused" with that error, and the note says it is not the
+ * expected one. An auth failure whose events name no other code: "Refused,
+ * reason not shown", and the note says the test proves the reason.
+ */
 export function headlineFor(o: Outcome, e: Expect, ok: boolean): { headline: { tag: string; error: string }; unshown?: string } {
   if (!o.refused) return { headline: { tag: "NOT refused", error: o.raw } };
   if (ok) return { headline: { tag: "Refused", error: e.kind === "contract" ? `${e.name} (${e.code})` : e.text } };
+  const other = o.errors.find((x) => e.kind !== "contract" || x.code !== e.code);
+  if (other) {
+    return {
+      headline: { tag: "Refused", error: `${other.name} (${other.code})` },
+      unshown: `The events name ${other.name} (${other.code}) from ${other.role === "unknown contract" ? short(other.contract) : `the ${other.role.replace(/_/g, " ")} ${short(other.contract)}`}, not the expected ${expectText(e)}, so this result is not counted.`,
+    };
+  }
   if (o.host === AUTH_FAILURE) {
     return {
       headline: { tag: UNVERIFIED, error: "auth failure" },
       unshown: `The diagnostic events do not name the contract error behind it. The specific reason, ${expectText(e)}, is what the test proves.`,
     };
   }
-  return { headline: { tag: "Refused, but not as expected", error: primaryError(o, e) } };
+  return { headline: { tag: NOT_AS_EXPECTED, error: primaryError(o, e) } };
 }
 
 /** The error to show first: the expected one when present. */
@@ -345,11 +369,13 @@ export function primaryError(o: Outcome, e: Expect): string {
 }
 
 /**
- * Replay of a landed rescue's repay through the rescue delegate, in a later
- * ledger. A paused account refuses delegation first (contracts/account
- * `__check_auth`). Otherwise the delegate looks up the arm: an entry still
- * there (temporary storage, ARM_TTL 100 ledgers) is from an earlier ledger,
- * ArmStale; an expired one is gone, NotArmed.
+ * Replay of a landed rescue's repay through the rescue delegate. A paused
+ * account refuses delegation first (contracts/account `__check_auth`).
+ * Otherwise the delegate looks up the arm: none (temporary storage, ARM_TTL 100
+ * ledgers, expired) is NotArmed; one from an earlier ledger than the
+ * simulation's is ArmStale; one from the simulation's own ledger (the rescue
+ * landed in the RPC's latest ledger) passes that check, and the rescue already
+ * used it: ArmConsumed.
  */
 /** "the rescue delegate CC55...R2JV" for a named error's contract. */
 function roleText(e: NamedError): string {
@@ -374,10 +400,14 @@ export function eventsLine(o: Outcome, e: Expect, owner?: string): string {
   return "Diagnostic events: no event names a contract error.";
 }
 
-export function replayExpect(paused: boolean, arm: { ledger: number } | null | undefined): Expect {
+export function replayExpect(paused: boolean, arm: { ledger: number } | null | undefined, simLedger?: number): Expect {
   if (paused) return E.Paused;
-  return arm ? E.ArmStale : E.NotArmed;
+  if (!arm) return E.NotArmed;
+  return simLedger !== undefined && arm.ledger === simLedger ? E.ArmConsumed : E.ArmStale;
 }
+
+/** The delegate's replay refusals: each proves a used arm cannot repay again. */
+export const REPLAY_REFUSALS: readonly Expect[] = [E.NotArmed, E.ArmStale, E.ArmConsumed];
 
 const VALID_FOR_LEDGERS = 60;
 const MAX_FEE_BPS = 200n;
@@ -517,7 +547,7 @@ export class Breaker {
       const ok = matches(outcome, expected, expectedFrom.id);
       // Cite by the code the chain returned where the attack has a second test for it (6b).
       const shown = outcome.errors.find((x) => x.contract === expectedFrom.id)?.code;
-      const ref = info.alt && shown === info.alt.code ? info.alt.ref : info.ref;
+      const ref = info.alts?.find((a) => a.code === shown)?.ref ?? info.ref;
       return { info, expected, expectedFrom, ref, ...headlineFor(outcome, expected, ok), events: eventsLine(outcome, expected, this.t.owner), why, call, auth, outcome, ok };
     };
     const viaDelegate = "the account's entry with its rescue delegate attached (CAP-71 delegated auth), as keepers send it";
@@ -612,14 +642,20 @@ export class Breaker {
         this.namer.addAccount(r.account, "replayed account");
         const paused = await view<boolean>(this.c, r.account, "paused", []).catch(() => false);
         const arm = await view<{ ledger: number } | null>(this.c, this.t.rescueDelegate, "get_arm", [sv.addr(r.account)]).catch(() => null);
-        const expected = replayExpect(paused, arm);
         const o = await this.submit(r.account, r.account, r.account, r.account, [{ type: REQ.REPAY, asset: this.pusdSac, amount: r.sent }]);
+        // The arm read and the simulation can fall in different ledgers (the
+        // arm expiring, or a new ledger closing in between), so any of the
+        // delegate's replay refusals counts; the one it raised is the one shown.
+        const raised = paused ? undefined : REPLAY_REFUSALS.find((x) => x.kind === "contract" && o.errors.some((y) => y.contract === this.t.rescueDelegate && y.code === x.code));
+        const expected = raised ?? replayExpect(paused, arm, o.latestLedger);
         const at = `the rescue in ledger ${r.ledger} (tx ${r.hash.slice(0, 8)}, ${r.from === "events" ? "the newest the RPC has" : "kept in break-targets.json"})`;
         const why = paused
           ? `The account of ${at} is paused by its owner, so it refuses every delegated entry before the delegate is asked.`
-          : arm
-            ? `The arm of ${at} is still stored, but the delegate honours an arm only in the ledger it was set, so the replay is refused as stale.`
-            : `The arm of ${at} lived only in that ledger and has expired, so the delegate finds no arm and refuses the replay.`;
+          : expected === E.ArmConsumed
+            ? `The simulation ran in the ledger of ${at}, so its arm was still current, but that rescue already used it for its repay: each arm approves one repay.`
+            : expected === E.ArmStale
+              ? `The arm of ${at} is still stored, but the delegate honours an arm only in the ledger it was set, so the replay is refused as stale.`
+              : `The arm of ${at} lived only in that ledger and has expired, so the delegate finds no arm and refuses the replay.`;
         return done(expected, why, `pool.submit(${short(r.account)}, ${short(r.account)}, ${short(r.account)}, [Repay ${pusd(r.sent)}]), the repay of tx ${r.hash.slice(0, 8)} again`, viaDelegate, o, r.account);
       }
       case "7": {

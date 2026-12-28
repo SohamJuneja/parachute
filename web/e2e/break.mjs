@@ -9,7 +9,8 @@
 // error the contract tests prove, that the simulation's diagnostic events
 // show it from the expected contract, and that the result, opened with a
 // click, names that test by file:line. Exits non-zero on any miss or console error. Saves
-// docs/screenshot-break.png (E2E_SCREENSHOT). E2E_PORT, CHROME_PATH as in run.mjs.
+// docs/screenshot-break.png (E2E_SCREENSHOT); a failed run's screenshot goes to
+// E2E_SCREENSHOT or a temp folder, never docs/. E2E_PORT, CHROME_PATH as in run.mjs.
 
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,7 +44,7 @@ const EXPECT = {
   "5b": [/^RescueError::NotArmed \(201\)$/, DELEGATE(201), ["rescue_auth.rs:873-880"]],
   "6a": [/^RescueError::NotArmed \(201\)$/, DELEGATE(201), ["rescue_auth.rs:153-159"]],
   // a replay of the newest rescue: stale while its arm is still stored (properties.rs), else no arm (the expired-arm test)
-  "6b": [/^RescueError::(ArmStale \(202\)|NotArmed \(201\))$/, /\((202|201)\) raised by the rescue delegate CC55\.\.\.R2JV inside __check_auth/, ["properties.rs:365-373", "rescue_auth.rs:901-911"]],
+  "6b": [/^RescueError::(ArmStale \(202\)|NotArmed \(201\)|ArmConsumed \(203\))$/, /\((202|201|203)\) raised by the rescue delegate CC55\.\.\.R2JV inside __check_auth/, ["properties.rs:365-373", "rescue_auth.rs:901-911", "rescue_auth.rs:226-232"]],
   7: [/^AccountError::Paused \(103\)$/, /AccountError::Paused \(103\) raised by the paused target account CACX\.\.\.AQXF inside __check_auth/, ["rescue_auth.rs:702-718"]],
   "8a": [/^Error\(Auth, InvalidAction\)$/, /no contract error; inside the account's __check_auth the host reports "Unauthorized function call for address" for GBEV\.\.\.FPA2 \(the account's owner\)\.$/, ["account/src/test.rs:359-370"]],
   "8b": [/^RescueError::WrongRoot \(205\)$/, DELEGATE(205), ["rescue_auth.rs:732-752"]],
@@ -129,8 +130,8 @@ try {
       text: el.innerText,
     }));
     const ref = refs.find((x) => r.text.includes(x));
-    // 6b: 202 must cite the stale-arm test, 201 the expired-arm test
-    const refOk = id !== "6b" ? !!ref : (/202/.test(r.got) ? ref === refs[0] : ref === refs[1]);
+    // 6b: 202 must cite the stale-arm test, 201 the expired-arm test, 203 the used-arm test
+    const refOk = id !== "6b" ? !!ref : ref === refs[{ 202: 0, 201: 1, 203: 2 }[/\((\d+)\)$/.exec(r.got)?.[1]]];
     const good = r.ok === "true" && r.tag === "Refused" && want.test(r.got) && events.test(r.events) && refOk && r.why.length > 0;
     console.log(`  ${good ? "ok  " : "MISS"} ${id.padEnd(3)} ${r.got}  (${ref ?? "no ref"})\n       ${r.events}`);
     if (!good) fail(`attack ${id}: data-ok ${r.ok}, tag "${r.tag}", why "${r.why.slice(0, 60)}", got "${r.got}", events "${r.events}", wanted ${want}, ${events} and ${refs}\n${r.text}`);
@@ -147,7 +148,10 @@ try {
   console.log(`screenshot: ${SCREENSHOT}`);
 } catch (e) {
   fail(`at ${secs()}: ${e?.message ?? e}`);
-  await page.screenshot({ path: join(ROOT, "docs", "screenshot-break-failed.png"), fullPage: true }).catch(() => undefined);
+  // A failed run's screenshot goes to E2E_SCREENSHOT when it is set, else to a new temp folder; never to docs/.
+  const shot = process.env.E2E_SCREENSHOT ? SCREENSHOT : join(mkdtempSync(join(tmpdir(), "parachute-e2e-failed-")), "screenshot-break-failed.png");
+  mkdirSync(dirname(shot), { recursive: true });
+  await page.screenshot({ path: shot, fullPage: true }).then(() => console.error(`failure screenshot: ${shot}`)).catch(() => undefined);
 } finally {
   await browser.close().catch(() => browser.process()?.kill("SIGKILL"));
   if (server) await new Promise((r) => server.httpServer.close(r));

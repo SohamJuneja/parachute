@@ -238,6 +238,10 @@
     grid-row: 3;
     padding-left: 4.2rem;
     align-self: center;
+    /* a long tag ("Refused, reason not shown") wraps in its column instead of running under the button */
+    white-space: normal;
+    overflow-wrap: break-word;
+    min-width: 0;
   }
   .brk-row .run {
     grid-column: 2;

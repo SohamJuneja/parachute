@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { xdr } from "@stellar/stellar-sdk";
-import { ATTACKS, diagnose, eventsLine, type Expect, headlineFor, matches, type Outcome, primaryError, refText, refUrl, replayExpect, type TestRef, UNVERIFIED } from "./attacks.ts";
+import { ATTACKS, diagnose, eventsLine, type Expect, headlineFor, matches, type Outcome, primaryError, refText, refUrl, REPLAY_REFUSALS, replayExpect, type TestRef, UNVERIFIED } from "./attacks.ts";
 import { mergeDeployment, type StaticDeployment } from "./deployment.ts";
 import { ErrorNamer } from "./errors.ts";
 
@@ -32,8 +32,12 @@ const SAME_CALL: Record<string, string[]> = {
   "8a": ["account_entry(&w, &w.account, pause_root(&w, true))", "w.env.set_auths(&[a])", "try_set_paused(&true)", "Error(Auth, InvalidAction)", "Unauthorized function call for address"],
   "8b": ['"set_paused", std::vec![sc(env, true)]', "delegated_entry(&w, &r.account, &[&r.delegate], root)", "try_set_paused(&true)", "assert_code(&ev, 205,"],
 };
-const SAME_CALL_ALT: Record<string, string[]> = {
-  "6b": ["l.sequence_number += 101;", "get_arm(&r.account).is_none()", "submit_invocation(&w, &r.account, &r.account, &r.account, &reqs,", "w.pool().try_submit(&r.account, &r.account, &r.account, &reqs)", "assert_code(&ev, 201,"],
+/** By attack and code: the same call in each test cited instead for that code. */
+const SAME_CALL_ALT: Record<string, Record<number, string[]>> = {
+  "6b": {
+    203: ["req(env, REPAY, &w.usdc, S7)", "w.pool().try_submit(&account, &account, &account, &small)", "assert_code(&ev, 203,"],
+    201: ["l.sequence_number += 101;", "get_arm(&r.account).is_none()", "submit_invocation(&w, &r.account, &r.account, &r.account, &reqs,", "w.pool().try_submit(&r.account, &r.account, &r.account, &reqs)", "assert_code(&ev, 201,"],
+  },
 };
 const SAME_CALL_NEXT: Record<string, string[]> = {
   "4b": ["fee_invocation(&w, &account, &other, armed_fee)", "usdc.try_transfer(&account, &other, &armed_fee)", "assert_code(&ev, 215,"],
@@ -52,8 +56,10 @@ test("every cited test makes the same call as the attack and asserts the same re
   };
   for (const a of ATTACKS) {
     check(a.id, a.ref, SAME_CALL[a.id]);
-    if (a.alt) check(`${a.id} alt`, a.alt.ref, SAME_CALL_ALT[a.id]);
-    else assert.equal(SAME_CALL_ALT[a.id], undefined, `${a.id} has no alt`);
+    if (a.alts) {
+      assert.deepEqual(a.alts.map((x) => x.code).sort(), Object.keys(SAME_CALL_ALT[a.id] ?? {}).map(Number).sort(), `${a.id} alt codes`);
+      for (const x of a.alts) check(`${a.id} alt ${x.code}`, x.ref, SAME_CALL_ALT[a.id]![x.code]);
+    } else assert.equal(SAME_CALL_ALT[a.id], undefined, `${a.id} has no alt`);
     if (a.next) check(`${a.id} next`, a.next.ref, SAME_CALL_NEXT[a.id]);
     else assert.equal(SAME_CALL_NEXT[a.id], undefined, `${a.id} has no next wall`);
   }
@@ -150,10 +156,19 @@ test("a contract refusal matches only its own code and name", () => {
   assert.ok(!matches({ ...refused({ errors: [named(201, "RescueError::NotArmed")] }), refused: false }, e));
   assert.equal(primaryError(refused({ errors: [named(103, "AccountError::Paused"), named(201, "RescueError::NotArmed")] }), e), "RescueError::NotArmed (201)");
   assert.equal(headlineFor({ ...refused({}), refused: false, raw: "accepted" }, e, false).headline.tag, "NOT refused");
-  assert.equal(headlineFor(refused({ host: "Error(Contract, #302)", errors: [named(302, "GuardError::HfAboveTrigger")] }), e, false).headline.tag, "Refused, but not as expected");
+  // The events name another code: "Refused" with that error, and a note that it is not counted.
+  const other = headlineFor(refused({ host: "Error(Contract, #302)", errors: [named(302, "GuardError::HfAboveTrigger")] }), e, false);
+  assert.deepEqual(other.headline, { tag: "Refused", error: "GuardError::HfAboveTrigger (302)" });
+  assert.match(other.unshown!, /not the expected RescueError::NotArmed \(201\), so this result is not counted\.$/);
+  // A host error with no contract code behind it: refused, but not as expected.
+  assert.equal(headlineFor(refused({ host: "Error(Storage, ExceededLimit)" }), e, false).headline.tag, "Refused, but not as expected");
 });
 
-test("a replay meets the pause, a stale arm or no arm", () => {
+test("a replay meets the pause, a stale arm, its own ledger's used arm, or no arm", () => {
+  assert.deepEqual(replayExpect(false, { ledger: 5 }, 5), { kind: "contract", code: 203, name: "RescueError::ArmConsumed" });
+  assert.deepEqual(replayExpect(false, { ledger: 5 }, 6), { kind: "contract", code: 202, name: "RescueError::ArmStale" });
+  assert.deepEqual(replayExpect(true, { ledger: 5 }, 5), { kind: "contract", code: 103, name: "AccountError::Paused" });
+  assert.deepEqual(REPLAY_REFUSALS.map((x) => (x.kind === "contract" ? x.code : 0)), [201, 202, 203]);
   assert.deepEqual(replayExpect(true, { ledger: 5 }), replayExpect(true, null));
   assert.deepEqual(replayExpect(true, null), { kind: "contract", code: 103, name: "AccountError::Paused" });
   assert.deepEqual(replayExpect(false, { ledger: 5 }), { kind: "contract", code: 202, name: "RescueError::ArmStale" });
