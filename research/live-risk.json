@@ -1,0 +1,133 @@
+{
+  "pool": "CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO",
+  "rpc": "https://soroban-rpc.mainnet.stellar.gateway.fm",
+  "ledger": 66239931,
+  "time": "2026-12-28T20:52:25.000Z",
+  "positions_from_ledger": 66239929,
+  "event_window": {
+    "from_ledger": 66118996,
+    "from_time": "2026-12-21T20:52:51Z",
+    "to_ledger": 66239917,
+    "to_time": "2026-12-28T20:51:15Z",
+    "retention_ledgers": 120960,
+    "events": {
+      "supply": 6376,
+      "withdraw": 6348,
+      "supply_collateral": 133,
+      "flash_loan": 457,
+      "repay": 529,
+      "withdraw_collateral": 106,
+      "borrow": 74,
+      "new_auction:2": 29,
+      "fill_auction:2": 29,
+      "reserve_emission_update": 3,
+      "gulp_emissions": 1,
+      "new_auction:0": 3,
+      "fill_auction:0": 4
+    },
+    "liquidation_fills": [
+      {
+        "ledger": 66164020,
+        "time": "2026-12-24T11:25:25Z",
+        "user": "GBOAHDCZSCHETD44PV62FW6P3LSNLYR4VQKES2VE5FRMWRAMCE6ZDQ7D",
+        "tx": "2cc366709dd54e3bfc786987e1f048fe25114ce444de65759344815f22f2d9f9"
+      },
+      {
+        "ledger": 66164560,
+        "time": "2026-12-24T12:10:25Z",
+        "user": "GBOAHDCZSCHETD44PV62FW6P3LSNLYR4VQKES2VE5FRMWRAMCE6ZDQ7D",
+        "tx": "da904351f392d1ede6ffa09436b531deff82dbb07c9cf66be9b8403522e68009"
+      },
+      {
+        "ledger": 66231087,
+        "time": "2026-12-28T08:35:18Z",
+        "user": "GCWVWZFZH3ARDO3QHMIESHXWZQZVI3GZXY4L2WT3GE6J3XXIQW2SQJGQ",
+        "tx": "5d92c94a19da6cf26890caa3cf7c90d3fd70d458933a54c0b5332a6a4aa502a5"
+      },
+      {
+        "ledger": 66231088,
+        "time": "2026-12-28T08:35:23Z",
+        "user": "GCWVWZFZH3ARDO3QHMIESHXWZQZVI3GZXY4L2WT3GE6J3XXIQW2SQJGQ",
+        "tx": "d361acf0ac3d4c99ece437418ef86aea6fb0328c714f70d26f51f886c7c93cbc"
+      }
+    ]
+  },
+  "oracle": {
+    "contract": "CCVTVW2CVA7JLH4ROQGP3CU4T3EXVCK66AZGSM4MUQPXAI4QHCZPOATS",
+    "base": [
+      "Other",
+      "USD"
+    ],
+    "decimals": 7
+  },
+  "reserves": [
+    {
+      "index": 0,
+      "asset": "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA",
+      "decimals": 7,
+      "c_factor": 7500000,
+      "l_factor": 7500000,
+      "price": "0.1103",
+      "price_time": "2026-12-28T20:50:00.000Z"
+    },
+    {
+      "index": 1,
+      "asset": "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
+      "decimals": 7,
+      "c_factor": 9500000,
+      "l_factor": 9500000,
+      "price": "0.9999",
+      "price_time": "2026-12-28T20:50:00.000Z"
+    },
+    {
+      "index": 2,
+      "asset": "CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV",
+      "decimals": 7,
+      "c_factor": 9500000,
+      "l_factor": 9500000,
+      "price": "1.0669",
+      "price_time": "2026-12-28T20:50:00.000Z"
+    }
+  ],
+  "addresses": 68,
+  "open_loans": 12,
+  "debt_usd": 23823772.146178,
+  "pool_debt_usd": 23914851.1110086,
+  "lowest_hf": [
+    {
+      "hf": "1.1728",
+      "debt_usd": 15
+    },
+    {
+      "hf": "1.2181",
+      "debt_usd": 2754
+    },
+    {
+      "hf": "1.3408",
+      "debt_usd": 954
+    },
+    {
+      "hf": "1.4151",
+      "debt_usd": 757
+    },
+    {
+      "hf": "1.4201",
+      "debt_usd": 58909
+    }
+  ],
+  "under": {
+    "1.10": {
+      "loans": 0,
+      "debt_usd": 0
+    },
+    "1.05": {
+      "loans": 0,
+      "debt_usd": 0
+    },
+    "1.00": {
+      "loans": 0,
+      "debt_usd": 0
+    }
+  },
+  "loans_under_1_10": []
+}

@@ -2,6 +2,8 @@
 
 Goal: every user-liquidation auction (type 0) filled on Blend v2 and v2.1 mainnet pools.
 
+For the open loans on the v2.1 pool right now and how close they are to liquidation, see [live-risk.md](live-risk.md) (`npm run live-risk`, RPC only).
+
 **2026-12-22, Hubble (BigQuery): 449 type-0 fills of 331 auctions, 2025-05-15 to 2026-12-20 UTC.** "Hubble history" below has the method, the numbers and every job's bytes billed. `blend_mainnet_liquidations.csv` holds those fills.
 
 2026-12-18, RPC only: the 7-day RPC window held zero type-0 events. That run is kept below as written ("RPC window").
