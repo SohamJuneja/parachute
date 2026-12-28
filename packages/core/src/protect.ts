@@ -23,7 +23,7 @@
 import { Address, Asset, type Keypair, Operation, type rpc, scValToNative, type Transaction, xdr } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
 import { mulCeil, mulFloor, SCALAR_12, SCALAR_7 } from "./auction.ts";
-import { type Chain, contractExists, contractIdFor, fmt7, type InvokeOpts, type ReadWriteRule, REQ, request, S7, type Sent, sha256, sv, txLink, view } from "./chain.ts";
+import { blendEmissionKeys, type Chain, contractExists, contractIdFor, fmt7, type InvokeOpts, type ReadWriteRule, REQ, request, S7, type Sent, sha256, sv, txLink, view } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { describeError, ErrorNamer } from "./errors.ts";
 import { HF_NO_DEBT } from "./market.ts";
@@ -109,6 +109,31 @@ export type Plan = {
     | { kind: "classic"; ops: xdr.Operation[] };
 };
 
+/**
+ * Every Soroban plan declares the pool's emission entries (EmisData, UserEmis)
+ * read-write, as rescues and moves do (chain.ts withReadWrite, rescuer.ts
+ * assembleRescue): on a busy pool a submit simulated one ledger after another
+ * user's only reads them and is then refused "outside of the footprint" (Blend
+ * TestnetV2 tx acf09178). The rule moves only keys the simulation read, so a
+ * plan that does not touch the pool pays nothing for it.
+ */
+const soroban = (st: Deployment, op: xdr.Operation, owners?: Record<string, string>, cpuMarginPct?: number): Plan["build"] => ({
+  kind: "soroban",
+  op,
+  readWrite: blendEmissionKeys(st.contracts.pool!),
+  ...(owners ? { owners } : {}),
+  ...(cpuMarginPct ? { cpuMarginPct } : {}),
+});
+/**
+ * Instruction margin for a plan that submits to the pool: simulated with no
+ * time elapsed, Blend skips each touched reserve's emission update, about
+ * 290,000 instructions apiece in the ledger where it runs (a TestnetV2 repay:
+ * 2,592,936 simulated and refused in tx f98b223f, 2,863,273 with the update in
+ * tx 0e1eef84), against about 3M for an open or repay. 25%, as for moves; at 3
+ * stroops per 10,000 instructions (chain.ts FEE_PER_10K_INSTRUCTIONS) about 225 stroops.
+ */
+export const POOL_SUBMIT_CPU_MARGIN_PCT = 25;
+
 /** The prepareOp options a Soroban plan asks for. */
 export const planOpts = (b: { owners?: Record<string, string>; cpuMarginPct?: number; readWrite?: ReadWriteRule[] }): InvokeOpts => ({
   owners: b.owners,
@@ -126,15 +151,15 @@ export function deployPlan(st: Deployment, owner: string, index: number): Plan {
       `It names the Parachute rescue delegate (${short(delegate)}), which can only repay your own debt from your own reserve, and only when the guard says the loan is falling.`,
       `Its address is fixed by your wallet address and slot ${index}, so it can be found again from any device.`,
     ],
-    build: {
-      kind: "soroban",
-      op: Operation.createCustomContract({
+    build: soroban(
+      st,
+      Operation.createCustomContract({
         address: new Address(owner),
         wasmHash: Buffer.from(st.wasm.account!, "hex"),
         salt: Buffer.from(protectSalt(index)),
         constructorArgs: [sv.addr(owner), sv.addr(delegate)],
       }),
-    },
+    ),
   };
 }
 
@@ -143,7 +168,7 @@ export function fundPlan(st: Deployment, owner: string, account: string, amount:
     id: "fund",
     title: `Send ${fmtAmount(amount)} XLM to your account`,
     summary: [`Moves ${fmtAmount(amount)} testnet XLM from your wallet into your Parachute account, to use as collateral.`],
-    build: { kind: "soroban", op: tokenCall(st.assets.xlm!.sac, "transfer", [sv.addr(owner), sv.addr(account), sv.i128(amount)]) },
+    build: soroban(st, tokenCall(st.assets.xlm!.sac, "transfer", [sv.addr(owner), sv.addr(account), sv.i128(amount)])),
   };
 }
 
@@ -157,7 +182,7 @@ export function openPlan(st: Deployment, owner: string, account: string, collate
       `Health factor right after: about ${fmtHf(hfAtOpen)}. Blend liquidates below 1.00.`,
       "The PUSD you borrow stays in your Parachute account. That balance is your reserve: rescues are paid from it.",
     ],
-    build: { kind: "soroban", op: submitOp(st, account, reqs), owners: { [account]: owner } },
+    build: soroban(st, submitOp(st, account, reqs), { [account]: owner }, POOL_SUBMIT_CPU_MARGIN_PCT),
   };
 }
 
@@ -171,22 +196,18 @@ export function registerPlan(st: Deployment, owner: string, account: string, s: 
       `Cap ${fmtAmount(s.cap)} PUSD: the most one rescue may repay from your reserve.`,
       "Each rescue pays the keeper a fee from your reserve, capped by the guard: 0.25% of the amount repaid at the trigger, rising to 2% as the health factor nears 1.00 (contracts/guard/src/fee.rs).",
     ],
-    build: {
-      kind: "soroban",
-      op: contractCall(st.contracts.guard!, "register", [sv.addr(account), sv.i128(s.trigger), sv.i128(s.target), sv.i128(s.cap)]),
-      owners: { [account]: owner },
-    },
+    build: soroban(st, contractCall(st.contracts.guard!, "register", [sv.addr(account), sv.i128(s.trigger), sv.i128(s.target), sv.i128(s.cap)]), { [account]: owner }),
   };
 }
 
-export function pausePlan(owner: string, account: string, paused: boolean): Plan {
+export function pausePlan(st: Deployment, owner: string, account: string, paused: boolean): Plan {
   return {
     id: paused ? "pause" : "resume",
     title: paused ? "Pause protection" : "Resume protection",
     summary: paused
       ? ["Stops every rescue: your account refuses the rescue delegate until you resume. Your settings stay as they are.", "Blend can still liquidate the loan while protection is paused."]
       : ["Lets keepers rescue the loan again when it falls below the trigger."],
-    build: { kind: "soroban", op: contractCall(account, "set_paused", [sv.bool(paused)]), owners: { [account]: owner } },
+    build: soroban(st, contractCall(account, "set_paused", [sv.bool(paused)]), { [account]: owner }),
   };
 }
 
@@ -200,7 +221,7 @@ export function reservePlan(st: Deployment, owner: string, account: string, amou
       `Sends ${fmtAmount(amount)} ${code} from your wallet to your Parachute account. Rescues repay your debt from this balance, and the keeper's fee comes out of it.`,
       "You can withdraw it back to your wallet at any time.",
     ],
-    build: { kind: "soroban", op: tokenCall(st.assets.pusd!.sac, "transfer", [sv.addr(owner), sv.addr(account), sv.i128(amount)]) },
+    build: soroban(st, tokenCall(st.assets.pusd!.sac, "transfer", [sv.addr(owner), sv.addr(account), sv.i128(amount)])),
   };
 }
 
@@ -209,7 +230,7 @@ export function withdrawPlan(st: Deployment, owner: string, account: string, amo
     id: "withdraw",
     title: `Withdraw ${fmtAmount(amount)} PUSD from the reserve`,
     summary: [`Sends ${fmtAmount(amount)} PUSD from your account's reserve to your wallet. A smaller reserve means smaller rescues.`],
-    build: { kind: "soroban", op: tokenCall(st.assets.pusd!.sac, "transfer", [sv.addr(account), sv.addr(owner), sv.i128(amount)]), owners: { [account]: owner } },
+    build: soroban(st, tokenCall(st.assets.pusd!.sac, "transfer", [sv.addr(account), sv.addr(owner), sv.i128(amount)]), { [account]: owner }),
   };
 }
 
@@ -218,7 +239,7 @@ export function repayPlan(st: Deployment, owner: string, account: string, amount
     id: "repay",
     title: `Repay ${fmtAmount(amount)} PUSD`,
     summary: [`Repays ${fmtAmount(amount)} PUSD of your Blend debt from your account's reserve. Anything above the debt comes back to your account.`],
-    build: { kind: "soroban", op: submitOp(st, account, [request(REQ.REPAY, st.assets.pusd!.sac, amount)]), owners: { [account]: owner } },
+    build: soroban(st, submitOp(st, account, [request(REQ.REPAY, st.assets.pusd!.sac, amount)]), { [account]: owner }, POOL_SUBMIT_CPU_MARGIN_PCT),
   };
 }
 

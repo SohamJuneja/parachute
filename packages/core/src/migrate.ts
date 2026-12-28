@@ -39,10 +39,12 @@
 
 import { Operation, type xdr } from "@stellar/stellar-sdk";
 import { mulCeil, mulFloor, SCALAR_12, SCALAR_7 } from "./auction.ts";
-import { blendEmissionKeys, type Chain, fmt7, type InvokeOpts, prepareOp, type ReadWriteRule, REQ, request, sv, view } from "./chain.ts";
+import { blendEmissionKeys, type Chain, fmt7, type InvokeOpts, prepareOp, type ReadWriteRule, REQ, request, SimFailed, sv, view } from "./chain.ts";
+import { contractCodes, hostMessages } from "./errors.ts";
+import { instanceWasm } from "./ttl.ts";
 import type { Deployment } from "./deployment.ts";
 import { HF_NO_DEBT } from "./market.ts";
-import { fmtAmount, fmtHf, hfFrom, type LoanMarket, type Plan, planOpts, protectAccountId, protectSalt, readMarketView, short } from "./protect.ts";
+import { fmtAmount, fmtHf, hfFrom, type LoanMarket, type Plan, planOpts, POOL_SUBMIT_CPU_MARGIN_PCT, protectAccountId, protectSalt, readMarketView, short } from "./protect.ts";
 
 /** contracts/migrator FLOOR: the lowest HF a step or a chunk may leave either loan at. */
 export const MIGRATE_FLOOR = 10_100_000n;
@@ -116,6 +118,9 @@ export const migrateDust = (coll: bigint): bigint => coll / 1_000_000n + 100n;
 export const COLLECT_MAX = 10_000_000n;
 
 export class CannotMigrate extends Error {}
+
+/** readMigrateState's problem for a wallet with nothing on the pool. */
+export const NO_WALLET_LOAN = "the wallet has no loan on this pool";
 
 const underFloor = (hf: bigint, floor: bigint): string => `the wallet's HF ${fmtHf(hf)} is at or under the floor ${fmtHf(floor)}: repay some debt or add collateral first`;
 
@@ -232,17 +237,50 @@ export type MigrateState = {
   auctions: { wallet: boolean; account: boolean };
 };
 
-/** Blend get_auction(0, user) panics when there is none (pool/src/contract.rs:580-582). */
-const hasAuction = (c: Chain, pool: string, user: string): Promise<boolean> =>
+/**
+ * Blend's get_auction(0, user) unwraps a temporary entry that is missing when
+ * there is no auction (pool/src/contract.rs:580-582, storage.rs:607-616), so
+ * the simulation traps: host message "VM call trapped:
+ * UnreachableCodeReached", Error(WasmVm, InvalidAction), no contract error
+ * (read on both pools, 2026-12-27). Only that failure means "no auction".
+ */
+export function isNoAuctionTrap(e: unknown): boolean {
+  if (!(e instanceof SimFailed) || contractCodes(e).length) return false;
+  return hostMessages(e.events).some((m) => /UnreachableCodeReached/.test(m)) || /Error\(WasmVm, InvalidAction\)/.test(e.text);
+}
+
+/** Is a user liquidation auction open on `user`? An RPC failure or any other error is thrown, not read as "no". */
+export const hasAuction = (c: Chain, pool: string, user: string): Promise<boolean> =>
   view(c, pool, "get_auction", [sv.u32(0), sv.addr(user)]).then(
     () => true,
-    () => false,
+    (e) => {
+      if (isNoAuctionTrap(e)) return false;
+      throw e;
+    },
   );
 
-/** The salt of the wallet's account at `account`, or null when no slot of the wallet's gives that address. */
+/** The salt of the wallet's account at `account`, or null when none of the wallet's first MAX_ACCOUNT_SLOTS slots gives that address. */
 export function accountSaltOf(c: Chain, wallet: string, account: string): Uint8Array | null {
   for (let i = 0; i < MAX_ACCOUNT_SLOTS; i++) if (protectAccountId(c, wallet, i) === account) return protectSalt(i);
   return null;
+}
+
+/**
+ * Why `account` cannot take the wallet's loan, or null when it can. `exe` is
+ * the Wasm hash its instance runs (null: a built-in executable such as a SAC;
+ * undefined: no instance), `salt` the wallet's slot salt that derives it (null
+ * when none of the first MAX_ACCOUNT_SLOTS does) and `owner` its owner(), read
+ * only for that last case.
+ */
+export function accountProblem(st: Deployment, wallet: string, account: string, exe: string | null | undefined, salt: Uint8Array | null, owner: string | null): string | null {
+  if (exe === undefined) return `${short(account)} is not deployed: deploy your Parachute account first`;
+  if (exe !== st.wasm.account) {
+    return `${short(account)} does not run Parachute's account code (it runs ${exe ? `wasm ${exe.slice(0, 8)}` : "a built-in executable"}, not ${st.wasm.account!.slice(0, 8)}), so nothing moves into it`;
+  }
+  if (salt) return null;
+  return owner === wallet
+    ? `${short(account)} is a Parachute account of your wallet's, but not in its first ${MAX_ACCOUNT_SLOTS} slots (slot ${MAX_ACCOUNT_SLOTS} or higher), which is where the move looks for it: move the loan into an account in slots 0 to ${MAX_ACCOUNT_SLOTS - 1}`
+    : `${short(account)} is a Parachute account, but your wallet did not deploy it${owner ? ` (its owner is ${short(owner)})` : ""}: the migrator moves a loan only into an account your wallet deployed itself`;
 }
 
 /** The wallet's and the account's positions on the pool, in underlying units (Blend's rounding). */
@@ -250,7 +288,7 @@ export async function readMigrateState(c: Chain, st: Deployment, wallet: string,
   const pool = st.contracts.pool!;
   const coll = st.assets.xlm!.sac;
   const debt = st.assets.pusd!.sac;
-  const [market, rx, rp, pw, pa, held, aw, aa] = await Promise.all([
+  const [market, rx, rp, pw, pa, held, aw, aa, exes] = await Promise.all([
     readMarketView(c, st),
     view<Reserve>(c, pool, "get_reserve", [sv.addr(coll)]),
     view<Reserve>(c, pool, "get_reserve", [sv.addr(debt)]),
@@ -259,6 +297,7 @@ export async function readMigrateState(c: Chain, st: Deployment, wallet: string,
     view<bigint>(c, debt, "balance", [sv.addr(wallet)]).catch(() => 0n),
     hasAuction(c, pool, wallet),
     hasAuction(c, pool, account),
+    instanceWasm(c, [account]),
   ]);
   const xi = rx.config.index;
   const pi = rp.config.index;
@@ -274,9 +313,16 @@ export async function readMigrateState(c: Chain, st: Deployment, wallet: string,
   const otherDebt = entries(pw.liabilities).filter(([k, v]) => k !== pi && v > 0n);
   if (otherColl.length) problems.push(`the wallet has collateral in ${otherColl.length} other reserve(s): only ${st.assets.xlm!.code} collateral moves`);
   if (otherDebt.length) problems.push(`the wallet owes ${otherDebt.length} other reserve(s): only ${st.assets.pusd!.code} debt moves`);
-  if (w.c === 0n && w.d === 0n) problems.push("the wallet has no loan on this pool");
-  const salt = accountSaltOf(c, wallet, account);
-  if (!salt) problems.push(`${short(account)} is not a Parachute account your wallet deployed`);
+  if (w.c === 0n && w.d === 0n) problems.push(NO_WALLET_LOAN);
+  // The account must run Parachute's account code: the migrator checks only
+  // that the wallet deployed it (with_address(wallet, salt)), and a wallet can
+  // deploy any contract there, a malicious one included.
+  const exe = exes.get(account);
+  const slotSalt = accountSaltOf(c, wallet, account);
+  const owner = exe === st.wasm.account && !slotSalt ? await view<string>(c, account, "owner", []).catch(() => null) : null;
+  const bad = accountProblem(st, wallet, account, exe, slotSalt, owner);
+  if (bad) problems.push(bad);
+  const salt = bad ? null : slotSalt;
   return {
     wallet,
     account,
@@ -310,8 +356,33 @@ export function auctionStep(s: MigrateState): MigrateTx | null {
   return { kind: "cancel-auction", auctionOf: who, steps: [], last: null, ownRepay: 0n, minHf: 0n, end: s.book, walletHfAfter: s.walletHf, accountHfAfter: s.accountHf };
 }
 
+/** True when the wallet's loan is gone (moved, or never there). */
+export const walletLoanGone = (s: MigrateState): boolean => s.book.wc === 0n && s.book.wd === 0n;
+
+/**
+ * After the move, while the wallet's loan is gone: an open auction on the
+ * account's loan that cannot be cancelled now (HF at or under the floor). The
+ * move is done, so this does not stop it; it says what to do instead.
+ */
+export function accountAuctionNotice(s: MigrateState): string | null {
+  if (!walletLoanGone(s) || !s.auctions.account || s.accountHf > MIGRATE_FLOOR) return null;
+  return (
+    `Your wallet's loan has moved, but Blend has a liquidation auction open on your account's loan (HF ${fmtHf(s.accountHf)}). ` +
+    `Blend cancels it only in a transaction that leaves the loan healthy. Turn on protection with a reserve now: a keeper's rescue repays from the reserve and deletes the auction in the same transaction. ` +
+    "Or repay some debt yourself. Until then a liquidator may fill the auction."
+  );
+}
+
 /** Every transaction still to send for `s`: auction cancels first, then the move. */
 export function planFromState(s: MigrateState, n: number): MigrateTx[] {
+  if (walletLoanGone(s) && s.auctions.account) {
+    // the move is done; only the account's auction is left (cancelled here while it can be, else accountAuctionNotice)
+    const rest = s.problems.filter((p) => p !== NO_WALLET_LOAN);
+    if (rest.length) throw new CannotMigrate(rest.join("; "));
+    const notice = accountAuctionNotice(s);
+    if (notice) throw new CannotMigrate(notice);
+    return [{ kind: "cancel-auction", auctionOf: "account", steps: [], last: null, ownRepay: 0n, minHf: 0n, end: s.book, walletHfAfter: s.walletHf, accountHfAfter: s.accountHf }];
+  }
   if (s.problems.length) throw new CannotMigrate(s.problems.join("; "));
   const cancel = auctionStep(s);
   if (cancel) {
@@ -432,31 +503,73 @@ export async function estimateMigration(c: Chain, st: Deployment, s: MigrateStat
   return { txs, firstFee, laterFees, totalFee, text };
 }
 
+/** What a move transaction did, and how that is known. */
+export type MoveOutcome = {
+  /** true: it landed; false: it did not (failed on chain, or not landed as far as the chain shows) */
+  landed: boolean;
+  /** "transaction": getTransaction on its hash answered; "positions": it did not, so the pool positions decided */
+  from: "transaction" | "positions";
+  text: string;
+  /** chain state read afterwards, when it could be read */
+  after: MigrateState | null;
+};
+
 /**
- * What a move transaction whose result is unknown (not confirmed in time, an
- * RPC error) did, from the state it was planned on and chain state read
- * after. Interest only ever raises both positions, so a lower collateral or
- * debt on the wallet means the move landed; a cancel landed when its auction
- * is gone.
+ * What a move transaction whose result is unknown to the sender (not confirmed
+ * in time, an RPC error while sending or polling) did. The transaction's own
+ * hash is asked first (getTransaction): SUCCESS or FAILED settles it. Only
+ * when the RPC has no record of it (NOT_FOUND) or cannot be reached are the
+ * pool positions compared with the state it was planned on (positionsOutcome).
  */
-export function moveOutcome(before: MigrateState, after: MigrateState, t: MigrateTx): { landed: boolean; text: string } {
+export async function moveOutcome(c: Chain, hash: string, before: MigrateState, readAfter: () => Promise<MigrateState>, t: MigrateTx): Promise<MoveOutcome> {
+  let status: string | null = null;
+  let ledger: number | undefined;
+  try {
+    const r = await c.server.getTransaction(hash);
+    status = r.status;
+    ledger = "ledger" in r ? (r as { ledger?: number }).ledger : undefined;
+  } catch {
+    status = null;
+  }
+  const after = await readAfter().catch(() => null);
+  const now = after ? ` ${positionsLine(after)}` : "";
+  if (status === "SUCCESS") return { landed: true, from: "transaction", after, text: `The network shows transaction ${hash.slice(0, 8)} succeeded${ledger ? ` in ledger ${ledger}` : ""}.${now}` };
+  if (status === "FAILED") return { landed: false, from: "transaction", after, text: `The network shows transaction ${hash.slice(0, 8)} failed: it reverted whole, nothing moved.${now} Review it again to plan it from fresh chain state.` };
+  if (!after) {
+    throw new Error(`neither transaction ${hash.slice(0, 8)} nor the pool could be read just now, so it is not known whether it landed: check the explorer for your wallet before reviewing again`);
+  }
+  const o = positionsOutcome(before, after, t);
+  const why = status === "NOT_FOUND" ? `The network has no record of transaction ${hash.slice(0, 8)} yet` : `Transaction ${hash.slice(0, 8)} could not be looked up`;
+  return { ...o, from: "positions", after, text: `${why}, so the pool positions decide. ${o.text}` };
+}
+
+const positionsLine = (a: MigrateState): string =>
+  `Your wallet now has ${fmtAmount(a.book.wc)} XLM collateral and ${fmtAmount(a.book.wd)} debt on the pool; your account ${fmtAmount(a.book.ac)} XLM and ${fmtAmount(a.book.ad)}.`;
+
+/**
+ * The fallback: what the pool positions say a move did, from the state it was
+ * planned on and chain state read after. Interest only ever raises both
+ * positions, so a lower collateral or debt on the wallet means the move
+ * landed; a cancel landed when its auction is gone.
+ */
+export function positionsOutcome(before: MigrateState, after: MigrateState, t: MigrateTx): { landed: boolean; text: string } {
   const landed =
     t.kind === "cancel-auction"
       ? (t.auctionOf === "wallet" ? before.auctions.wallet && !after.auctions.wallet : before.auctions.account && !after.auctions.account)
       : after.book.wc < before.book.wc || after.book.wd < before.book.wd;
-  const now = `Your wallet now has ${fmtAmount(after.book.wc)} XLM collateral and ${fmtAmount(after.book.wd)} debt on the pool; your account ${fmtAmount(after.book.ac)} XLM and ${fmtAmount(after.book.ad)}.`;
+  const now = positionsLine(after);
   return {
     landed,
     text: landed
-      ? `The chain shows it landed. ${now}`
-      : `The chain shows it has not landed. ${now} It can still land until its time bound runs out (5 minutes); a new review plans from what is on chain then, and only one of the two can land, since both use your wallet's next sequence number.`,
+      ? `They show it landed. ${now}`
+      : `They show it has not landed. ${now} It can still land until its time bound runs out (5 minutes); a new review plans from what is on chain then, and only one of the two can land, since both use your wallet's next sequence number.`,
   };
 }
 
 /** The next transaction of a move, planned from chain state read now. null when the wallet's loan is already gone. */
 export async function nextMigrateTx(c: Chain, st: Deployment, wallet: string, account: string, n: number): Promise<{ state: MigrateState; tx: MigrateTx; plan: Plan; remaining: number } | null> {
   const state = await readMigrateState(c, st, wallet, account);
-  if (state.book.wc === 0n && state.book.wd === 0n && !state.auctions.wallet && !state.auctions.account) return null;
+  if (walletLoanGone(state) && !state.auctions.wallet && (!state.auctions.account || accountAuctionNotice(state))) return null;
   const all = planFromState(state, n);
   const tx = all[0]!;
   return { state, tx, plan: migratePlan(st, wallet, account, state.salt!, tx, n, n - 1 + all.length), remaining: all.length };
@@ -476,6 +589,11 @@ export function walletLoanPlan(st: Deployment, wallet: string, collateral: bigin
       `Supplies ${fmtAmount(collateral)} XLM from your wallet itself (not a Parachute account) and borrows ${fmtAmount(borrow)} ${st.assets.pusd!.code} to your wallet, at about HF ${fmtHf(hfAtOpen)}.`,
       "This is the kind of loan most Blend users have today. The next steps move it into a Parachute account.",
     ],
-    build: { kind: "soroban", op: Operation.invokeContractFunction({ contract: st.contracts.pool!, function: "submit", args: [sv.addr(wallet), sv.addr(wallet), sv.addr(wallet), sv.vec(reqs)] }) },
+    build: {
+      kind: "soroban",
+      op: Operation.invokeContractFunction({ contract: st.contracts.pool!, function: "submit", args: [sv.addr(wallet), sv.addr(wallet), sv.addr(wallet), sv.vec(reqs)] }),
+      readWrite: poolEmissionKeys(st),
+      cpuMarginPct: POOL_SUBMIT_CPU_MARGIN_PCT,
+    },
   };
 }

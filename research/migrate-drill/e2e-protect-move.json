@@ -4,78 +4,136 @@
   "steps": [
     {
       "step": "add a PUSD trustline",
-      "seconds": 13.32,
-      "tx": "https://stellar.expert/explorer/testnet/tx/9b0417212580ffa3058b64de6572f02f1cdaaa72dbadf8ba97855779ad9cd707",
-      "readback": "Add PUSD to your wallet\nAdds a PUSD trustline to your wallet so it can receive PUSD from your reserve. This locks 0.5 XLM of your wallet's balance as a reserve.\nWHAT YOU ARE SIGNING\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDN3QKIH4V72QI76E4WISQQN2GKGD6IMWTYE7QADRP2CQ4KSMFCJXYFK\nMaximum network fee\n0.00001 XLM\nCall\nadd a PUSD trustline (issuer PUSD issuer) to your test key (GDN3Q...XYFK)\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
+      "seconds": 16.796,
+      "tx": "https://stellar.expert/explorer/testnet/tx/3ed4430c3d7052a38afb470646e4ec48e33e97cf861243b543f1a91a7536ce85",
+      "readback": "Add PUSD to your wallet\nAdds a PUSD trustline to your wallet so it can receive PUSD from your reserve. This locks 0.5 XLM of your wallet's balance as a reserve.\nWhat you are signing\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDW35ASDUI5IS3KEOOAXB6GJBJGBBK2I73DNPKWRDBACFWKTTJVR74CY\nMaximum network fee\n0.00001 XLM\nCall\nadd a PUSD trustline (issuer PUSD issuer) to your test key (GDW35...74CY)\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
     },
     {
       "step": "make a test wallet loan",
-      "seconds": 6.725,
-      "tx": "https://stellar.expert/explorer/testnet/tx/8fe0c14972248796aeb7a6e0d9e4900c455350d7f0fafa3c4be9feaa07f3efdb",
-      "readback": "Open a test loan from your wallet\nSupplies 5,000 XLM from your wallet itself (not a Parachute account) and borrows 729 PUSD to your wallet, at about HF 1.467.\nThis is the kind of loan most Blend users have today. The next steps move it into a Parachute account.\nWHAT YOU ARE SIGNING\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDN3QKIH4V72QI76E4WISQQN2GKGD6IMWTYE7QADRP2CQ4KSMFCJXYFK\nMaximum network fee\n0.0705902 XLM\nCall\nBlend pool.submit for your test key (GDN3Q...XYFK): supply collateral 5,000 XLM; borrow 729 PUSD\nAuthorizations\nyour test key (GDN3Q...XYFK) (covered by this transaction's signature) authorizes:\n  then Blend pool.submit for your test key (GDN3Q...XYFK): supply collateral 5,000 XLM; borrow 729 PUSD\n    then XLM token.transfer 5,000 XLM from your test key (GDN3Q...XYFK) to Blend pool\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
+      "seconds": 7.17,
+      "tx": "https://stellar.expert/explorer/testnet/tx/d209ed42f192a67c686e5b3ca345beb6359995bc58a130cacf50835d3f27643f",
+      "readback": "Open a test loan from your wallet\nSupplies 5,000 XLM from your wallet itself (not a Parachute account) and borrows 729 PUSD to your wallet, at about HF 1.100.\nThis is the kind of loan most Blend users have today. The next steps move it into a Parachute account.\nWhat you are signing\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDW35ASDUI5IS3KEOOAXB6GJBJGBBK2I73DNPKWRDBACFWKTTJVR74CY\nMaximum network fee\n0.1179326 XLM\nCall\nBlend pool.submit for your test key (GDW35...74CY): supply collateral 5,000 XLM; borrow 729 PUSD\nAuthorizations\nyour test key (GDW35...74CY) (covered by this transaction's signature) authorizes:\n  then Blend pool.submit for your test key (GDW35...74CY): supply collateral 5,000 XLM; borrow 729 PUSD\n    then XLM token.transfer 5,000 XLM from your test key (GDW35...74CY) to Blend pool\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
     },
     {
       "step": "deploy account",
-      "seconds": 7.724,
-      "tx": "https://stellar.expert/explorer/testnet/tx/9c47a5cbaf1bb7195f8d4fb264325130e65dc61d558b31e8b1ce151339250f51",
-      "readback": "Deploy your Parachute account\nCreates a smart account that only your wallet controls. Your loan lives in it.\nIt names the Parachute rescue delegate (CC557...R2JV), which can only repay your own debt from your own reserve, and only when the guard says the loan is falling.\nIts address is fixed by your wallet address and slot 0, so it can be found again from any device.\nWHAT YOU ARE SIGNING\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDN3QKIH4V72QI76E4WISQQN2GKGD6IMWTYE7QADRP2CQ4KSMFCJXYFK\nMaximum network fee\n0.0895437 XLM\nCall\ndeploy a Parachute account (wasm 339a5547...) from your test key (GDN3Q...XYFK): owner your test key (GDN3Q...XYFK), rescue delegate rescue delegate\nAuthorizations\nyour test key (GDN3Q...XYFK) (covered by this transaction's signature) authorizes:\n  then deploy a Parachute account (wasm 339a5547...) from your test key (GDN3Q...XYFK): owner your test key (GDN3Q...XYFK), rescue delegate rescue delegate\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
+      "seconds": 7.172,
+      "tx": "https://stellar.expert/explorer/testnet/tx/28f350f6eb4520c8d4d4201514732bdc57079c3b9be2726c7c9e0898008fe601",
+      "readback": "Deploy your Parachute account\nCreates a smart account that only your wallet controls. Your loan lives in it.\nIt names the Parachute rescue delegate (CC557...R2JV), which can only repay your own debt from your own reserve, and only when the guard says the loan is falling.\nIts address is fixed by your wallet address and slot 0, so it can be found again from any device.\nWhat you are signing\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDW35ASDUI5IS3KEOOAXB6GJBJGBBK2I73DNPKWRDBACFWKTTJVR74CY\nMaximum network fee\n0.1504845 XLM\nCall\ndeploy a Parachute account (wasm 339a5547...) from your test key (GDW35...74CY): owner your test key (GDW35...74CY), rescue delegate rescue delegate\nAuthorizations\nyour test key (GDW35...74CY) (covered by this transaction's signature) authorizes:\n  then deploy a Parachute account (wasm 339a5547...) from your test key (GDW35...74CY): owner your test key (GDW35...74CY), rescue delegate rescue delegate\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
     },
     {
-      "step": "move tx 1 (Review: transaction 1 of 2)",
-      "seconds": 8.756,
-      "tx": "https://stellar.expert/explorer/testnet/tx/d6be9bf2c9c224f2d9385a63def7049cc13b6e44c31366827a14481d4cd9ea7a",
-      "readback": "Move your loan: transaction 1 of 2\nTransaction 1 of 2: 3 steps. In each, your account supplies the XLM your wallet just withdrew and borrows PUSD, and your wallet repays with it.\nThis one finishes the move: your wallet's debt goes to zero and its collateral moves, all but 0.0003516 XLM that the next transaction collects to your wallet. Your account ends at HF 1.466.\nInside the transaction each step is planned to leave both loans at about HF 1.010. Blend refuses any step that would leave either under 1.00001, the migrator checks both against 1.010 when the transaction ends, and if anything fails, nothing happens at all.\nBetween transactions neither half is protected: the part still in your wallet is a plain Blend loan, and the part in your account is not registered with the guard until you turn protection on after the move. Sign them one after another.\nThe migrator (CBRNM...GSLA) never holds your funds: tokens go only between the pool, your wallet and your account, and it checks that before it finishes.\nWHAT YOU ARE SIGNING\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDN3QKIH4V72QI76E4WISQQN2GKGD6IMWTYE7QADRP2CQ4KSMFCJXYFK\nMaximum network fee\n0.1025919 XLM\nCall\nParachute migrator.migrate: moves your test key (GDN3Q...XYFK)'s loan into your Parachute account (CACT7...OMBZ) in 3 steps (the account borrows 729.0072097 PUSD to repay the wallet), one chunk, last withdrawal 341.665039 XLM; both loans must end at HF 1.010 or more (one that owes nothing passes)\nAuthorizations\nyour Parachute account (CACT7...OMBZ) authorizes:\n  then Parachute migrator.migrate: moves your test key (GDN3Q...XYFK)'s loan into your Parachute account (CACT7...OMBZ) in 3 steps (the account borrows 729.0072097 PUSD to repay the wallet), one chunk, last withdrawal 341.665039 XLM; both loans must end at HF 1.010 or more (one that owes nothing passes)\n    then Blend pool.submit for your Parachute account (CACT7...OMBZ): supply collateral 1,553.8130435 XLM; borrow 328.5103073 PUSD\n      then XLM token.transfer 1,553.8130435 XLM from your Parachute account (CACT7...OMBZ) to Blend pool\n    then Blend pool.submit from your test key (GDN3Q...XYFK), paid by your Parachute account (CACT7...OMBZ), to your Parachute account (CACT7...OMBZ): repay 328.5103073 PUSD; withdraw collateral 1,552.2607839 XLM\n      then PUSD token.transfer 328.5103073 PUSD from your Parachute account (CACT7...OMBZ) to Blend pool\n    then Blend pool.submit for your Parachute account (CACT7...OMBZ): supply collateral 1,552.2607839 XLM; borrow 328.5106359 PUSD\n      then XLM token.transfer 1,552.2607839 XLM from your Parachute account (CACT7...OMBZ) to Blend pool\n    then Blend pool.submit from your test key (GDN3Q...XYFK), paid by your Parachute account (CACT7...OMBZ), to your Parachute account (CACT7...OMBZ): repay 328.5106359 PUSD; withdraw collateral 1,552.260782 XLM\n      then PUSD token.transfer 328.5106359 PUSD from your Parachute account (CACT7...OMBZ) to Blend pool\n    then Blend pool.submit for your Parachute account (CACT7...OMBZ): supply collateral 1,552.260782 XLM; borrow 71.9862665 PUSD\n      then XLM token.transfer 1,552.260782 XLM from your Parachute account (CACT7...OMBZ) to Blend pool\n    then Blend pool.submit from your test key (GDN3Q...XYFK), paid by your Parachute account (CACT7...OMBZ), to your Parachute account (CACT7...OMBZ): repay 71.9862665 PUSD; withdraw collateral 341.665039 XLM\n      then PUSD token.transfer 71.9862665 PUSD from your Parachute account (CACT7...OMBZ) to Blend pool\n    then Blend pool.submit from your Parachute account (CACT7...OMBZ), paid by your Parachute account (CACT7...OMBZ), to your test key (GDN3Q...XYFK): supply collateral 341.665039 XLM\n      then XLM token.transfer 341.665039 XLM from your Parachute account (CACT7...OMBZ) to Blend pool\nyour test key (GDN3Q...XYFK) (covered by this transaction's signature) authorizes:\n  then your Parachute account (CACT7...OMBZ).__check_auth for payload 00d4acfb5593e6c8...: approves the authorization above, and only it\nyour test key (GDN3Q...XYFK) (covered by this transaction's signature) authorizes:\n  then Parachute migrator.migrate: moves your test key (GDN3Q...XYFK)'s loan into your Parachute account (CACT7...OMBZ) in 3 steps (the account borrows 729.0072097 PUSD to repay the wallet), one chunk, last withdrawal 341.665039 XLM; both loans must end at HF 1.010 or more (one that owes nothing passes)\n    then Blend pool.submit from your test key (GDN3Q...XYFK), paid by your test key (GDN3Q...XYFK), to your Parachute account (CACT7...OMBZ): withdraw collateral 1,553.8130435 XLM\n    then Blend pool.submit from your test key (GDN3Q...XYFK), paid by your Parachute account (CACT7...OMBZ), to your Parachute account (CACT7...OMBZ): repay 328.5103073 PUSD; withdraw collateral 1,552.2607839 XLM\n    then Blend pool.submit from your test key (GDN3Q...XYFK), paid by your Parachute account (CACT7...OMBZ), to your Parachute account (CACT7...OMBZ): repay 328.5106359 PUSD; withdraw collateral 1,552.260782 XLM\n    then Blend pool.submit from your test key (GDN3Q...XYFK), paid by your Parachute account (CACT7...OMBZ), to your Parachute account (CACT7...OMBZ): repay 71.9862665 PUSD; withdraw collateral 341.665039 XLM\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
+      "step": "move tx 1 (Review: transaction 1 of 3)",
+      "seconds": 13.317,
+      "tx": "https://stellar.expert/explorer/testnet/tx/4f4d829503bb6d458fb8b7596b09c499ca98b28ea4eb977e7434b4a5e2900807",
+      "readback": "Move your loan: transaction 1 of 3\nTransaction 1 of 3: 8 steps. In each, your account supplies the XLM your wallet just withdrew and borrows PUSD, and your wallet repays with it.\nIt moves about 3,538.65 XLM and leaves both loans near HF 1.099 (wallet 1.100). The migrator refuses it if either would end under 1.094.\nInside the transaction each step is planned to leave both loans at about HF 1.010. Blend refuses any step that would leave either under 1.00001, the migrator checks both against 1.010 when the transaction ends, and if anything fails, nothing happens at all.\nBetween transactions neither half is protected: the part still in your wallet is a plain Blend loan, and the part in your account is not registered with the guard until you turn protection on after the move. Sign them one after another.\nThe migrator (CBRNM...GSLA) never holds your funds: tokens go only between the pool, your wallet and your account, and it checks that before it finishes.\nWhat you are signing\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDW35ASDUI5IS3KEOOAXB6GJBJGBBK2I73DNPKWRDBACFWKTTJVR74CY\nMaximum network fee\n0.1741622 XLM\nCall\nParachute migrator.migrate: moves your test key (GDW35...74CY)'s loan into your Parachute account (CDL4X...UGK5) in 8 steps (the account borrows 515.9768381 PUSD to repay the wallet), one chunk, last withdrawal 287.4866429 XLM; both loans must end at HF 1.094 or more (one that owes nothing passes)\nAuthorizations\nyour Parachute account (CDL4X...UGK5) authorizes:\n  then Parachute migrator.migrate: moves your test key (GDW35...74CY)'s loan into your Parachute account (CDL4X...UGK5) in 8 steps (the account borrows 515.9768381 PUSD to repay the wallet), one chunk, last withdrawal 287.4866429 XLM; both loans must end at HF 1.094 or more (one that owes nothing passes)\n    then Blend pool.submit for your Parachute account (CDL4X...UGK5): supply collateral 406.7507287 XLM; borrow 64.4970483 PUSD\n      then XLM token.transfer 406.7507287 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4970483 PUSD; withdraw collateral 406.3443836 XLM\n      then PUSD token.transfer 64.4970483 PUSD from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit for your Parachute account (CDL4X...UGK5): supply collateral 406.3443836 XLM; borrow 64.4971128 PUSD\n      then XLM token.transfer 406.3443836 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971128 PUSD; withdraw collateral 406.3443836 XLM\n      then PUSD token.transfer 64.4971128 PUSD from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit for your Parachute account (CDL4X...UGK5): supply collateral 406.3443836 XLM; borrow 64.4971128 PUSD\n      then XLM token.transfer 406.3443836 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971128 PUSD; withdraw collateral 406.3443831 XLM\n      then PUSD token.transfer 64.4971128 PUSD from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit for your Parachute account (CDL4X...UGK5): supply collateral 406.3443831 XLM; borrow 64.4971128 PUSD\n      then XLM token.transfer 406.3443831 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971128 PUSD; withdraw collateral 406.3443835 XLM\n      then PUSD token.transfer 64.4971128 PUSD from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit for your Parachute account (CDL4X...UGK5): supply collateral 406.3443835 XLM; borrow 64.4971128 PUSD\n      then XLM token.transfer 406.3443835 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971128 PUSD; withdraw collateral 406.3443827 XLM\n      then PUSD token.transfer 64.4971128 PUSD from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit for your Parachute account (CDL4X...UGK5): supply collateral 406.3443827 XLM; borrow 64.4971129 PUSD\n      then XLM token.transfer 406.3443827 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971129 PUSD; withdraw collateral 406.344384 XLM\n      then PUSD token.transfer 64.4971129 PUSD from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit for your Parachute account (CDL4X...UGK5): supply collateral 406.344384 XLM; borrow 64.4971129 PUSD\n      then XLM token.transfer 406.344384 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971129 PUSD; withdraw collateral 406.3443836 XLM\n      then PUSD token.transfer 64.4971129 PUSD from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit for your Parachute account (CDL4X...UGK5): supply collateral 406.3443836 XLM; borrow 64.4971128 PUSD\n      then XLM token.transfer 406.3443836 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971128 PUSD; withdraw collateral 287.4866429 XLM\n      then PUSD token.transfer 64.4971128 PUSD from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your Parachute account (CDL4X...UGK5), paid by your Parachute account (CDL4X...UGK5), to your test key (GDW35...74CY): supply collateral 287.4866429 XLM\n      then XLM token.transfer 287.4866429 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\nyour test key (GDW35...74CY) (covered by this transaction's signature) authorizes:\n  then your Parachute account (CDL4X...UGK5).__check_auth for payload 6cd6ad9d93871f7f...: approves the authorization above, and only it\nyour test key (GDW35...74CY) (covered by this transaction's signature) authorizes:\n  then Parachute migrator.migrate: moves your test key (GDW35...74CY)'s loan into your Parachute account (CDL4X...UGK5) in 8 steps (the account borrows 515.9768381 PUSD to repay the wallet), one chunk, last withdrawal 287.4866429 XLM; both loans must end at HF 1.094 or more (one that owes nothing passes)\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your test key (GDW35...74CY), to your Parachute account (CDL4X...UGK5): withdraw collateral 406.7507287 XLM\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4970483 PUSD; withdraw collateral 406.3443836 XLM\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971128 PUSD; withdraw collateral 406.3443836 XLM\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971128 PUSD; withdraw collateral 406.3443831 XLM\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971128 PUSD; withdraw collateral 406.3443835 XLM\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971128 PUSD; withdraw collateral 406.3443827 XLM\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971129 PUSD; withdraw collateral 406.344384 XLM\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971129 PUSD; withdraw collateral 406.3443836 XLM\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971128 PUSD; withdraw collateral 287.4866429 XLM\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
     },
     {
-      "step": "move tx 2 (Review: collect the dust (transaction 2 of 2))",
-      "seconds": 9.707,
-      "tx": "https://stellar.expert/explorer/testnet/tx/85f97ec78973e6f787865b898f34ee434be1e4e8cc779436e778b98a3ecf2dd1",
-      "readback": "Move your loan: transaction 2 of 2, collect the dust\nYour wallet owes nothing on the pool now. It still holds a few stroops of XLM collateral there, left so the move never depended on the ledger it landed in. This withdraws them to your wallet.\nOnly your wallet is involved: no Parachute contract is called.\nWHAT YOU ARE SIGNING\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDN3QKIH4V72QI76E4WISQQN2GKGD6IMWTYE7QADRP2CQ4KSMFCJXYFK\nMaximum network fee\n0.0025828 XLM\nCall\nBlend pool.submit for your test key (GDN3Q...XYFK): withdraw collateral 922,337,203,685.4775807 XLM\nAuthorizations\nyour test key (GDN3Q...XYFK) (covered by this transaction's signature) authorizes:\n  then Blend pool.submit for your test key (GDN3Q...XYFK): withdraw collateral 922,337,203,685.4775807 XLM\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
+      "step": "move tx 2 (Review: transaction 2 of 3)",
+      "seconds": 10.763,
+      "tx": "https://stellar.expert/explorer/testnet/tx/f06961d8478802db86e2a0f1b1eed399a74bfbd04d59c177188b9c76480c608c",
+      "readback": "Move your loan: transaction 2 of 3\nTransaction 2 of 3: 4 steps. In each, your account supplies the XLM your wallet just withdrew and borrows PUSD, and your wallet repays with it.\nThis one finishes the move: your wallet's debt goes to zero and its collateral moves, all but 0.0001331 XLM that the next transaction collects to your wallet. Your account ends at HF 1.100.\nInside the transaction each step is planned to leave both loans at about HF 1.010. Blend refuses any step that would leave either under 1.00001, the migrator checks both against 1.010 when the transaction ends, and if anything fails, nothing happens at all.\nBetween transactions neither half is protected: the part still in your wallet is a plain Blend loan, and the part in your account is not registered with the guard until you turn protection on after the move. Sign them one after another.\nThe migrator (CBRNM...GSLA) never holds your funds: tokens go only between the pool, your wallet and your account, and it checks that before it finishes.\nWhat you are signing\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDW35ASDUI5IS3KEOOAXB6GJBJGBBK2I73DNPKWRDBACFWKTTJVR74CY\nMaximum network fee\n0.0118057 XLM\nCall\nParachute migrator.migrate: moves your test key (GDW35...74CY)'s loan into your Parachute account (CDL4X...UGK5) in 4 steps (the account borrows 213.0251231 PUSD to repay the wallet), one chunk, last withdrawal 123.1737737 XLM; both loans must end at HF 1.010 or more (one that owes nothing passes)\nAuthorizations\nyour Parachute account (CDL4X...UGK5) authorizes:\n  then Parachute migrator.migrate: moves your test key (GDW35...74CY)'s loan into your Parachute account (CDL4X...UGK5) in 4 steps (the account borrows 213.0251231 PUSD to repay the wallet), one chunk, last withdrawal 123.1737737 XLM; both loans must end at HF 1.010 or more (one that owes nothing passes)\n    then Blend pool.submit for your Parachute account (CDL4X...UGK5): supply collateral 119.1452184 XLM; borrow 64.5426963 PUSD\n      then XLM token.transfer 119.1452184 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.5426963 PUSD; withdraw collateral 406.3440816 XLM\n      then PUSD token.transfer 64.5426963 PUSD from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit for your Parachute account (CDL4X...UGK5): supply collateral 406.3440816 XLM; borrow 64.4971106 PUSD\n      then XLM token.transfer 406.3440816 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971106 PUSD; withdraw collateral 406.3443682 XLM\n      then PUSD token.transfer 64.4971106 PUSD from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit for your Parachute account (CDL4X...UGK5): supply collateral 406.3443682 XLM; borrow 64.4971105 PUSD\n      then XLM token.transfer 406.3443682 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971105 PUSD; withdraw collateral 406.3443693 XLM\n      then PUSD token.transfer 64.4971105 PUSD from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit for your Parachute account (CDL4X...UGK5): supply collateral 406.3443693 XLM; borrow 19.4882057 PUSD\n      then XLM token.transfer 406.3443693 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 19.4882057 PUSD; withdraw collateral 123.1737737 XLM\n      then PUSD token.transfer 19.4882057 PUSD from your Parachute account (CDL4X...UGK5) to Blend pool\n    then Blend pool.submit from your Parachute account (CDL4X...UGK5), paid by your Parachute account (CDL4X...UGK5), to your test key (GDW35...74CY): supply collateral 123.1737737 XLM\n      then XLM token.transfer 123.1737737 XLM from your Parachute account (CDL4X...UGK5) to Blend pool\nyour test key (GDW35...74CY) (covered by this transaction's signature) authorizes:\n  then your Parachute account (CDL4X...UGK5).__check_auth for payload c82e74c5c1d3fb27...: approves the authorization above, and only it\nyour test key (GDW35...74CY) (covered by this transaction's signature) authorizes:\n  then Parachute migrator.migrate: moves your test key (GDW35...74CY)'s loan into your Parachute account (CDL4X...UGK5) in 4 steps (the account borrows 213.0251231 PUSD to repay the wallet), one chunk, last withdrawal 123.1737737 XLM; both loans must end at HF 1.010 or more (one that owes nothing passes)\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your test key (GDW35...74CY), to your Parachute account (CDL4X...UGK5): withdraw collateral 119.1452184 XLM\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.5426963 PUSD; withdraw collateral 406.3440816 XLM\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971106 PUSD; withdraw collateral 406.3443682 XLM\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 64.4971105 PUSD; withdraw collateral 406.3443693 XLM\n    then Blend pool.submit from your test key (GDW35...74CY), paid by your Parachute account (CDL4X...UGK5), to your Parachute account (CDL4X...UGK5): repay 19.4882057 PUSD; withdraw collateral 123.1737737 XLM\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
+    },
+    {
+      "step": "move tx 3 (Review: collect the dust (transaction 3 of 3))",
+      "seconds": 8.721,
+      "tx": "https://stellar.expert/explorer/testnet/tx/4e359fbe2e12cccf5335fa3bbcbdf76fcad87a1d3eb28803b8a1f439a2c605aa",
+      "readback": "Move your loan: transaction 3 of 3, collect the dust\nYour wallet owes nothing on the pool now. It still holds a few stroops of XLM collateral there, left so the move never depended on the ledger it landed in. This withdraws them to your wallet.\nOnly your wallet is involved: no Parachute contract is called.\nWhat you are signing\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDW35ASDUI5IS3KEOOAXB6GJBJGBBK2I73DNPKWRDBACFWKTTJVR74CY\nMaximum network fee\n0.0025994 XLM\nCall\nBlend pool.submit for your test key (GDW35...74CY): withdraw collateral 922,337,203,685.4775807 XLM\nAuthorizations\nyour test key (GDW35...74CY) (covered by this transaction's signature) authorizes:\n  then Blend pool.submit for your test key (GDW35...74CY): withdraw collateral 922,337,203,685.4775807 XLM\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
     },
     {
       "step": "put 150 PUSD in the reserve",
-      "seconds": 4.162,
-      "tx": "https://stellar.expert/explorer/testnet/tx/8f53de0f95893eea86f4879387635a252780282c395155f4f533c9e4f530ff5e",
-      "readback": "Put 150 PUSD in your reserve\nSends 150 PUSD from your wallet to your Parachute account. Rescues repay your debt from this balance, and the keeper's fee comes out of it.\nYou can withdraw it back to your wallet at any time.\nWHAT YOU ARE SIGNING\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDN3QKIH4V72QI76E4WISQQN2GKGD6IMWTYE7QADRP2CQ4KSMFCJXYFK\nMaximum network fee\n0.0013694 XLM\nCall\nPUSD token.transfer 150 PUSD from your test key (GDN3Q...XYFK) to your Parachute account (CACT7...OMBZ)\nAuthorizations\nyour test key (GDN3Q...XYFK) (covered by this transaction's signature) authorizes:\n  then PUSD token.transfer 150 PUSD from your test key (GDN3Q...XYFK) to your Parachute account (CACT7...OMBZ)\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
+      "seconds": 4.147,
+      "tx": "https://stellar.expert/explorer/testnet/tx/8573b725e3d7033c0d862045a848c9e05ab1abd62f1683d7395a5aae5ed14604",
+      "readback": "Put 150 PUSD in your reserve\nSends 150 PUSD from your wallet to your Parachute account. Rescues repay your debt from this balance, and the keeper's fee comes out of it.\nYou can withdraw it back to your wallet at any time.\nWhat you are signing\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDW35ASDUI5IS3KEOOAXB6GJBJGBBK2I73DNPKWRDBACFWKTTJVR74CY\nMaximum network fee\n0.0013694 XLM\nCall\nPUSD token.transfer 150 PUSD from your test key (GDW35...74CY) to your Parachute account (CDL4X...UGK5)\nAuthorizations\nyour test key (GDW35...74CY) (covered by this transaction's signature) authorizes:\n  then PUSD token.transfer 150 PUSD from your test key (GDW35...74CY) to your Parachute account (CDL4X...UGK5)\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
     },
     {
       "step": "turn on protection",
-      "seconds": 5.161,
-      "tx": "https://stellar.expert/explorer/testnet/tx/cf7dd68d43df2cc520f8a57e92d090fbe35db61cdd8ae996258f7dbd74a3ac3b",
-      "readback": "Turn on protection\nTrigger 1.050: once your health factor falls below this, any keeper may rescue the loan.\nTarget 1.150: a rescue repays just enough debt to bring the health factor back up to here.\nCap 150 PUSD: the most one rescue may repay from your reserve.\nEach rescue pays the keeper a fee from your reserve, capped by the guard: 0.25% of the amount repaid at the trigger, rising to 2% as the health factor nears 1.00 (contracts/guard/src/fee.rs).\nWHAT YOU ARE SIGNING\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDN3QKIH4V72QI76E4WISQQN2GKGD6IMWTYE7QADRP2CQ4KSMFCJXYFK\nMaximum network fee\n0.0844616 XLM\nCall\nParachute guard.register your Parachute account (CACT7...OMBZ): trigger 1.050, target 1.150, cap 150 PUSD\nAuthorizations\nyour Parachute account (CACT7...OMBZ) authorizes:\n  then Parachute guard.register your Parachute account (CACT7...OMBZ): trigger 1.050, target 1.150, cap 150 PUSD\nyour test key (GDN3Q...XYFK) (covered by this transaction's signature) authorizes:\n  then your Parachute account (CACT7...OMBZ).__check_auth for payload 62fefa93ef489e10...: approves the authorization above, and only it\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
+      "seconds": 5.172,
+      "tx": "https://stellar.expert/explorer/testnet/tx/224aadc90f23f9925380a3a20176bcb29fce7e030db8e43f5b7776b30e62e662",
+      "readback": "Turn on protection\nTrigger 1.050: once your health factor falls below this, any keeper may rescue the loan.\nTarget 1.150: a rescue repays just enough debt to bring the health factor back up to here.\nCap 150 PUSD: the most one rescue may repay from your reserve.\nEach rescue pays the keeper a fee from your reserve, capped by the guard: 0.25% of the amount repaid at the trigger, rising to 2% as the health factor nears 1.00 (contracts/guard/src/fee.rs).\nWhat you are signing\nNetwork\nStellar Testnet\nFrom (pays the fee)\nGDW35ASDUI5IS3KEOOAXB6GJBJGBBK2I73DNPKWRDBACFWKTTJVR74CY\nMaximum network fee\n0.1410162 XLM\nCall\nParachute guard.register your Parachute account (CDL4X...UGK5): trigger 1.050, target 1.150, cap 150 PUSD\nAuthorizations\nyour Parachute account (CDL4X...UGK5) authorizes:\n  then Parachute guard.register your Parachute account (CDL4X...UGK5): trigger 1.050, target 1.150, cap 150 PUSD\nyour test key (GDW35...74CY) (covered by this transaction's signature) authorizes:\n  then your Parachute account (CDL4X...UGK5).__check_auth for payload 5ac6d4becbb2ce2f...: approves the authorization above, and only it\n\nThe test key in this browser signs it. One signature covers all of it.\n\nSign with the test key\nCancel"
     },
     {
       "step": "crash drill",
-      "seconds": 75.171,
-      "tx": "https://stellar.expert/explorer/testnet/tx/1e48afa282f2064576a48388e3c781c34562c4bc3512440a5af59780bb235342",
+      "seconds": 161.17,
+      "tx": "https://stellar.expert/explorer/testnet/tx/6ad2706e36c6f47686051f44602f69300c42ef36ed3c43cfa9c4f11d5609c857",
       "lines": [
         {
           "text": "The helper key opened a PUSD trustline to receive the keeper fee.",
-          "tx": "https://stellar.expert/explorer/testnet/tx/b886adc314b6fcd448c48c2c56b975e4138aed6b65c38e5d6ffd736cfb9c8f4c"
+          "tx": "https://stellar.expert/explorer/testnet/tx/057b1cca9edbb6cc4ea5118918acfb5f13ab97eea2ed12e40abdd79940a4f9c8"
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 245s left. Waiting.",
+          "tx": null
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 240s left. Waiting.",
+          "tx": null
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 230s left. Waiting.",
+          "tx": null
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 225s left. Waiting.",
+          "tx": null
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 215s left. Waiting.",
+          "tx": null
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 210s left. Waiting.",
+          "tx": null
         },
         {
           "text": "Another visitor holds the shared oracle, about 200s left. Waiting.",
           "tx": null
         },
         {
-          "text": "Another visitor holds the shared oracle, about 195s left. Waiting.",
+          "text": "Another visitor holds the shared oracle, about 295s left. Waiting.",
           "tx": null
         },
         {
-          "text": "Another visitor holds the shared oracle, about 185s left. Waiting.",
+          "text": "Another visitor holds the shared oracle, about 290s left. Waiting.",
           "tx": null
         },
         {
-          "text": "Another visitor holds the shared oracle, about 180s left. Waiting.",
+          "text": "Another visitor holds the shared oracle, about 280s left. Waiting.",
+          "tx": null
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 275s left. Waiting.",
+          "tx": null
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 265s left. Waiting.",
+          "tx": null
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 260s left. Waiting.",
+          "tx": null
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 285s left. Waiting.",
+          "tx": null
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 275s left. Waiting.",
+          "tx": null
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 270s left. Waiting.",
+          "tx": null
+        },
+        {
+          "text": "Another visitor holds the shared oracle, about 260s left. Waiting.",
           "tx": null
         },
         {
           "text": "Took the shared oracle's lock for 40 ledgers.",
-          "tx": "https://stellar.expert/explorer/testnet/tx/51d9d962f5b059ae74c65ec3f9751662f25f7d52887cd695860b84be98f8df91"
+          "tx": "https://stellar.expert/explorer/testnet/tx/dfbcb4267a32737182540cedf7813a6c1c0eec3e62f2642ba5cc24128eb28960"
         },
         {
-          "text": "Moved XLM from $0.3000000 to $0.2097494, so your health factor drops to about 1.025, below your 1.050 trigger.",
-          "tx": "https://stellar.expert/explorer/testnet/tx/5d45beb67499a004d02d28ee32d80b3b620bbf55b5afa58aa95a74fecd04add7"
+          "text": "Moved XLM from $0.3000000 to $0.2097479, so your health factor drops to about 1.025, below your 1.050 trigger.",
+          "tx": "https://stellar.expert/explorer/testnet/tx/1ec0590acbd2bba2ede66d47fe082db27fc6f508abe1f458c10a8f3d19f4f366"
         },
         {
           "text": "Health factor now 1.025 (trigger 1.050).",
@@ -83,15 +141,15 @@
         },
         {
           "text": "The helper key, acting as a keeper, rescued your loan: repaid 79.24 PUSD from your reserve, HF 1.025 to 1.150, keeper paid 0.7987 PUSD.",
-          "tx": "https://stellar.expert/explorer/testnet/tx/1e48afa282f2064576a48388e3c781c34562c4bc3512440a5af59780bb235342"
+          "tx": "https://stellar.expert/explorer/testnet/tx/6ad2706e36c6f47686051f44602f69300c42ef36ed3c43cfa9c4f11d5609c857"
         },
         {
           "text": "Put XLM back to $0.3000000.",
-          "tx": "https://stellar.expert/explorer/testnet/tx/0dfe85d21d6bfed611aa8f6bc5990f5a85b7ca5fc261d2e3d84db7ac5d357141"
+          "tx": "https://stellar.expert/explorer/testnet/tx/953dd031f937e97987345871888ecc88ea45d7bceef162fc568ff98ee56ae866"
         },
         {
           "text": "Released the oracle lock.",
-          "tx": "https://stellar.expert/explorer/testnet/tx/f5443e071060b5906ebdf9a545c9bc9209fdb23212ba4123371d0432bb005c21"
+          "tx": "https://stellar.expert/explorer/testnet/tx/0dacd0451b4a9ba58db31ea4c645b0ef2b782b925860afae1f6453cba2329282"
         }
       ]
     }
@@ -99,13 +157,13 @@
   "log": [
     {
       "kind": "info",
-      "text": "Using a test key: GDN3Q...XYFK.",
+      "text": "Using a test key: GDW35...74CY.",
       "tx": null
     },
     {
       "kind": "tx",
       "text": "Friendbot funded your test key with 10,000 testnet XLM.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/fe8d8c04c1067b1bd19d9808adf90b8a77feca5f675172e8167f862fab7dcfde"
+      "tx": "https://stellar.expert/explorer/testnet/tx/93a10a7956b95c829e451d22a198f84ba3fef1f9158013508551db4aaf8436a7"
     },
     {
       "kind": "info",
@@ -115,32 +173,37 @@
     {
       "kind": "tx",
       "text": "Add PUSD to your wallet: done.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/9b0417212580ffa3058b64de6572f02f1cdaaa72dbadf8ba97855779ad9cd707"
+      "tx": "https://stellar.expert/explorer/testnet/tx/3ed4430c3d7052a38afb470646e4ec48e33e97cf861243b543f1a91a7536ce85"
     },
     {
       "kind": "tx",
       "text": "Friendbot funded this tab's helper key (it stamps oracle prices and runs the drill; it never touches your wallet).",
-      "tx": "https://stellar.expert/explorer/testnet/tx/e17d87d59cbb17216a8ddbd5e5f4ff6ced9cb714ce875f083859c1e73c20c8c2"
+      "tx": "https://stellar.expert/explorer/testnet/tx/e1613521f1c2026016808d058176352e07b1e224d9670fe7594346b251543d2e"
     },
     {
       "kind": "tx",
       "text": "Open a test loan from your wallet: done.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/8fe0c14972248796aeb7a6e0d9e4900c455350d7f0fafa3c4be9feaa07f3efdb"
+      "tx": "https://stellar.expert/explorer/testnet/tx/d209ed42f192a67c686e5b3ca345beb6359995bc58a130cacf50835d3f27643f"
     },
     {
       "kind": "tx",
       "text": "Deploy your Parachute account: done.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/9c47a5cbaf1bb7195f8d4fb264325130e65dc61d558b31e8b1ce151339250f51"
+      "tx": "https://stellar.expert/explorer/testnet/tx/28f350f6eb4520c8d4d4201514732bdc57079c3b9be2726c7c9e0898008fe601"
     },
     {
       "kind": "tx",
-      "text": "Move your loan: transaction 1 of 2: done.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/d6be9bf2c9c224f2d9385a63def7049cc13b6e44c31366827a14481d4cd9ea7a"
+      "text": "Move your loan: transaction 1 of 3: done.",
+      "tx": "https://stellar.expert/explorer/testnet/tx/4f4d829503bb6d458fb8b7596b09c499ca98b28ea4eb977e7434b4a5e2900807"
     },
     {
       "kind": "tx",
-      "text": "Move your loan: transaction 2 of 2, collect the dust: done.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/85f97ec78973e6f787865b898f34ee434be1e4e8cc779436e778b98a3ecf2dd1"
+      "text": "Move your loan: transaction 2 of 3: done.",
+      "tx": "https://stellar.expert/explorer/testnet/tx/f06961d8478802db86e2a0f1b1eed399a74bfbd04d59c177188b9c76480c608c"
+    },
+    {
+      "kind": "tx",
+      "text": "Move your loan: transaction 3 of 3, collect the dust: done.",
+      "tx": "https://stellar.expert/explorer/testnet/tx/4e359fbe2e12cccf5335fa3bbcbdf76fcad87a1d3eb28803b8a1f439a2c605aa"
     },
     {
       "kind": "info",
@@ -150,17 +213,47 @@
     {
       "kind": "tx",
       "text": "Put 150 PUSD in your reserve: done.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/8f53de0f95893eea86f4879387635a252780282c395155f4f533c9e4f530ff5e"
+      "tx": "https://stellar.expert/explorer/testnet/tx/8573b725e3d7033c0d862045a848c9e05ab1abd62f1683d7395a5aae5ed14604"
     },
     {
       "kind": "tx",
       "text": "Turn on protection: done.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/cf7dd68d43df2cc520f8a57e92d090fbe35db61cdd8ae996258f7dbd74a3ac3b"
+      "tx": "https://stellar.expert/explorer/testnet/tx/224aadc90f23f9925380a3a20176bcb29fce7e030db8e43f5b7776b30e62e662"
     },
     {
       "kind": "tx",
       "text": "The helper key opened a PUSD trustline to receive the keeper fee.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/b886adc314b6fcd448c48c2c56b975e4138aed6b65c38e5d6ffd736cfb9c8f4c"
+      "tx": "https://stellar.expert/explorer/testnet/tx/057b1cca9edbb6cc4ea5118918acfb5f13ab97eea2ed12e40abdd79940a4f9c8"
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 245s left. Waiting.",
+      "tx": null
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 240s left. Waiting.",
+      "tx": null
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 230s left. Waiting.",
+      "tx": null
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 225s left. Waiting.",
+      "tx": null
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 215s left. Waiting.",
+      "tx": null
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 210s left. Waiting.",
+      "tx": null
     },
     {
       "kind": "warn",
@@ -169,28 +262,63 @@
     },
     {
       "kind": "warn",
-      "text": "Another visitor holds the shared oracle, about 195s left. Waiting.",
+      "text": "Another visitor holds the shared oracle, about 295s left. Waiting.",
       "tx": null
     },
     {
       "kind": "warn",
-      "text": "Another visitor holds the shared oracle, about 185s left. Waiting.",
+      "text": "Another visitor holds the shared oracle, about 290s left. Waiting.",
       "tx": null
     },
     {
       "kind": "warn",
-      "text": "Another visitor holds the shared oracle, about 180s left. Waiting.",
+      "text": "Another visitor holds the shared oracle, about 280s left. Waiting.",
+      "tx": null
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 275s left. Waiting.",
+      "tx": null
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 265s left. Waiting.",
+      "tx": null
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 260s left. Waiting.",
+      "tx": null
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 285s left. Waiting.",
+      "tx": null
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 275s left. Waiting.",
+      "tx": null
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 270s left. Waiting.",
+      "tx": null
+    },
+    {
+      "kind": "warn",
+      "text": "Another visitor holds the shared oracle, about 260s left. Waiting.",
       "tx": null
     },
     {
       "kind": "tx",
       "text": "Took the shared oracle's lock for 40 ledgers.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/51d9d962f5b059ae74c65ec3f9751662f25f7d52887cd695860b84be98f8df91"
+      "tx": "https://stellar.expert/explorer/testnet/tx/dfbcb4267a32737182540cedf7813a6c1c0eec3e62f2642ba5cc24128eb28960"
     },
     {
       "kind": "tx",
-      "text": "Moved XLM from $0.3000000 to $0.2097494, so your health factor drops to about 1.025, below your 1.050 trigger.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/5d45beb67499a004d02d28ee32d80b3b620bbf55b5afa58aa95a74fecd04add7"
+      "text": "Moved XLM from $0.3000000 to $0.2097479, so your health factor drops to about 1.025, below your 1.050 trigger.",
+      "tx": "https://stellar.expert/explorer/testnet/tx/1ec0590acbd2bba2ede66d47fe082db27fc6f508abe1f458c10a8f3d19f4f366"
     },
     {
       "kind": "info",
@@ -200,51 +328,57 @@
     {
       "kind": "tx",
       "text": "The helper key, acting as a keeper, rescued your loan: repaid 79.24 PUSD from your reserve, HF 1.025 to 1.150, keeper paid 0.7987 PUSD.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/1e48afa282f2064576a48388e3c781c34562c4bc3512440a5af59780bb235342"
+      "tx": "https://stellar.expert/explorer/testnet/tx/6ad2706e36c6f47686051f44602f69300c42ef36ed3c43cfa9c4f11d5609c857"
     },
     {
       "kind": "tx",
       "text": "Put XLM back to $0.3000000.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/0dfe85d21d6bfed611aa8f6bc5990f5a85b7ca5fc261d2e3d84db7ac5d357141"
+      "tx": "https://stellar.expert/explorer/testnet/tx/953dd031f937e97987345871888ecc88ea45d7bceef162fc568ff98ee56ae866"
     },
     {
       "kind": "tx",
       "text": "Released the oracle lock.",
-      "tx": "https://stellar.expert/explorer/testnet/tx/f5443e071060b5906ebdf9a545c9bc9209fdb23212ba4123371d0432bb005c21"
+      "tx": "https://stellar.expert/explorer/testnet/tx/0dacd0451b4a9ba58db31ea4c645b0ef2b782b925860afae1f6453cba2329282"
     }
   ],
   "consoleErrors": [],
   "walletKit": null,
   "history": [
     {
-      "text": "12/27/2026, 1:21:15 AM HF 1.025 to 1.150, repaid 79.24 PUSD. Keeper GBH3G...BSCO paid 0.7987 PUSD. tx 1e48afa2",
-      "tx": "https://stellar.expert/explorer/testnet/tx/1e48afa282f2064576a48388e3c781c34562c4bc3512440a5af59780bb235342"
+      "text": "12/29/2026, 12:33:46 AM HF 1.025 to 1.150, repaid 79.24 PUSD. Keeper GB4YQ...YS4P paid 0.7987 PUSD. tx 6ad2706e",
+      "tx": "https://stellar.expert/explorer/testnet/tx/6ad2706e36c6f47686051f44602f69300c42ef36ed3c43cfa9c4f11d5609c857"
     }
   ],
   "overflow": [],
-  "walletLoan": "Your wallet has a Blend loan on this pool: 5,000 XLM collateral, 729 PUSD debt, HF 1.466.",
-  "estimate": "2 transactions (the last collects a few stroops of dust to your wallet), 3 steps, one approval each. Network fees about 0.1065919 XLM in all: 0.1025919 for the first (simulated now, it also pays rent for your account's new pool entries), about 0.0040000 for each later one (estimated from its steps; each is simulated again before you sign it). You pay what each transaction uses, at most the fee it shows when you sign.",
+  "walletLoan": "Your wallet has a Blend loan on this pool: 5,000 XLM collateral, 729 PUSD debt, HF 1.100.",
+  "estimate": "3 transactions (the last collects a few stroops of dust to your wallet), 12 steps, one approval each. Network fees about 0.1881922 XLM in all: 0.1741622 for the first (simulated now, it also pays rent for your account's new pool entries), about 0.0100300 for each later one (estimated from its steps; each is simulated again before you sign it). You pay what each transaction uses, at most the fee it shows when you sign.",
   "betweenTransactions": "Between transactions neither half is protected: the part still in your wallet is a plain Blend loan, and the part in your account is not registered with the guard until you turn protection on after the move. Sign them one after another.",
   "moves": [
     {
       "n": 1,
-      "label": "Review: transaction 1 of 2",
+      "label": "Review: transaction 1 of 3",
       "collect": false,
-      "tx": "https://stellar.expert/explorer/testnet/tx/d6be9bf2c9c224f2d9385a63def7049cc13b6e44c31366827a14481d4cd9ea7a"
+      "tx": "https://stellar.expert/explorer/testnet/tx/4f4d829503bb6d458fb8b7596b09c499ca98b28ea4eb977e7434b4a5e2900807"
     },
     {
       "n": 2,
-      "label": "Review: collect the dust (transaction 2 of 2)",
+      "label": "Review: transaction 2 of 3",
+      "collect": false,
+      "tx": "https://stellar.expert/explorer/testnet/tx/f06961d8478802db86e2a0f1b1eed399a74bfbd04d59c177188b9c76480c608c"
+    },
+    {
+      "n": 3,
+      "label": "Review: collect the dust (transaction 3 of 3)",
       "collect": true,
-      "tx": "https://stellar.expert/explorer/testnet/tx/85f97ec78973e6f787865b898f34ee434be1e4e8cc779436e778b98a3ecf2dd1"
+      "tx": "https://stellar.expert/explorer/testnet/tx/4e359fbe2e12cccf5335fa3bbcbdf76fcad87a1d3eb28803b8a1f439a2c605aa"
     }
   ],
   "dashboard": {
     "status": "Protection on",
-    "hf": "1.466",
+    "hf": "1.100",
     "collateral": "5,000",
-    "debt": "729.01",
-    "reserve": "150.01"
+    "debt": "729",
+    "reserve": "150"
   },
-  "seconds": 143.137
+  "seconds": 252.106
 }

@@ -71,8 +71,10 @@ async function main(): Promise<void> {
   const setup = await core.prepareClassic(chain, me, [Operation.accountMerge({ destination: me, source: extra.publicKey() }), Operation.changeTrust({ asset: debtAsset })]);
   setup.sign(user, extra);
   sent(`wallet: merge a second friendbot account, ${debtCode} trustline`, (await core.sendAndPoll(chain, setup, "wallet setup")).hash);
+  let lastHash = "";
   const send = async (label: string, tx: Transaction) => {
     tx.sign(user);
+    lastHash = Buffer.from(tx.hash()).toString("hex");
     const r = await core.sendAndPoll(chain, tx, label);
     sent(label, r.hash);
     return r;
@@ -149,9 +151,9 @@ async function main(): Promise<void> {
         const msg = explain(e);
         if (e instanceof core.TxNotFound || e instanceof core.RpcFailure) {
           // the result is unknown: read the chain and go on from what it shows
-          const o = core.moveOutcome(next.state, await core.readMigrateState(chain, st, me, acct), next.tx);
+          const o = await core.moveOutcome(chain, lastHash, next.state, () => core.readMigrateState(chain, st, me, acct), next.tx);
           log(`    no result (${msg.slice(0, 120)}). ${o.text}`);
-          retries.push({ n, error: msg, unknown: true, landed: o.landed });
+          retries.push({ n, error: msg, unknown: true, landed: o.landed, from: o.from });
           if (o.landed || ++failures <= 3) {
             if (!o.landed) n--;
             continue;

@@ -2,9 +2,9 @@
 // (c 0.75) at $0.30 and PUSD (l 0.95) at $1, fresh rates (setup-testnet.ts).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Keypair, Networks } from "@stellar/stellar-sdk";
-import type { Chain } from "./chain.ts";
-import { accountSaltOf, auctionStep, borrowMargin, CannotMigrate, MAX_MIGRATE_STEPS, MIGRATE_FLOOR, type MigrateBook, type MigrateState, type MigrateTx, migrateDust, planFromState, planMigrateTx, planMigration, stepsFor } from "./migrate.ts";
+import { Keypair, Networks, SorobanDataBuilder, xdr } from "@stellar/stellar-sdk";
+import { type Chain, RpcFailure, SimFailed } from "./chain.ts";
+import { accountAuctionNotice, accountProblem, accountSaltOf, auctionStep, hasAuction, isNoAuctionTrap, MAX_ACCOUNT_SLOTS, moveOutcome, NO_WALLET_LOAN, borrowMargin, CannotMigrate, MAX_MIGRATE_STEPS, MIGRATE_FLOOR, type MigrateBook, type MigrateState, type MigrateTx, migrateDust, planFromState, planMigrateTx, planMigration, stepsFor } from "./migrate.ts";
 import { hfFrom, type LoanMarket, protectAccountId, protectSalt } from "./protect.ts";
 
 const S7 = 10_000_000n;
@@ -121,4 +121,84 @@ test("an open auction is cancelled first while the loan is healthy, refused othe
 test("only the wallet's own Parachute account has a salt", () => {
   assert.deepEqual(accountSaltOf(c, wallet, protectAccountId(c, wallet, 3)), protectSalt(3));
   assert.equal(accountSaltOf(c, wallet, protectAccountId(c, Keypair.random().publicKey(), 0)), null);
+});
+
+const OUR_WASM = "ab".repeat(32);
+const dep = { contracts: { pool: "C" + "P".repeat(55) }, wasm: { account: OUR_WASM } } as never;
+
+test("only an account running Parachute's account code, in one of the wallet's first slots, takes the loan", () => {
+  const own = protectAccountId(c, wallet, 0);
+  assert.equal(accountProblem(dep, wallet, own, OUR_WASM, protectSalt(0), null), null);
+  assert.match(accountProblem(dep, wallet, own, undefined, protectSalt(0), null)!, /is not deployed/);
+  // a contract the wallet itself deployed at its slot address, running other code (a malicious contract)
+  assert.match(accountProblem(dep, wallet, own, "ee".repeat(32), protectSalt(0), null)!, /does not run Parachute's account code \(it runs wasm eeeeeeee, not abababab\)/);
+  assert.match(accountProblem(dep, wallet, own, null, protectSalt(0), null)!, /a built-in executable/);
+  // our code, the wallet's own, but in a slot the move does not search
+  const far = protectAccountId(c, wallet, MAX_ACCOUNT_SLOTS);
+  assert.equal(accountSaltOf(c, wallet, far), null);
+  assert.match(accountProblem(dep, wallet, far, OUR_WASM, null, wallet)!, /slot 32 or higher.*slots 0 to 31/);
+  const stranger = Keypair.random().publicKey();
+  assert.match(accountProblem(dep, wallet, protectAccountId(c, stranger, 0), OUR_WASM, null, stranger)!, /your wallet did not deploy it \(its owner is/);
+});
+
+/** A chain whose simulateTransaction answers with `sim` (or throws it). */
+const simChain = (sim: unknown) =>
+  ({
+    passphrase: Networks.TESTNET,
+    server: {
+      simulateTransaction: async () => {
+        if (sim instanceof Error) throw sim;
+        return sim;
+      },
+    },
+  }) as unknown as Chain;
+
+test("only Blend's no-auction trap means no auction; anything else surfaces", async () => {
+  const pool = protectAccountId(c, wallet, 1); // any valid contract id
+  const trap = { id: "1", latestLedger: 1, events: [], _parsed: true, error: "HostError: Error(WasmVm, InvalidAction)" };
+  assert.equal(await hasAuction(simChain(trap), pool, wallet), false);
+  const found = { id: "1", latestLedger: 1, events: [], _parsed: true, transactionData: new SorobanDataBuilder(), minResourceFee: "0", result: { auth: [], retval: xdr.ScVal.scvVoid() } };
+  assert.equal(await hasAuction(simChain(found), pool, wallet), true);
+  const contractErr = { ...trap, error: "HostError: Error(Contract, #1200)" };
+  await assert.rejects(hasAuction(simChain(contractErr), pool, wallet), SimFailed);
+  await assert.rejects(hasAuction(simChain(new RpcFailure("simulateTransaction", "503", { status: 503, transient: true })), pool, wallet), RpcFailure);
+  assert.equal(isNoAuctionTrap(new Error("Error(WasmVm, InvalidAction)")), false, "only a failed simulation");
+  assert.equal(isNoAuctionTrap(new SimFailed("view get_auction", "HostError: Error(Storage, MissingValue)", [])), false);
+});
+
+test("an auction on the account after the wallet's loan is gone: cancelled while healthy, else the move is done with a notice", () => {
+  const moved = (hf: number): MigrateBook => ({ wc: 0n, wd: 0n, ac: 10_000n * S7, ad: BigInt(Math.floor((2137.5 / hf) * 1e7)) });
+  const healthy = { ...stateOf(moved(1.05), { wallet: false, account: true }), problems: [NO_WALLET_LOAN] };
+  const txs = planFromState(healthy, 5);
+  assert.deepEqual(txs.map((t) => [t.kind, t.auctionOf]), [["cancel-auction", "account"]]);
+  assert.equal(accountAuctionNotice(healthy), null);
+  const sick = { ...stateOf(moved(1.0), { wallet: false, account: true }), problems: [NO_WALLET_LOAN] };
+  const notice = accountAuctionNotice(sick);
+  assert.match(notice!, /Your wallet's loan has moved, but Blend has a liquidation auction open on your account's loan \(HF 1\.000\).*Turn on protection with a reserve now/);
+  assert.throws(() => planFromState(sick, 5), (e: Error) => e instanceof CannotMigrate && e.message === notice);
+  // another problem with the account still wins
+  assert.throws(() => planFromState({ ...healthy, problems: [NO_WALLET_LOAN, "X does not run Parachute's account code"] }, 5), /does not run Parachute's account code/);
+});
+
+test("moveOutcome asks the network for the transaction first and reads positions only when it has no answer", async () => {
+  const before = stateOf(book(1.05), { wallet: false, account: false });
+  const t = planFromState(before, 1)[0]!;
+  const unchanged = async () => before;
+  const landedBook = async () => ({ ...before, book: { ...before.book, wc: before.book.wc - 1_000n * S7 } });
+  const chainSays = (r: unknown) => ({ server: { getTransaction: async () => { if (r instanceof Error) throw r; return r; } } }) as unknown as Chain;
+  const hash = "ab".repeat(32);
+  // the transaction's own status beats the positions, both ways
+  const ok = await moveOutcome(chainSays({ status: "SUCCESS", ledger: 42 }), hash, before, unchanged, t);
+  assert.deepEqual([ok.landed, ok.from], [true, "transaction"]);
+  assert.match(ok.text, /succeeded in ledger 42/);
+  const failed = await moveOutcome(chainSays({ status: "FAILED" }), hash, before, landedBook, t);
+  assert.deepEqual([failed.landed, failed.from], [false, "transaction"]);
+  assert.match(failed.text, /reverted whole, nothing moved/);
+  // no record, or the RPC down: the positions decide
+  const none = await moveOutcome(chainSays({ status: "NOT_FOUND" }), hash, before, landedBook, t);
+  assert.deepEqual([none.landed, none.from], [true, "positions"]);
+  assert.match(none.text, /no record of transaction abababab yet/);
+  const down = await moveOutcome(chainSays(new Error("socket hang up")), hash, before, unchanged, t);
+  assert.deepEqual([down.landed, down.from], [false, "positions"]);
+  await assert.rejects(moveOutcome(chainSays(new Error("down")), hash, before, async () => { throw new Error("down too"); }, t), /not known whether it landed/);
 });

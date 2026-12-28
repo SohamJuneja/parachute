@@ -7,6 +7,7 @@
 // then asks for the one signature. Contract IDs come from
 // deployments/testnet.json at build time.
 
+import { Buffer } from "buffer";
 import {
   borrowFor,
   type Chain,
@@ -18,6 +19,7 @@ import {
   type MigrateEstimate,
   type MigrateState,
   type MigrateTx,
+  accountAuctionNotice,
   moveOutcome,
   retryableTxFailure,
   TxFailed,
@@ -335,6 +337,8 @@ export class ProtectSession {
       await this.freshPrices();
       const r = await nextMigrateTx(this.chain, st, this.owner(), this.acct(), this.state.moveN);
       if (!r) {
+        const notice = accountAuctionNotice(await readMigrateState(this.chain, st, this.owner(), this.acct()));
+        if (notice) this.push("warn", notice);
         this.set({ walletLoan: null });
         await this.refreshLoan();
         return;
@@ -439,7 +443,7 @@ export class ProtectSession {
       } catch (e) {
         if (!p.move) throw e;
         this.set({ pending: null });
-        throw new Error(await this.moveFailure(e, p.move));
+        throw new Error(await this.moveFailure(e, p.move, Buffer.from(signed.hash()).toString("hex")));
       }
       this.set({ pending: null });
       this.push("tx", `${p.plan.title}: done.`, sent.hash);
@@ -450,10 +454,11 @@ export class ProtectSession {
   /**
    * What to tell the visitor when a migrate transaction did not succeed. A
    * TxFailed reverted whole, so nothing moved. Anything else (not confirmed in
-   * time, an RPC error) leaves the result unknown: read the chain and say
-   * what it shows.
+   * time, an RPC error) leaves the result unknown: ask the network for the
+   * transaction by its hash, and only if it has no answer read the pool
+   * positions (core moveOutcome), then say what that shows.
    */
-  private async moveFailure(e: unknown, move: NonNullable<Pending["move"]>): Promise<string> {
+  private async moveFailure(e: unknown, move: NonNullable<Pending["move"]>, hash: string): Promise<string> {
     const why = this.describe(e);
     if (e instanceof TxFailed) {
       const again = retryableTxFailure(e)
@@ -462,14 +467,13 @@ export class ProtectSession {
       return `${why}. It reverted whole: nothing moved. ${again}`;
     }
     try {
-      const now = await readMigrateState(this.chain, st, this.owner(), this.acct());
-      const o = moveOutcome(move.state, now, move.tx);
-      this.set({ walletLoan: now.book.wc > 0n || now.book.wd > 0n ? now : null });
+      const o = await moveOutcome(this.chain, hash, move.state, () => readMigrateState(this.chain, st, this.owner(), this.acct()), move.tx);
+      if (o.after) this.set({ walletLoan: o.after.book.wc > 0n || o.after.book.wd > 0n ? o.after : null });
       if (o.landed) this.set({ moveN: this.state.moveN + 1 });
-      await this.refreshLoan();
+      await this.refreshLoan().catch(() => undefined);
       return `${why}. ${o.text}`;
     } catch (e2) {
-      return `${why}. The chain could not be read just now (${this.describe(e2)}), so it is not known whether it landed: check the explorer for your wallet before reviewing again.`;
+      return `${why}. ${this.describe(e2)}.`;
     }
   }
 
@@ -515,7 +519,7 @@ export class ProtectSession {
   fund = (amount: bigint): Promise<void> => this.propose(fundPlan(st, this.owner(), this.acct(), amount));
   open = (collateral: bigint, borrow: bigint, hf: bigint): Promise<void> => this.propose(openPlan(st, this.owner(), this.acct(), collateral, borrow, hf));
   register = (s: Settings): Promise<void> => this.propose(registerPlan(st, this.owner(), this.acct(), s, this.state.loan?.config != null));
-  pause = (paused: boolean): Promise<void> => this.propose(pausePlan(this.owner(), this.acct(), paused));
+  pause = (paused: boolean): Promise<void> => this.propose(pausePlan(st, this.owner(), this.acct(), paused));
   withdraw = (amount: bigint): Promise<void> => this.propose(withdrawPlan(st, this.owner(), this.acct(), amount));
   repay = (amount: bigint): Promise<void> => this.propose(repayPlan(st, this.owner(), this.acct(), amount));
   trustline = (): Promise<void> => this.propose(trustlinePlan(st));

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Account, Keypair, Networks, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
-import type { Chain } from "./chain.ts";
+import { blendEmissionKeys, type Chain } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import {
   borrowFor,
@@ -14,13 +14,19 @@ import {
   GUARD_BOUNDS,
   LIMITS,
   type LoanMarket,
+  fundPlan,
   namesFor,
+  openPlan,
   parseAmount,
   pausePlan,
+  POOL_SUBMIT_CPU_MARGIN_PCT,
+  registerPlan,
+  reservePlan,
   protectAccountId,
   readback,
   repayPlan,
   settingsProblems,
+  trustlinePlan,
   withdrawPlan,
 } from "./protect.ts";
 
@@ -81,7 +87,7 @@ test("readback names the call, its arguments and the contracts", () => {
     return new TransactionBuilder(new Account(owner, "1"), { fee: "1000000", networkPassphrase: Networks.TESTNET }).addOperation(plan.build.op).setTimeout(60).build();
   };
 
-  const pause = readback(build(pausePlan(owner, account, true)), st, names);
+  const pause = readback(build(pausePlan(st, owner, account, true)), st, names);
   assert.equal(pause.source, owner);
   assert.equal(pause.fee, "0.1");
   assert.match(pause.calls.join("\n"), /your account\.set_paused\(true\)/);
@@ -111,4 +117,31 @@ test("the page's limits sit inside what guard.register enforces on chain", () =>
   assert.ok(LIMITS.triggerMin > GUARD_BOUNDS.triggerFloor);
   assert.ok(LIMITS.triggerMax <= GUARD_BOUNDS.triggerMax);
   assert.ok(LIMITS.targetMax <= GUARD_BOUNDS.targetMax);
+});
+
+test("every Soroban plan writes Blend's emission entries; plans that submit to the pool carry the instruction margin", () => {
+  const owner = Keypair.random().publicKey();
+  const account = protectAccountId(chain, owner, 0);
+  const rule = blendEmissionKeys(st.contracts.pool!);
+  const settings = { trigger: DEFAULTS.trigger, target: DEFAULTS.target, cap: 100_0000000n };
+  const plans = {
+    deploy: deployPlan(st, owner, 0),
+    fund: fundPlan(st, owner, account, 1_000_0000000n),
+    open: openPlan(st, owner, account, 1_000_0000000n, 100_0000000n, DEFAULTS.openHf),
+    register: registerPlan(st, owner, account, settings, false),
+    settings: registerPlan(st, owner, account, settings, true),
+    pause: pausePlan(st, owner, account, true),
+    resume: pausePlan(st, owner, account, false),
+    reserve: reservePlan(st, owner, account, 10_0000000n),
+    withdraw: withdrawPlan(st, owner, account, 10_0000000n),
+    repay: repayPlan(st, owner, account, 10_0000000n),
+  };
+  for (const [name, p] of Object.entries(plans)) {
+    assert.equal(p.build.kind, "soroban", name);
+    if (p.build.kind !== "soroban") continue;
+    assert.deepEqual(p.build.readWrite, rule, `${name} writes EmisData and UserEmis`);
+    const submits = name === "open" || name === "repay";
+    assert.equal(p.build.cpuMarginPct, submits ? POOL_SUBMIT_CPU_MARGIN_PCT : undefined, `${name} instruction margin`);
+  }
+  assert.equal(trustlinePlan(st).build.kind, "classic");
 });
