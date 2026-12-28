@@ -50,7 +50,7 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 
 **Blend's auctions protect lenders. Parachute protects borrowers.**
 
-**$23.8M of open debt on Blend's live pool today, across 12 loans: that is what Parachute can protect.** On 2026-12-28 at 20:52 UTC, Blend's mainnet pool Fixed v2.1 held at least 12 open loans with $23.8M of debt, 99.6% of the pool's. None was under HF 1.10 and the lowest was 1.17 ([research/live-risk.md](research/live-risk.md)). Calm does not last: the same 7 days held 4 liquidation fills on 2 borrowers, the last two 12 hours before that snapshot, and Blend's mainnet pools have had 449 since May 2025 ([research/README.md](research/README.md)).
+**$23.8M of open debt on Blend's live pool today: that is what Parachute can protect.** On 2026-12-28 at 20:52 UTC, Blend's mainnet pool Fixed v2.1 held at least 12 open loans with $23.8M of debt, 99.6% of the pool's. None was under HF 1.10 and the lowest was 1.17 ([research/live-risk.md](research/live-risk.md)). Calm does not last: the same 7 days held 4 liquidation fills on 2 borrowers, the last two 12 hours before that snapshot, and Blend's mainnet pools have had 449 since May 2025 ([research/README.md](research/README.md)).
 
 These counts are a lower bound: Stellar RPC keeps about 7 days of events, so `npm run live-risk` (read-only, free RPC) cannot see a loan untouched since then.
 
