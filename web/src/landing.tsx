@@ -268,7 +268,7 @@ export function Why() {
       </p>
       <div className="table-wrap">
         <table data-testid="why-table">
-          <caption>Every user-liquidation fill on Blend v2 mainnet, from Stellar's public Hubble data</caption>
+          <caption>Every user-liquidation fill on Blend's mainnet pools (v2 and v2.1), from Stellar's public Hubble data</caption>
           <thead>
             <tr>
               <th scope="col">Period</th>
@@ -427,7 +427,7 @@ export function WhatIsReal() {
       <h2 id="real-h">What is real here</h2>
       <ul>
         <li>
-          Real Blend v2.0.0 contracts on Stellar testnet (pool{" "}
+          Real Blend v2.1 contracts on Stellar testnet, the same wasm as Blend's mainnet v2.1 deployment (pool{" "}
           <a className="mono" href={`${EXPLORER}/contract/${st.contracts.pool}`} target="_blank" rel="noreferrer">
             {st.contracts.pool!.slice(0, 6)}
           </a>

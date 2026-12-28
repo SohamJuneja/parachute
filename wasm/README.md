@@ -10,7 +10,7 @@
 | mock_comet | `target/wasm32v1-none/release/mock_comet.wasm` |
 | rescue_delegate | `target/wasm32v1-none/release/rescue_delegate.wasm` |
 
-The Blend v2.0.0 wasms are not built here. They are the release binaries pinned in `vendor/blend/SOURCES.md`.
+The Blend v2.1 wasms are not built here. They are Blend's release binaries (tag `v2.0.0`, the same bytes as Blend's mainnet v2.1 deployment), pinned in `vendor/blend/SOURCES.md`.
 
 ## Toolchain
 

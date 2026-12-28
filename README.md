@@ -13,15 +13,21 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 > **For judges**
 >
 > - **Try it:** the [live demo](https://sohamjuneja.github.io/parachute/) (no wallet, about 2.5 minutes), [protect a loan of your own](https://sohamjuneja.github.io/parachute/protect/) with a testnet wallet, and [try to break it](https://sohamjuneja.github.io/parachute/break/): twelve attacks on the live contracts, simulated, so nothing is spent.
-> - **Real:** Blend v2.0.0's own contracts, unmodified; every rescue, auction and fill is a testnet transaction you can open; the mainnet numbers come from Stellar's public data. Parachute also rescued a loan on **Blend's own TestnetV2 pool**, HF 1.0399 to 1.1500 ([54d68981](https://stellar.expert/explorer/testnet/tx/54d68981626bf63ff1b69896e1c5c53b444b4b3bed5c970134b8ce323f8c09cb)).
+> - **Real:** Blend v2.1's own contracts, unmodified ([which Blend](#which-blend)); every rescue, auction and fill is a testnet transaction you can open; the mainnet numbers come from Stellar's public data. Parachute also rescued a loan on **Blend's own TestnetV2 pool**, HF 1.0399 to 1.1500 ([54d68981](https://stellar.expert/explorer/testnet/tx/54d68981626bf63ff1b69896e1c5c53b444b4b3bed5c970134b8ce323f8c09cb)).
 > - **Mocked:** the demo pool is our own deployment of Blend's contracts, its oracle is a demo oracle we can crash, PUSD stands in for USDC, and the web demo projects the unprotected loan's fill instead of waiting 15 minutes for one (a full run did wait, see [below](#what-it-looks-like)).
 > - **Run it:** `npm ci`, then `npm run demo` (about 2.5 minutes on testnet), `npm test` (about 15 seconds) and `cargo test` (about 9 minutes from a cold build). No keys or accounts needed.
-> - **Read next:** [what is real and what is not](#what-is-real-and-what-is-not), [how a rescue works](#how-it-works), [add Parachute to your app](#add-parachute-to-your-app), [move a loan you already have](#already-have-a-blend-loan), [SECURITY.md](SECURITY.md).
+> - **Read next:** [which Blend](#which-blend), [what is real and what is not](#what-is-real-and-what-is-not), [how a rescue works](#how-it-works), [add Parachute to your app](#add-parachute-to-your-app), [move a loan you already have](#already-have-a-blend-loan), [SECURITY.md](SECURITY.md).
+
+## Which Blend
+
+- **Blend v2.1, byte for byte.** Our testnet pool, backstop and factory run the same three wasm files as Blend's mainnet v2.1 deployment (factory [`CACUXRNB`](https://stellar.expert/explorer/public/contract/CACUXRNBUFV7BFPKUDLVJFQI6H7EHHNSJPOFJSCWJCYUUYMORM6C63AL), pool "Fixed v2.1" [`CBAKAZUE`](https://stellar.expert/explorer/public/contract/CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO), backstop [`CCS4AZ5O`](https://stellar.expert/explorer/public/contract/CCS4AZ5ORM6VLLPJTJUFRNXWBMHOO3L5WHHRPL2ZMILE35ZDMQFHOQMJ)) and as Blend's own testnet ([blend-utils testnet.contracts.json](https://github.com/blend-capital/blend-utils/blob/3e719416/testnet.contracts.json), pool TestnetV2): pool `a41fc53d`, backstop `c1f4502a`, factory `31328050`. Blend publishes that code in [blend-contracts-v2](https://github.com/blend-capital/blend-contracts-v2) under the tag `v2.0.0` ([vendor/blend/SOURCES.md](vendor/blend/SOURCES.md), [vendor/blend-v2.1/SOURCES.md](vendor/blend-v2.1/SOURCES.md)).
+- **Not the old v2 deployment.** The older v2 deployment (backstop [`CAQQR5SW`](https://stellar.expert/explorer/public/contract/CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7), factory [`CDSYOAVX`](https://stellar.expert/explorer/public/contract/CDSYOAVXFY7SM5S64IZPPPYB4GVGGLMQVFREPSQQEZVIWXX5R23G4QSU)) runs those same three files, fetched from mainnet on 2026-12-29. So v2.1 is the same code with new instances, not new code. The old deployment is the one that took the February 2026 YieldBlox loss, and it is closed: on 2026-12-29 all 12 pools its factory lists were on ice, frozen or never activated (status 2 to 6; Blend refuses new borrowing at any status above 1, [pool.rs:75-82](https://github.com/blend-capital/blend-contracts-v2/blob/c19abee5b9be4f49e0cda9057e87d343e5dcc095/pool/src/pool/pool.rs#L75-L82)). Its backstop reports 0 BLND and 0 USDC behind both FixedV2 and YieldBloxV2, below the threshold a pool needs to stay active ([status.rs](https://github.com/blend-capital/blend-contracts-v2/blob/c19abee5b9be4f49e0cda9057e87d343e5dcc095/pool/src/pool/status.rs#L43-L49)). The one pool open for borrowing is v2.1's "Fixed v2.1" (status 0).
+- **Why the oracle matters.** The YieldBlox loss came from how that pool priced its collateral: the attacker pushed up the market price of USTRY, the pool's oracle passed it on, and the pool lent against it ([Rekt](https://lumenloop.com/news/yieldblox-rekt), [Blockaid](https://www.blockaid.io/blog/73-quarantined-how-blockaid-and-stellar-validators-contained-a-10m-price-manipulation-attack)); the DAO then froze the pool ([proposal 40](https://lumenloop.com/governance/freeze-yieldblox-pool)). That is why the guard prices with the pool's own oracle, read on-chain from `get_config()`, and why the pool's choice of oracle is the borrower's real risk: Parachute sees the same price the pool sees.
 
 ## What is real and what is not
 
 Real:
-- Blend v2.0.0 contracts, unmodified, built from the official release wasm ([vendor/blend/SOURCES.md](vendor/blend/SOURCES.md) has the tag and hashes)
+- Blend v2.1 contracts, unmodified: the release wasm Blend publishes under the tag `v2.0.0`, the same bytes Blend's mainnet v2.1 deployment runs ([vendor/blend/SOURCES.md](vendor/blend/SOURCES.md) has the tag and hashes)
 - every rescue, auction and fill is a testnet transaction you can open
 - the mainnet liquidation data comes from Stellar's public Hubble dataset
 
@@ -46,7 +52,7 @@ Not real, on purpose:
 
 When a Blend loan's health factor drops below 1.0, anyone can open a liquidation auction on it. The auction sells your collateral at a discount that grows every ledger until a liquidator decides it is worth taking. You lose the discount, and you are forced to sell at the bottom of the move.
 
-Take the February 2026 crash. On Blend v2 mainnet, 19 liquidation fills from that window that we could price lost borrowers **$25,562** to the auction discount. A Parachute rescue of the same debt at the default trigger would have charged **$601** in fees (25 bps), about 42 times less. Even at the 200 bps maximum fee it is $4,809.
+Take the February 2026 crash. On Blend's mainnet pools, 19 liquidation fills from that window that we could price lost borrowers **$25,562** to the auction discount. A Parachute rescue of the same debt at the default trigger would have charged **$601** in fees (25 bps), about 42 times less. Even at the 200 bps maximum fee it is $4,809.
 
 | 243 priced fills, USD | Lost to the discount | Rescue fee at trigger 1.05 (25 bps) | At the 200 bps maximum |
 |---|---|---|---|
@@ -56,7 +62,7 @@ Take the February 2026 crash. On Blend v2 mainnet, 19 liquidation fills from tha
 
 To be straight about it: losses are concentrated. Five fills carry 72.5% of the total, and the median fill lost less than a dollar. This is a what-if, not a claim about what happened: it assumes every borrower had kept a reserve in a Parachute account and a keeper was live, and the dollar amounts are lower bounds. We priced the fills with free daily prices (Kraken and the SDEX through Horizon). Method and caveats: [research/backtest.md](research/backtest.md), rerun with `npm run backtest`.
 
-Where the fills come from: we pulled every user-liquidation auction ever filled on Blend v2 mainnet from Stellar's public Hubble dataset.
+Where the fills come from: we pulled every user-liquidation auction ever filled on Blend's mainnet pools (the v2 and v2.1 deployments) from Stellar's public Hubble dataset.
 
 | | All fills | Feb 2026 crash window |
 |---|---|---|
@@ -95,7 +101,7 @@ The stress test on the page answers "what will this do for me" with exact math, 
 
 ## How it works
 
-Three contracts, plus the Blend v2.0.0 pool, unmodified. One rescue, in order:
+Three contracts, plus the Blend v2.1 pool, unmodified. One rescue, in order:
 
 ```mermaid
 sequenceDiagram
@@ -292,9 +298,9 @@ Run `b09d84c2780d723c`, deployed 2026-12-23. On 2026-12-24 the security fixes re
 | rescue_delegate | Parachute rescue delegate | [`CC5575PKPDBHD36V3VI5EAOYEHCIG67WEMOVR3W3L6QNZZZRN5SHR2JV`](https://stellar.expert/explorer/testnet/contract/CC5575PKPDBHD36V3VI5EAOYEHCIG67WEMOVR3W3L6QNZZZRN5SHR2JV) |
 | account | Parachute account, one per user | wasm `339a55478fa8947171cc0432672532f48bec62eafbf537ff792990bfa6c38299` |
 | migrator | Moves a wallet's Blend loan into a Parachute account | [`CBRNMK5KSDWYYHAQN26VSBYJ4EPJ4AISRZNJBGWPPOJICBKHGWHSGSLA`](https://stellar.expert/explorer/testnet/contract/CBRNMK5KSDWYYHAQN26VSBYJ4EPJ4AISRZNJBGWPPOJICBKHGWHSGSLA) |
-| pool | Blend v2.0.0 pool | [`CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA`](https://stellar.expert/explorer/testnet/contract/CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA) |
-| pool_factory | Blend v2.0.0 pool factory | [`CD63KS7T6JWYM7BFA4NK3AH3WO6UIM76LY546LXGOIGADRILXQWK4HOW`](https://stellar.expert/explorer/testnet/contract/CD63KS7T6JWYM7BFA4NK3AH3WO6UIM76LY546LXGOIGADRILXQWK4HOW) |
-| backstop | Blend v2.0.0 backstop | [`CDVQHSU4A73LUMYVCXUSQBHBTMNU2WFY25ZAHMC6CEINY4KMPHABDWP4`](https://stellar.expert/explorer/testnet/contract/CDVQHSU4A73LUMYVCXUSQBHBTMNU2WFY25ZAHMC6CEINY4KMPHABDWP4) |
+| pool | Blend v2.1 pool (our deployment) | [`CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA`](https://stellar.expert/explorer/testnet/contract/CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA) |
+| pool_factory | Blend v2.1 pool factory (our deployment) | [`CD63KS7T6JWYM7BFA4NK3AH3WO6UIM76LY546LXGOIGADRILXQWK4HOW`](https://stellar.expert/explorer/testnet/contract/CD63KS7T6JWYM7BFA4NK3AH3WO6UIM76LY546LXGOIGADRILXQWK4HOW) |
+| backstop | Blend v2.1 backstop (our deployment) | [`CDVQHSU4A73LUMYVCXUSQBHBTMNU2WFY25ZAHMC6CEINY4KMPHABDWP4`](https://stellar.expert/explorer/testnet/contract/CDVQHSU4A73LUMYVCXUSQBHBTMNU2WFY25ZAHMC6CEINY4KMPHABDWP4) |
 | demo_oracle | Demo SEP-40 oracle | [`CAI2NVEWGOGW4DXEH4TTGBUKOKXACC5BCEPG5KB2QMTRSNYKZST6OQZJ`](https://stellar.expert/explorer/testnet/contract/CAI2NVEWGOGW4DXEH4TTGBUKOKXACC5BCEPG5KB2QMTRSNYKZST6OQZJ) |
 | mock_comet | Mock backstop LP token | [`CDBS7K5WBIQG7CL35NMBJQFB6LB6NASMLGJKVAH5KXD6VTNKCG23E73N`](https://stellar.expert/explorer/testnet/contract/CDBS7K5WBIQG7CL35NMBJQFB6LB6NASMLGJKVAH5KXD6VTNKCG23E73N) |
 | PUSD | Test debt asset (SAC) | [`CBSUMJA6U3ERE3RB5LVG56ZHBAMZKP6AZD6CFVDN5DEAND65YCNIVEI2`](https://stellar.expert/explorer/testnet/contract/CBSUMJA6U3ERE3RB5LVG56ZHBAMZKP6AZD6CFVDN5DEAND65YCNIVEI2) |
@@ -313,7 +319,7 @@ To check that the deployed code is this code: `npm run verify:wasm`.
 
 ## Mainnet readiness
 
-We chose testnet for the hackathon, but we checked how far mainnet is. Blend's mainnet pool "Fixed v2.1" (`CBAKAZUE`) runs wasm that is byte-identical to the Blend v2.0.0 release we test against: pool `a41fc53d`, backstop `c1f4502a`, factory `31328050`.
+We chose testnet for the hackathon, but we checked how far mainnet is. We test against Blend v2.1 itself: Blend's mainnet pool "Fixed v2.1" (`CBAKAZUE`), its backstop and its factory run the wasm we test against, byte for byte: pool `a41fc53d`, backstop `c1f4502a`, factory `31328050` ([which Blend](#which-blend)).
 
 We fetched those exact files into [vendor/blend-v2.1/](vendor/blend-v2.1/SOURCES.md), and the whole guard test suite passes against them, including the one-stroop HF boundary (`cargo test -p guard --features blend-mainnet`). Mainnet would use the same guard, delegate and account wasm as testnet (`3036a348`, `066e34ce`, `339a5547`).
 
@@ -323,7 +329,7 @@ A dry run on mainnet simulates the three uploads at about 60.5 XLM and projects 
 
 - Support OpenZeppelin smart accounts and passkeys as a module, so any Stellar smart wallet can offer protection without our account contract
 - A second rescue action: add collateral instead of repaying
-- Rescue with no reserve: flash-borrow the debt asset, repay, withdraw collateral, swap and settle in one transaction ([Blend v2 flash loans](https://github.com/blend-capital/blend-contracts-v2/blob/c19abee5b9be4f49e0cda9057e87d343e5dcc095/pool/src/contract.rs#L484-L494))
+- Rescue with no reserve: flash-borrow the debt asset, repay, withdraw collateral, swap and settle in one transaction ([Blend flash loans](https://github.com/blend-capital/blend-contracts-v2/blob/c19abee5b9be4f49e0cda9057e87d343e5dcc095/pool/src/contract.rs#L484-L494))
 - A keeper set with more than one operator, and fee data from real competition
 - An audit, then mainnet
 
@@ -338,7 +344,7 @@ A dry run on mainnet simulates the three uploads at about 60.5 XLM and projects 
 | `keeper-worker/` | An optional Cloudflare Workers alternative for the keeper (not deployed) |
 | `web/` | The web app (Vite and React) |
 | `research/` | Blend mainnet liquidation data and how it was pulled |
-| `vendor/blend/` | Blend v2.0.0 release wasm and sources |
+| `vendor/blend/` | Blend's release wasm (tag `v2.0.0`, the code Blend v2.1 runs) and sources |
 | `deployments/`, `docs/` | Addresses, evidence and screenshots |
 
-Built during Stellar Hacks: Full Orbit (December 2026) by Soham Juneja. Every line of Parachute's own code was written during the submission period, with Claude Code as a pair. Parachute's code is MIT. vendor/blend holds Script3's unmodified Blend v2.0.0 release wasm under its own license (see vendor/blend/SOURCES.md). Not affiliated with the Stellar Development Foundation or Script3.
+Built during Stellar Hacks: Full Orbit (December 2026) by Soham Juneja. Every line of Parachute's own code was written during the submission period, with Claude Code as a pair. Parachute's code is MIT. vendor/blend holds Script3's unmodified Blend release wasm (tag `v2.0.0`, the code Blend v2.1 runs) under its own license (see vendor/blend/SOURCES.md). Not affiliated with the Stellar Development Foundation or Script3.

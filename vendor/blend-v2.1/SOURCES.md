@@ -24,11 +24,28 @@ The factory's `PoolMeta.pool_hash` is `a41fc53d...` too, so pools it deploys run
 
 ## What "v2.1" is
 
-All three files are byte-identical to the Blend v2.0.0 release builds in
+Blend v2.1 is Blend's current mainnet deployment: the v2.1 factory, its
+backstop and the pool "Fixed v2.1" (https://docs.blend.capital/mainnet-deployments,
+section "v2.1"). Its code is the release Blend publishes under the tag
+`v2.0.0`: all three files are byte-identical to the release builds in
 `vendor/blend/v2.0.0/` (`cmp` finds no difference; `stellar contract info
-interface` prints the same interface for each pair). "v2.1" is the pool's
-name, not a different build. So the reserve layout, health math, request
-types and auth are the v2.0.0 ones by construction.
+interface` prints the same interface for each pair). Blend's own testnet runs
+the same three hashes (blend-utils `testnet.contracts.json` at `3e719416`:
+`lendingPoolV2`, `backstopV2`, `poolFactoryV2`).
+
+The older v2 deployment (backstop `CAQQR5SWBXKIGZKPBZDH3KM5GQ5GUTPKB7JAFCINLZBC5WXPJKRG3IM7`,
+factory `CDSYOAVXFY7SM5S64IZPPPYB4GVGGLMQVFREPSQQEZVIWXX5R23G4QSU`) runs these
+same three files too (fetched the same way on 2026-12-29, mainnet ledger
+about 66,238,600: backstop `c1f4502a`, factory `31328050`, pools FixedV2
+`CAJJZSGM` and YieldBloxV2 `CCCCIQSD` both `a41fc53d`). So v2.1 is new
+instances of the same code: a new backstop, factory and pool. On that ledger
+both old pools were on ice (`get_config().status` 3) and the v2.1 pool was
+admin active (status 0); Blend refuses new borrowing at any status above 1
+(pool/src/pool/pool.rs:75-82 at the tag). The README's "Which Blend" section
+has the rest.
+
+So the reserve layout, health math, request types and auth are the ones at
+the tag by construction.
 
 ## Tests
 
