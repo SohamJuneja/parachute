@@ -50,9 +50,7 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 
 **Blend's auctions protect lenders. Parachute protects borrowers.**
 
-**$23.8M of open debt on Blend's live pool today: that is what Parachute can protect.** On 2026-12-28 at 20:52 UTC, Blend's mainnet pool Fixed v2.1 held at least 12 open loans with $23.8M of debt, 99.6% of the pool's. None was under HF 1.10 and the lowest was 1.17 ([research/live-risk.md](research/live-risk.md)). Calm does not last: the same 7 days held 4 liquidation fills on 2 borrowers, the last two 12 hours before that snapshot, and Blend's mainnet pools have had 449 since May 2025 ([research/README.md](research/README.md)).
-
-These counts are a lower bound: Stellar RPC keeps about 7 days of events, so `npm run live-risk` (read-only, free RPC) cannot see a loan untouched since then.
+**$23.8M of open debt on Blend's live pool today: that is what Parachute can protect.** On 2026-12-28, Blend's live pool Fixed v2.1 held $23.8M of open debt ([research/live-risk.md](research/live-risk.md)). In the 7 days before, liquidations still hit 2 borrowers, and Blend's mainnet pools have had 449 liquidation fills since May 2025 ([research/README.md](research/README.md)).
 
 Every lending market has to close a loan before its collateral stops covering its debt, or the lenders lose money. On Blend, as on most lending markets, that is a liquidation: when a loan's health factor drops below 1.0, anyone can open an auction on it, and the auction offers its collateral at a discount that grows every ledger until a liquidator decides it is worth taking. The discount is what pays liquidators to step in, and it keeps the pool whole. For the borrower it is the cost: you lose the discount, and you are forced to sell at the bottom of the move.
 
