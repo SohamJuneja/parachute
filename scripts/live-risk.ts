@@ -21,7 +21,11 @@
 //    step for step). Debt in USD is liability_raw: what the user owes, at
 //    the oracle's price, before l_factor (the oracle's base is printed).
 //
-// Prints the totals and writes them, with every loan under 1.10, to --out.
+// 4. Each borrower's type: a G account or a C contract, and for a contract its
+//    wasm hash (instance entry) and, if it answers, name() and symbol().
+//
+// Prints the totals and writes them, with every borrower and every loan under
+// 1.10, to --out.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -177,6 +181,16 @@ async function main() {
     const assetAmt = core.mulCeil(BigInt(r.data.d_supply), BigInt(r.data.d_rate), core.SCALAR_12);
     return a + core.mulCeil(BigInt(q.price), assetAmt, 10n ** BigInt(r.config.decimals));
   }, 0n);
+  // Who borrows: a G account or a C contract; for a contract, its wasm hash and, if it answers, name() and symbol() (a vault share token does).
+  const contracts = loans.filter((l) => l.user.startsWith("C")).map((l) => l.user);
+  const wasm = contracts.length ? await core.instanceWasm(c, contracts) : new Map<string, string | null>();
+  const label = async (id: string, fn: string): Promise<string | undefined> => core.view<string>(c, id, fn).then(String, () => undefined);
+  const borrowers = await Promise.all(loans.map(async (l) => {
+    const row = { user: l.user, type: l.user.startsWith("C") ? "contract" : "account", hf: fmtHf(l.hf, scalar), debt_usd: Math.round(usd(l.debt, scalar)) };
+    if (row.type === "account") return row;
+    return { ...row, wasm: wasm.get(l.user) ?? null, name: await label(l.user, "name"), symbol: await label(l.user, "symbol") };
+  }));
+  const contractDebt = loans.filter((l) => l.user.startsWith("C")).reduce((a, l) => a + l.debt, 0n);
   const lowest = loans.slice(0, 5).map((l) => ({ hf: fmtHf(l.hf, scalar), debt_usd: Math.round(usd(l.debt, scalar)) }));
 
   const assets = reserves.map((r, i) => ({
@@ -193,6 +207,8 @@ async function main() {
   console.log(`addresses in the event window: ${users.length}; open loans: ${loans.length}; total debt ${fmtUsd(usd(debt, scalar))}`);
   console.log(`pool debt (every borrower, from d_supply): ${fmtUsd(usd(poolDebt, scalar))}; the event window found ${((100 * usd(debt, scalar)) / usd(poolDebt, scalar)).toFixed(1)}% of it`);
   console.log(`lowest HFs found: ${lowest.map((l) => `${l.hf} (${fmtUsd(l.debt_usd)})`).join(", ")}`);
+  console.log(`borrowers: ${loans.length - contracts.length} G accounts, ${contracts.length} C contracts holding ${fmtUsd(usd(contractDebt, scalar))} (${((100 * usd(contractDebt, scalar)) / Math.max(usd(debt, scalar), 1e-9)).toFixed(1)}% of the debt found)`);
+  for (const b of borrowers) console.log(`  ${b.type === "contract" ? "C" : "G"} ${b.user} HF ${b.hf} debt ${fmtUsd(b.debt_usd)}${"wasm" in b ? ` wasm ${b.wasm ?? "built-in"} name ${b.name ?? "-"} symbol ${b.symbol ?? "-"}` : ""}`);
   BANDS.forEach((b, i) => console.log(`  under HF ${fmtHf(b, 10_000_000n).slice(0, 4)}: ${under[i]!.count} loans, ${fmtUsd(usd(under[i]!.debt, scalar))} of debt`));
   console.log("Lower bound: the RPC keeps about 7 days of events, so loans untouched in that window are not counted.");
 
@@ -200,7 +216,7 @@ async function main() {
     pool: POOL, rpc: RPC_URL, ledger: snap.sequence, time: snapAt, positions_from_ledger: readFrom,
     event_window: { from_ledger: ev.first, from_time: ev.firstAt, to_ledger: ev.last, to_time: ev.lastAt, retention_ledgers: health.ledgerRetentionWindow, events: ev.counts, liquidation_fills: ev.liquidations },
     oracle: { contract: cfg.oracle, base, decimals }, reserves: assets,
-    addresses: users.length, open_loans: loans.length, debt_usd: usd(debt, scalar), pool_debt_usd: usd(poolDebt, scalar), lowest_hf: lowest,
+    addresses: users.length, open_loans: loans.length, debt_usd: usd(debt, scalar), pool_debt_usd: usd(poolDebt, scalar), contract_debt_usd: usd(contractDebt, scalar), lowest_hf: lowest, borrowers,
     under: Object.fromEntries(BANDS.map((b, i) => [fmtHf(b, 10_000_000n).slice(0, 4), { loans: under[i]!.count, debt_usd: usd(under[i]!.debt, scalar) }])),
     loans_under_1_10: loans.filter((l) => l.hf < bands[0]!).map((l) => ({ user: l.user, hf: fmtHf(l.hf, scalar), debt_usd: usd(l.debt, scalar), collateral_usd: usd(l.collateral, scalar) })),
   }, null, 2)}\n`);

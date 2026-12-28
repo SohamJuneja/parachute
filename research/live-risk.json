@@ -1,22 +1,22 @@
 {
   "pool": "CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO",
   "rpc": "https://soroban-rpc.mainnet.stellar.gateway.fm",
-  "ledger": 66239931,
-  "time": "2026-12-28T20:52:25.000Z",
-  "positions_from_ledger": 66239929,
+  "ledger": 66240156,
+  "time": "2026-12-28T21:11:10.000Z",
+  "positions_from_ledger": 66240154,
   "event_window": {
-    "from_ledger": 66118996,
-    "from_time": "2026-12-21T20:52:51Z",
-    "to_ledger": 66239917,
-    "to_time": "2026-12-28T20:51:15Z",
+    "from_ledger": 66119217,
+    "from_time": "2026-12-21T21:11:16Z",
+    "to_ledger": 66240150,
+    "to_time": "2026-12-28T21:10:40Z",
     "retention_ledgers": 120960,
     "events": {
-      "supply": 6376,
-      "withdraw": 6348,
-      "supply_collateral": 133,
-      "flash_loan": 457,
-      "repay": 529,
+      "supply": 6405,
+      "withdraw": 6389,
+      "flash_loan": 456,
+      "repay": 528,
       "withdraw_collateral": 106,
+      "supply_collateral": 132,
       "borrow": 74,
       "new_auction:2": 29,
       "fill_auction:2": 29,
@@ -67,8 +67,8 @@
       "decimals": 7,
       "c_factor": 7500000,
       "l_factor": 7500000,
-      "price": "0.1103",
-      "price_time": "2026-12-28T20:50:00.000Z"
+      "price": "0.1104",
+      "price_time": "2026-12-28T21:10:00.000Z"
     },
     {
       "index": 1,
@@ -77,7 +77,7 @@
       "c_factor": 9500000,
       "l_factor": 9500000,
       "price": "0.9999",
-      "price_time": "2026-12-28T20:50:00.000Z"
+      "price_time": "2026-12-28T21:10:00.000Z"
     },
     {
       "index": 2,
@@ -85,34 +85,113 @@
       "decimals": 7,
       "c_factor": 9500000,
       "l_factor": 9500000,
-      "price": "1.0669",
-      "price_time": "2026-12-28T20:50:00.000Z"
+      "price": "1.0666",
+      "price_time": "2026-12-28T21:10:00.000Z"
     }
   ],
   "addresses": 68,
   "open_loans": 12,
-  "debt_usd": 23823772.146178,
-  "pool_debt_usd": 23914851.1110086,
+  "debt_usd": 23824956.1887632,
+  "pool_debt_usd": 23916129.8957341,
+  "contract_debt_usd": 27.3753554,
   "lowest_hf": [
     {
-      "hf": "1.1728",
+      "hf": "1.1713",
       "debt_usd": 15
     },
     {
-      "hf": "1.2181",
+      "hf": "1.2198",
       "debt_usd": 2754
     },
     {
-      "hf": "1.3408",
+      "hf": "1.3427",
       "debt_usd": 954
     },
     {
-      "hf": "1.4151",
+      "hf": "1.4169",
       "debt_usd": 757
     },
     {
-      "hf": "1.4201",
-      "debt_usd": 58909
+      "hf": "1.4220",
+      "debt_usd": 58902
+    }
+  ],
+  "borrowers": [
+    {
+      "user": "CCCUDVUXYBBY4EST4NXFWFQWNTZZCK5XSUVEJJDHZJMWEIGCQ6ELLYUQ",
+      "type": "contract",
+      "hf": "1.1713",
+      "debt_usd": 15,
+      "wasm": "2aaffc33c50e0c7968eae98ad2bc39434b165c72317fcf52e41150836da2e3c3"
+    },
+    {
+      "user": "GCWVWZFZH3ARDO3QHMIESHXWZQZVI3GZXY4L2WT3GE6J3XXIQW2SQJGQ",
+      "type": "account",
+      "hf": "1.2198",
+      "debt_usd": 2754
+    },
+    {
+      "user": "GBXXWUPM76JEEIPTJU4DRD4HYCHXR3Q6V5EDLFN46FH6G355GHMTQVIX",
+      "type": "account",
+      "hf": "1.3427",
+      "debt_usd": 954
+    },
+    {
+      "user": "GB6Y24VSBEQUSOLJ6RAM4PCH2GXLM7MGZWUNNLC7ILRLYKQK3BPJTUTI",
+      "type": "account",
+      "hf": "1.4169",
+      "debt_usd": 757
+    },
+    {
+      "user": "GA2T6Z2YBWFQZLNSZI6XDWXSZZUXEJ2ZPQNZMYHNFIXSVAEI3AEMKPWN",
+      "type": "account",
+      "hf": "1.4220",
+      "debt_usd": 58902
+    },
+    {
+      "user": "CB2GDECXYRZGSMTVUEKDLWMP2PTPJK6HCM6EDR5Y5TNMD37KJQBE4ZG5",
+      "type": "contract",
+      "hf": "1.5338",
+      "debt_usd": 12,
+      "wasm": "f50af345eb7117b236bc3e0e9efb4bfd80d55b7f584423657e4d3692c1538cd0",
+      "name": "Etesia Vault",
+      "symbol": "ETESIA"
+    },
+    {
+      "user": "GAVG3ODZ4SAVK2WJL3F3RT265RL7P6QNOMA6NL3XDAREKSX3OWWMXF4R",
+      "type": "account",
+      "hf": "1.5820",
+      "debt_usd": 177
+    },
+    {
+      "user": "GDFCGCHYU7IQ626SUSQBFV3NSIKQMFLQUFXYYBTXTF65PCLB27X4RABH",
+      "type": "account",
+      "hf": "1.7205",
+      "debt_usd": 1078
+    },
+    {
+      "user": "GAM42UHNE3UBNTKU5VTRO6FTE6H5FWCCPFE3I4KQENXJSMUGOALZDT5V",
+      "type": "account",
+      "hf": "2.1505",
+      "debt_usd": 402
+    },
+    {
+      "user": "GDERHUGBQRXIIFAJYFU4RRVQXNDPYPP4J3UL4AXYRFPIFVKHMPW3EKNQ",
+      "type": "account",
+      "hf": "2.2535",
+      "debt_usd": 253
+    },
+    {
+      "user": "GCTSFIICPYZW2R6HWA25IWDHQYSFBJJUAXVYHGUQ7K64G54ZQ6OOJUF6",
+      "type": "account",
+      "hf": "2.3128",
+      "debt_usd": 23759642
+    },
+    {
+      "user": "GC5JMKFHTN5HU5ELATLFMLBYHRMAUJ52HGQLWT4OJWTAYFKFAW7VEFGY",
+      "type": "account",
+      "hf": "2.3597",
+      "debt_usd": 10
     }
   ],
   "under": {

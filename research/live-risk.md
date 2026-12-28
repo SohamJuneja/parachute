@@ -2,19 +2,20 @@
 
 Question: right now, how many open loans on Blend's mainnet pool "Fixed v2.1" (`CBAKAZUEJBAFA2DCGBRS2WKJT3FNIMJBHTFL76AY7XMAVEINQNNIQWAO`) sit near liquidation, and how much debt do they hold?
 
-## Snapshot: ledger 66,239,931, 2026-12-28 20:52:25 UTC
+## Snapshot: ledger 66,240,156, 2026-12-28 21:11:10 UTC
 
 | | loans | debt (USD) |
 |---|---|---|
-| open loans found | 12 | $23,823,772 |
+| open loans found | 12 | $23,824,956 |
 | under HF 1.10 | 0 | $0 |
 | under HF 1.05 | 0 | $0 |
 | under HF 1.00 | 0 | $0 |
 
-- The lowest health factors found were 1.1728 ($15 of debt), 1.2181 ($2,754), 1.3408 ($954), 1.4151 ($757) and 1.4201 ($58,909).
-- The pool's whole debt, summed from each reserve's dToken supply, was $23,914,851, so the loans found hold 99.6% of it. $91,079 of debt belongs to borrowers who did not touch the pool in the event window, and their health factors are unknown.
-- The oracle was `CCVTVW2C…POATS`, with base `Other("USD")` and 7 decimals. It priced XLM at $0.1103, USDC at $0.9999 and the third reserve (`CDTKPWPL…BQLV`) at $1.0669, all at 20:50:00 UTC.
-- Raw output: [live-risk.json](live-risk.json).
+- The lowest health factors found were 1.1713 ($15 of debt), 1.2198 ($2,754), 1.3427 ($954), 1.4169 ($757) and 1.4220 ($58,902).
+- The pool's whole debt, summed from each reserve's dToken supply, was $23,916,130, so the loans found hold 99.6% of it. $91,174 of debt belongs to borrowers who did not touch the pool in the event window, and their health factors are unknown.
+- The oracle was `CCVTVW2C…POATS`, with base `Other("USD")` and 7 decimals. It priced XLM at $0.1104, USDC at $0.9999 and the third reserve (`CDTKPWPL…BQLV`) at $1.0666, all at 21:10:00 UTC.
+- Who borrows: 10 of the 12 are G accounts. Those 10 hold all but $27 of the debt, and one of them alone holds $23,759,642 (99.7%) at HF 2.31. The other 2 are C contracts with $15 and $12 of debt. Neither contract's wasm (`2aaffc33`, `f50af345`) matches a vault or strategy hash DeFindex publishes (paltalabs/defindex `public/mainnet.contracts.json` at `a0fcabf`: vault `ae3409a4`, strategy `11329c24`), so both count as plain contracts. `f50af345` calls itself "Etesia Vault" (`name()`), which this check cannot confirm.
+- Raw output: [live-risk.json](live-risk.json), with every borrower in `borrowers`.
 
 **This is a lower bound on the number of loans.** Stellar RPC keeps only about 7 days of events. The public RPC used here reported `ledgerRetentionWindow` 120,960 ledgers, and the scan ran from ledger 66,118,996 (2026-12-21 20:52 UTC) to the latest ledger. A loan opened before that window and not touched since is not found. The debt check above bounds what was missed (about 0.4% of the pool's debt), but not how close to liquidation those loans are.
 
@@ -32,7 +33,7 @@ The script is read-only. It uses one free public RPC (default `https://soroban-r
 
 ## Method
 
-1. **Find the borrowers from the pool's events** (`getEvents`, contract filter on the pool), over `getHealth.oldestLedger + 20` to `latestLedger`. Blend v2.0.0 names the user in topic 2 of `supply`, `withdraw`, `supply_collateral`, `withdraw_collateral`, `borrow`, `repay` and `flash_loan` (blend-contracts-v2 `pool/src/events.rs:185-303`, tag v2.0.0). It also names the user in topic 2 of `new_auction`, `fill_auction` and `delete_auction`, and in topic 1 of `bad_debt` (`events.rs:157-160, 329-374`). A fill's filler (data[0]) is kept too. The scan saw 14,092 events naming 68 addresses. Auctions are counted by type: 0 user liquidation, 1 bad debt, 2 interest (`pool/src/auctions/auction.rs:18-23`).
+1. **Find the borrowers from the pool's events** (`getEvents`, contract filter on the pool), over `getHealth.oldestLedger + 20` to `latestLedger`. Blend v2.0.0 names the user in topic 2 of `supply`, `withdraw`, `supply_collateral`, `withdraw_collateral`, `borrow`, `repay` and `flash_loan` (blend-contracts-v2 `pool/src/events.rs:185-303`, tag v2.0.0). It also names the user in topic 2 of `new_auction`, `fill_auction` and `delete_auction`, and in topic 1 of `bad_debt` (`events.rs:157-160, 329-374`). A fill's filler (data[0]) is kept too. The scan saw 14,159 events naming 68 addresses. Auctions are counted by type: 0 user liquidation, 1 bad debt, 2 interest (`pool/src/auctions/auction.rs:18-23`).
    - The pool runs the v2.0.0 release wasm: the mainnet v2.1 deployment is byte-identical ([vendor/blend-v2.1/SOURCES.md](../vendor/blend-v2.1/SOURCES.md)).
    - Paging: this RPC scans at most about 10,000 ledgers per request, so a short page does not mean the end. The script asks for 5,000-ledger ranges and, within each range, follows the cursor until its ledger (the TOID's high 32 bits) reaches the range's end.
 2. **Read each address's positions** with `get_positions` (simulated).
@@ -51,5 +52,5 @@ The script is read-only. It uses one free public RPC (default `https://soroban-r
 ## Limits
 
 - **Event window:** about 7 days, as above. Hubble (BigQuery) would cover the full history, but it was not used here (no query, nothing billed).
-- **Timing:** positions, rates and prices are read across a few ledgers, not in one (66,239,929 to 66,239,931 in this run). A position can change between its read and the market read. The snapshot ledger is the one after the last read.
+- **Timing:** positions, rates and prices are read across a few ledgers, not in one (66,240,154 to 66,240,156 in this run). A position can change between its read and the market read. The snapshot ledger is the one after the last read.
 - **Accounts that hold nothing:** an address whose loan was fully repaid or liquidated in the window shows no liability and is not counted.
