@@ -1,12 +1,42 @@
 # Notes for coding agents
 
-Start here: `npm ci` then `npm run demo`. Node 22.18 or newer. No keys or env vars are needed; the demo makes testnet keys and funds them with friendbot.
+## How to run
+
+```
+npm ci
+npm run demo
+```
+
+Node 22.18 or newer. No keys or env vars are needed; the demo makes testnet keys and funds them with friendbot. About 2.5 minutes.
+
+## Commands
+
+Everything runs on Stellar testnet unless it says otherwise. Times were measured on 2026-12-29 from one machine. Anything that moves the price takes the shared demo oracle's lock first, and can wait up to about 200 s more if another run holds it.
+
+| Command | What it does | Time |
+|---|---|---|
+| `npm run demo` | Two identical loans, a crash, a keeper rescue of the protected one and a real auction on the other; the fill is projected | about 2.5 min |
+| `npm run demo:full` | The same, but waits for a real liquidator to fill the auction and writes `docs/evidence.json` | about 17 min |
+| `npm run keeper -- --once` | Your own keeper: one pass over every protected loan on both guards, rescuing any that are due (`-- --watch` repeats on every ledger until stopped) | one pass; `--watch` runs until stopped |
+| `npm run keeper:service` | The public keeper as a service (what the two Azure VMs run): JSON logs, a heartbeat every 2 minutes, a TTL pass 5 minutes after start and then daily | runs until stopped |
+| `npm run drill:keeper` | A fresh protected loan, XLM to $0.245, then waits for a public keeper's rescue event | 88 s (the rescue landed 11 s after the drop) |
+| `npm run drill:keeper -- --pool blend` | The same on Blend's own TestnetV2 pool | on 2026-12-29 it stopped after 23 s: the pool refused the borrow with `PoolError::InvalidUtilRate (1207)` |
+| `deploy/azure/drill-failover.sh [1\|2] [--pool blend]` | Stops one public keeper's service, runs `drill:keeper` for the other, starts the first again even if the drill fails (needs `az` and the VMs) | `drill:keeper` plus three `az vm run-command` calls; not timed here |
+| `npm run drill:auction` | Opens a real liquidation auction on a protected loan, waits until it is about 50 ledgers old, then rescues it and checks the auction is gone | 356 s |
+| `npm run drill:migrate` | Moves a plain wallet's Blend loan into a Parachute account and waits for a public keeper to rescue it (`-- --pool blend` for TestnetV2) | 259 s, about 70 s of it waiting for another run's oracle lock |
+| `npm run break` | The twelve attacks from /break, simulated; nothing is signed or sent | 30 s |
+| `npm run setup:break` | Remakes the two target accounts /break attacks and rewrites `deployments/break-targets.json`; run it only when the targets must change | not timed (it replaces the live targets); 11 transactions, about a minute |
+| `npm run backtest` | What a rescue would have cost the borrowers in the mainnet liquidation data; reads the committed price cache, no network (`-- --fetch` rebuilds the cache first) | 6 s |
+| `npm run example:protect` | `examples/protect-a-loan.ts`: a wallet adding protection to a Blend loan, step by step, with a fresh friendbot key | 56 s |
+| `npm run measure:rescue` | Simulates a normal and an auction-window rescue and prints resources against network limits (sends only setup transactions) | 140 s |
+| `npm run verify:wasm` | Rebuilds every contract, compares it with `wasm/SHA256SUMS` and with what is deployed, and checks each guard's oracle (`-- --build-only` is offline, as CI runs it) | 46 s with a warm cargo cache |
+| `npm run ttl` | One TTL pass: extends every entry the keeper depends on to the network maximum (`-- --read` only prints `live_until`) | 15 s; `--read` 7 s |
 
 ## Layout
 
 - `contracts/` Rust (soroban-sdk 30.0.0, target wasm32v1-none, Stellar CLI 30.0.1). account, guard, rescue_delegate, mocks/demo_oracle, mocks/mock_comet.
 - `packages/core/` the single source of truth for health math, auction math, fee economics, the rescue builder and error names. The CLI, the keeper service (`npm run keeper:service`, the two public keepers on Azure VMs in different regions, `deploy/azure/`), the optional Cloudflare keeper worker (`keeper-worker/`, not deployed) and the web app all import from here. Do not reimplement any of it elsewhere.
-- `vendor/blend/` unmodified Blend v2.0.0 release wasm. Never edit; hashes are in SOURCES.md.
+- `vendor/blend/` unmodified Blend v2.1 wasm: Blend's release builds under the tag `v2.0.0`, byte-identical to Blend's mainnet v2.1 deployment (`vendor/blend-v2.1/`). Never edit; hashes are in SOURCES.md.
 - `deployments/testnet.json` static addresses. Per-run demo state goes to `deployments/.demo-state.json`, which is gitignored.
 
 ## Rules
