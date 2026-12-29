@@ -43,6 +43,7 @@
     "mainnet:rescue": "node scripts/mainnet/rescue.ts",
     "upload:wasm": "node scripts/upload-wasm.ts",
     "deploy:migrator": "node scripts/deploy-migrator.ts",
+    "deploy:oz-policy": "node scripts/deploy-oz-policy.ts",
     "oracle:upgrade": "node scripts/oracle-admin.ts upgrade",
     "oracle:set-assets": "node scripts/oracle-admin.ts set-assets",
     "oracle:force-release": "node scripts/oracle-admin.ts force-release",
