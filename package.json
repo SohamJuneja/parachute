@@ -31,6 +31,7 @@
     "measure:rescue": "node scripts/measure-rescue.ts",
     "drill:auction": "node scripts/drill-auction.ts",
     "drill:blend-pool": "node scripts/drill-blend-pool.ts",
+    "drill:oz": "node scripts/drill-oz.ts",
     "drill:keeper": "node scripts/drill-keeper.ts",
     "drill:migrate": "node scripts/drill-migrate.ts",
     "setup:break": "node scripts/setup-break.ts",

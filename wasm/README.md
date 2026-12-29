@@ -9,6 +9,10 @@
 | guard | `target/wasm32v1-none/release/guard.wasm` |
 | mock_comet | `target/wasm32v1-none/release/mock_comet.wasm` |
 | rescue_delegate | `target/wasm32v1-none/release/rescue_delegate.wasm` |
+| oz_account | `contracts/oz/target/wasm32v1-none/release/oz_account.wasm` (OpenZeppelin's multisig example, unchanged) |
+| parachute_policy | `contracts/oz/target/wasm32v1-none/release/parachute_policy.wasm` |
+
+The last two come from their own workspace, `contracts/oz` (OpenZeppelin Contracts for Stellar v0.8.0 on soroban-sdk 28.0.0; see contracts/oz/README.md). Copies are committed in `contracts/oz/wasm/` for the main workspace's tests, and `verify:wasm` checks that a fresh build equals them.
 
 The Blend v2.1 wasms are not built here. They are Blend's release binaries (tag `v2.0.0`, the same bytes as Blend's mainnet v2.1 deployment), pinned in `vendor/blend/SOURCES.md`.
 
@@ -19,6 +23,8 @@ The Blend v2.1 wasms are not built here. They are Blend's release binaries (tag 
 | rustc | 1.100.1 | `rust-toolchain.toml` |
 | stellar-cli | 30.0.1 | CI downloads the release tarball and checks its sha256 (`.github/workflows/contracts.yml`) |
 | soroban-sdk | 30.0.0 | `Cargo.toml` (`=30.0.0`) and `Cargo.lock` |
+| soroban-sdk (contracts/oz) | 28.0.0 | `contracts/oz/Cargo.toml` (`=28.0.0`) and `contracts/oz/Cargo.lock` |
+| OpenZeppelin Contracts for Stellar | v0.8.0, commit ddc327eb | `contracts/oz/Cargo.toml` (git `rev`) and `contracts/oz/Cargo.lock` |
 
 Build command: `stellar contract build`, the same one `scripts/setup-testnet.ts` deploys from. With stellar-cli 30.0.1 it runs `cargo rustc --crate-type=cdylib --target=wasm32v1-none --release` per contract with `--remap-path-prefix` for the cargo registry, then optimizes the wasm (its build log prints both).
 

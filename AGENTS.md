@@ -24,6 +24,8 @@ Everything runs on Stellar testnet unless it says otherwise. Times were measured
 | `deploy/azure/drill-failover.sh [1\|2] [--pool blend]` | Stops one public keeper's service, runs `drill:keeper` for the other, starts the first again even if the drill fails (needs `az` and the VMs) | `drill:keeper` plus three `az vm run-command` calls; not timed here |
 | `npm run drill:auction` | Opens a real liquidation auction on a protected loan, waits until it is about 50 ledgers old, then rescues it and checks the auction is gone | 356 s |
 | `npm run drill:migrate` | Moves a plain wallet's Blend loan into a Parachute account and waits for a public keeper to rescue it (`-- --pool blend` for TestnetV2) | about 4 to 8 min, depending on other visitors' crash demos (the last run was 471 s, 159 s of it waiting for the oracle lock) |
+| `npm run drill:oz` | An OpenZeppelin smart account (OZ's multisig example) owned by a friendbot key: the two Parachute rules, a loan on the live demo guard, XLM to $0.245, then waits for a public keeper's rescue (`-- --self`: the drill key rescues after 30 s if none has; `-- --pool blend` for TestnetV2) | 145 s with `--self` (the rescue landed 56 s after the drop) |
+| `npm run deploy:oz-policy` | Deploys the OpenZeppelin policy for both guard pairs and uploads the OZ account wasm, additively; rewrites `deployments/testnet.json` | 28 s |
 | `npm run break` | The twelve attacks from /break, simulated; nothing is signed or sent | 30 s |
 | `npm run setup:break` | Remakes the two target accounts /break attacks and rewrites `deployments/break-targets.json`; run it only when the targets must change | not timed (it replaces the live targets); 11 transactions, about a minute |
 | `npm run backtest` | What a rescue would have cost the borrowers in the mainnet liquidation data; reads the committed price cache, no network (`-- --fetch` rebuilds the cache first) | 6 s |
@@ -42,6 +44,7 @@ Everything runs on Stellar testnet unless it says otherwise. Times were measured
 ## Layout
 
 - `contracts/` Rust (soroban-sdk 30.0.0, target wasm32v1-none, Stellar CLI 30.0.1). account, guard, rescue_delegate, mocks/demo_oracle, mocks/mock_comet.
+- `contracts/oz/` its own workspace (soroban-sdk 28.0.0, OpenZeppelin Contracts for Stellar v0.8.0): the Parachute policy for OpenZeppelin smart accounts and OZ's multisig example account. Build it with `stellar contract build` inside that folder; the built wasm is committed in `contracts/oz/wasm` for `contracts/guard/tests/oz_account.rs`, and `npm run verify:wasm -- --write` refreshes both.
 - `packages/core/` the single source of truth for health math, auction math, fee economics, the rescue builder and error names. The CLI, the keeper service (`npm run keeper:service`, the two public keepers on Azure VMs in different regions, `deploy/azure/`), the optional Cloudflare keeper worker (`keeper-worker/`, not deployed) and the web app all import from here. Do not reimplement any of it elsewhere.
 - `vendor/blend/` unmodified Blend v2.1 wasm: Blend's release builds under the tag `v2.0.0`, byte-identical to Blend's mainnet v2.1 deployment (`vendor/blend-v2.1/`). Never edit; hashes are in SOURCES.md.
 - `deployments/testnet.json` static addresses. Per-run demo state goes to `deployments/.demo-state.json`, which is gitignored.
@@ -59,6 +62,7 @@ Everything runs on Stellar testnet unless it says otherwise. Times were measured
 ```
 cargo test
 cargo clippy --all-targets -- -D warnings
+(cd contracts/oz && cargo clippy --all-targets -- -D warnings)
 npm test
 npm run typecheck
 npm run scan:secrets
