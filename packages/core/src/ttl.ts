@@ -128,11 +128,12 @@ export type Dependencies = {
   ozWasm?: string[];
   /**
    * The OZ accounts discovery accepted (the Parachute policy reported their
-   * rules, keeper-run.ts ourRegistrations), with that policy and the rule ids.
-   * An account running an OZ wasm that is not in this list is left out, like a
-   * stranger's contract.
+   * rules, keeper-run.ts ourRegistrations), with that policy, the rule ids
+   * discovery saw, and the guard pair's pool and debt asset (what the two
+   * rules must name). An account running an OZ wasm that is not in this list
+   * is left out, like a stranger's contract.
    */
-  ozAccounts?: { account: string; policy: string; rules: { pool: number; debt: number } }[];
+  ozAccounts?: { account: string; policy: string; rules: { pool: number; debt: number }; pool: string; debt: string }[];
 };
 
 /**
@@ -149,58 +150,99 @@ export const ozAccountKey = (account: string, variant: "ContextRuleData" | "Sign
     }),
   );
 
-/** signer_ids and policy_ids of a ContextRuleEntry ledger entry's value (storage.rs ContextRuleEntry); undefined when it is not one. */
-export function ruleEntryIds(val: unknown): { signers: number[]; policies: number[] } | undefined {
+/** A ContextRuleEntry (storage.rs, v0.8.0) as stored: its context type, signer ids and policy ids. */
+export type OzRuleEntry = { context: unknown[]; signers: number[]; policies: number[] };
+
+/** Decodes a ContextRuleEntry ledger entry's value; undefined when it is not one. */
+export function ozRuleEntry(val: unknown): OzRuleEntry | undefined {
   const v = (val as { contractData?: { val: xdr.ScVal } } | undefined)?.contractData?.val;
   if (!v) return undefined;
   try {
-    const o = scValToNative(v) as { signer_ids?: unknown; policy_ids?: unknown };
+    const o = scValToNative(v) as { context_type?: unknown; signer_ids?: unknown; policy_ids?: unknown };
     const ids = (x: unknown) => (Array.isArray(x) ? x.map(Number).filter((n) => Number.isInteger(n) && n >= 0) : undefined);
     const signers = ids(o?.signer_ids);
     const policies = ids(o?.policy_ids);
-    return signers && policies ? { signers, policies } : undefined;
+    if (!signers || !policies || !Array.isArray(o.context_type)) return undefined;
+    return { context: o.context_type, signers, policies };
   } catch {
     return undefined;
   }
 }
 
+/** The policy address of a PolicyEntry { policy, count } ledger entry's value (storage.rs); undefined when it is not one. */
+function policyEntryAddress(val: unknown): string | undefined {
+  const v = (val as { contractData?: { val: xdr.ScVal } } | undefined)?.contractData?.val;
+  if (!v) return undefined;
+  try {
+    const p = (scValToNative(v) as { policy?: unknown }).policy;
+    return typeof p === "string" ? p : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export type OzCheckInput = { account: string; policy: string; rules: { pool: number; debt: number }; pool: string; debt: string; ozWasm: ReadonlySet<string> };
 /**
- * What an OZ account's rescue reads of its own storage that nobody else keeps
- * alive: the two rules' ContextRuleData, and the SignerData and PolicyData
- * each rule refers to (do_check_auth reads them through get_context_rule,
- * storage.rs:229-244 and 1571-1600). OZ extends them only when they are read,
- * to 30 days (get_persistent_entry, storage.rs:1604-1615;
- * SMART_ACCOUNT_EXTEND_AMOUNT, mod.rs:570), so an account untouched for a
- * month would have its rescue wait on a restore. The account's instance and
- * code and the policy's Key::Account entry are listed by the caller. A rule
- * entry the RPC does not return (archived past the RPC, or removed) is still
- * listed, so it shows as missing.
+ * ok: the account runs a known OZ wasm and its two Parachute rules are exactly
+ * what /protect and drill:oz install, so a rescue runs only OZ's code and ours;
+ * `liveUntil` is the earliest liveUntilLedgerSeq of the rule entries and their
+ * PolicyData, and `entries` are those entries (what OZ extends only when read).
  */
-export async function ozAccountEntries(c: Chain, oz: NonNullable<Dependencies["ozAccounts"]>): Promise<TtlEntry[]> {
-  const rules = oz.flatMap(({ account, rules: r }) =>
-    [...new Set([r.pool, r.debt])].map((id) => ({ account, id, key: ozAccountKey(account, "ContextRuleData", id) })),
-  );
-  const vals = new Map<string, unknown>();
-  for (let i = 0; i < rules.length; i += 200) {
-    const r = await c.server.getLedgerEntries(...rules.slice(i, i + 200).map((x) => x.key));
-    for (const e of r.entries) vals.set(keyId(e.key), e.val);
+export type OzCheck =
+  | { ok: true; latestLedger: number; liveUntil: number; entries: { label: string; key: xdr.LedgerKey }[] }
+  | { ok: false; reason: string };
+
+/**
+ * Reads an OZ account's code and its two Parachute rules from the ledger (two
+ * getLedgerEntries calls) and refuses anything a stranger could attach: other
+ * code, a rule that is not CallContract(pool) or CallContract(debt asset), a
+ * signer on a rule, or a policy besides the Parachute policy. A rescue runs
+ * every policy on the rules it names (do_check_auth enforce loop, storage.rs
+ * 680-686), so an extra policy is a stranger's code inside the keeper's
+ * transaction. Nothing is simulated.
+ */
+export async function ozRuleCheck(c: Chain, x: OzCheckInput): Promise<OzCheck> {
+  const fail = (reason: string): OzCheck => ({ ok: false, reason });
+  if (x.rules.pool === x.rules.debt) return fail(`its pool and debt rules are the same rule (${x.rules.pool})`);
+  const who = x.account.slice(0, 8);
+  const want = [
+    { id: x.rules.pool, contract: x.pool, what: "pool" },
+    { id: x.rules.debt, contract: x.debt, what: "debt asset" },
+  ];
+  const keys = [instanceKey(x.account), ...want.map((w) => ozAccountKey(x.account, "ContextRuleData", w.id))];
+  const r = await c.server.getLedgerEntries(...keys);
+  const got = new Map(r.entries.map((e) => [keyId(e.key), e]));
+  const hash = executableWasmHash(got.get(keyId(keys[0]!))?.val);
+  if (hash === undefined) return fail("its instance was not found");
+  if (!hash || !x.ozWasm.has(hash)) return fail(`it runs ${hash ? `wasm ${hash.slice(0, 8)}` : "a built-in executable"}, not a known OpenZeppelin smart-account wasm`);
+  const lives: number[] = [];
+  const entries: { label: string; key: xdr.LedgerKey }[] = [];
+  const policyIds = new Set<number>();
+  for (const [i, w] of want.entries()) {
+    const key = keys[i + 1]!;
+    const e = got.get(keyId(key));
+    if (!e) return fail(`its ${w.what} rule ${w.id} was not found`);
+    const rule = ozRuleEntry(e.val);
+    if (!rule) return fail(`its ${w.what} rule ${w.id} is not a context rule`);
+    if (rule.context[0] !== "CallContract" || rule.context[1] !== w.contract) return fail(`its rule ${w.id} is not CallContract(${w.what})`);
+    if (rule.signers.length) return fail(`its ${w.what} rule ${w.id} has ${rule.signers.length} signer(s); the Parachute rules have none`);
+    if (rule.policies.length !== 1) return fail(`its ${w.what} rule ${w.id} has ${rule.policies.length} policies; the Parachute rules have only the Parachute policy`);
+    policyIds.add(rule.policies[0]!);
+    lives.push(e.liveUntilLedgerSeq ?? 0);
+    entries.push({ label: `OZ account ${who} rule ${w.id}`, key });
   }
-  const out: TtlEntry[] = [];
-  const seen = new Set<string>();
-  const push = (label: string, key: xdr.LedgerKey) => {
-    const id = keyId(key);
-    if (seen.has(id)) return;
-    seen.add(id);
-    out.push({ label, key, group: "watched" });
-  };
-  for (const r of rules) {
-    const who = r.account.slice(0, 8);
-    push(`OZ account ${who} rule ${r.id}`, r.key);
-    const ids = ruleEntryIds(vals.get(keyId(r.key)));
-    for (const id of ids?.signers ?? []) push(`OZ account ${who} signer ${id}`, ozAccountKey(r.account, "SignerData", id));
-    for (const id of ids?.policies ?? []) push(`OZ account ${who} policy ${id}`, ozAccountKey(r.account, "PolicyData", id));
+  const pkeys = [...policyIds].map((id) => ({ id, key: ozAccountKey(x.account, "PolicyData", id) }));
+  const p = await c.server.getLedgerEntries(...pkeys.map((k) => k.key));
+  const pgot = new Map(p.entries.map((e) => [keyId(e.key), e]));
+  for (const k of pkeys) {
+    const e = pgot.get(keyId(k.key));
+    if (!e) return fail(`the policy entry ${k.id} its rules name was not found`);
+    const addr = policyEntryAddress(e.val);
+    if (addr !== x.policy) return fail(`its rules name policy ${addr ? addr.slice(0, 8) : "?"}, not the Parachute policy ${x.policy.slice(0, 8)}`);
+    lives.push(e.liveUntilLedgerSeq ?? 0);
+    entries.push({ label: `OZ account ${who} policy ${k.id}`, key: k.key });
   }
-  return out;
+  return { ok: true, latestLedger: Math.max(r.latestLedger, p.latestLedger), liveUntil: Math.min(...lives), entries };
 }
 
 /** The Wasm hash (hex) a contract instance entry runs, null for a built-in executable such as a SAC, undefined when the entry is not an instance. */
@@ -230,6 +272,20 @@ export type DependencyOptions = {
   log?: (m: string) => void;
   /** Accounts already logged as ignored (a long-running caller passes the same set every pass, so each is logged once). */
   logged?: Set<string>;
+  /**
+   * Reads an OZ account's rule ids now (the policy's rules(account)),
+   * undefined when it reports none: each pass then follows rules its owner
+   * replaced. Without it, the ids discovery saved are used.
+   */
+  ozRules?: (policy: string, account: string) => Promise<{ pool: number; debt: number } | undefined>;
+  /**
+   * OZ accounts admitted to TTL upkeep. An account is admitted the first time
+   * its rule entries live past WATCHED_EXTEND_WITHIN_LEDGERS (its owner paid
+   * for at least that much, as /protect does on install); until then the
+   * keeper pays nothing for it. A long-running caller passes the same set
+   * every pass.
+   */
+  ozUpkeep?: Set<string>;
 };
 
 /**
@@ -237,22 +293,73 @@ export type DependencyOptions = {
  *   1. "infra": each contract's instance, the code entry of each Wasm
  *      executable among them (read from the instances, so a new upload is
  *      followed) and our account code (accountWasm);
- *   2. "watched": each registered account whose instance runs accountWasm, or
- *      an OZ wasm (ozWasm) when discovery accepted it (ozAccounts), its
- *      instance and its Key::Account entry with the guard; the code of each
- *      OZ wasm an accepted account runs goes with the infra, and an accepted
- *      OZ account also has its Key::Account entry with the policy and its own
- *      rule entries watched (ozAccountEntries).
+ *   2. "watched": each registered account whose instance runs accountWasm,
+ *      its instance and its Key::Account entry with the guard; and each OZ
+ *      account discovery accepted (ozAccounts) that still passes ozRuleCheck
+ *      with its current rule ids and is admitted to upkeep (ozUpkeep): its
+ *      instance, its registration, its Key::Account entry with the policy and
+ *      its rule and policy entries. The code of each OZ wasm a kept account
+ *      runs goes with the infra.
  * A registered account running any other executable, or whose instance the
  * RPC does not return (so it cannot be checked), is left out and logged once.
  */
 export async function dependencyEntries(c: Chain, d: Dependencies, o: DependencyOptions = {}): Promise<TtlEntry[]> {
   const log = o.log ?? c.log;
   const logged = o.logged ?? new Set<string>();
+  const once = (key: string, m: string) => {
+    if (logged.has(key)) return;
+    logged.add(key);
+    log(m);
+  };
   const infra = new Map<string, string>();
   for (const x of d.contracts) if (!infra.has(x.id)) infra.set(x.id, x.label);
   const accounts = [...new Set(d.registrations.map((r) => r.account))].filter((a) => !infra.has(a));
   const wasm = await instanceWasm(c, [...infra.keys(), ...accounts]);
+  const ozWasm = new Set(d.ozWasm ?? []);
+  const upkeep = o.ozUpkeep ?? new Set<string>();
+
+  // OZ accounts: current rule ids, the on-chain rule check, then admission.
+  const registered = new Set(accounts);
+  const ozListed = new Set<string>();
+  const ozKept = new Map<string, { policy: string; entries: { label: string; key: xdr.LedgerKey }[] }>();
+  for (const x of d.ozAccounts ?? []) {
+    const a = x.account;
+    const hash = wasm.get(a);
+    if (!registered.has(a) || !hash || !ozWasm.has(hash) || ozKept.has(a)) continue;
+    ozListed.add(a);
+    let rules = x.rules;
+    if (o.ozRules) {
+      try {
+        const now = await o.ozRules(x.policy, a);
+        if (!now) {
+          once(`${a}:oz-none`, `ttl: not keeping OpenZeppelin smart account ${a} alive: the Parachute policy reports no rules for it now`);
+          continue;
+        }
+        rules = now;
+      } catch (e) {
+        log(`ttl: OpenZeppelin smart account ${a}: reading its rules failed, left for the next pass: ${e instanceof Error ? e.message : String(e)}`);
+        continue;
+      }
+    }
+    const check = await ozRuleCheck(c, { ...x, rules, ozWasm });
+    if (!check.ok) {
+      once(`${a}:oz-check:${check.reason}`, `ttl: not keeping OpenZeppelin smart account ${a} alive: ${check.reason}`);
+      continue;
+    }
+    if (!upkeep.has(a)) {
+      const left = check.liveUntil - check.latestLedger;
+      if (left <= WATCHED_EXTEND_WITHIN_LEDGERS) {
+        once(
+          `${a}:oz-young`,
+          `ttl: not keeping OpenZeppelin smart account ${a} alive yet: its rule entries live ${(left / LEDGERS_PER_DAY).toFixed(1)} more days, ` +
+            `not past ${WATCHED_EXTEND_WITHIN_LEDGERS / LEDGERS_PER_DAY}; its owner extends them on install (as /protect does), and the keeper takes over from there`,
+        );
+        continue;
+      }
+      upkeep.add(a);
+    }
+    ozKept.set(a, { policy: x.policy, entries: check.entries });
+  }
 
   const out: TtlEntry[] = [...infra].map(([id, label]) => ({ label: `${label} instance`, key: instanceKey(id), group: "infra" }));
   const codeUsers = new Map<string, string[]>();
@@ -266,31 +373,26 @@ export async function dependencyEntries(c: Chain, d: Dependencies, o: Dependency
     if (hash) use(hash, label);
   }
   use(d.accountWasm, "account");
-  const ozWasm = new Set(d.ozWasm ?? []);
-  const ozAccepted = new Set((d.ozAccounts ?? []).map((x) => x.account));
-  for (const a of accounts) {
-    const hash = wasm.get(a);
-    if (hash && ozWasm.has(hash) && ozAccepted.has(a)) use(hash, "OpenZeppelin account");
-  }
+  for (const a of ozKept.keys()) use(wasm.get(a)!, "OpenZeppelin account");
   for (const [hash, users] of codeUsers) out.push({ label: `code ${hash.slice(0, 8)} (${users.join(", ")})`, key: codeKey(hash), group: "infra" });
 
   const ours = new Set<string>();
   for (const a of accounts) {
     const hash = wasm.get(a);
-    const oz = !!hash && ozWasm.has(hash);
-    if (hash === d.accountWasm || (oz && ozAccepted.has(a))) {
+    if (hash === d.accountWasm || ozKept.has(a)) {
       ours.add(a);
       continue;
     }
-    if (logged.has(a)) continue;
-    logged.add(a);
+    // An accepted OZ account left out was logged above, with its reason.
+    if (ozListed.has(a)) continue;
+    const oz = !!hash && ozWasm.has(hash);
     const why =
       hash === undefined
         ? "its instance was not found, so its code cannot be checked"
         : oz
           ? `it runs the OpenZeppelin smart-account wasm ${hash.slice(0, 8)}, but discovery has not seen the Parachute policy's rules for it`
           : `it runs ${hash ? `wasm ${hash.slice(0, 8)}` : "a built-in executable"}, not our account wasm ${d.accountWasm.slice(0, 8)}`;
-    log(`ttl: ignoring registered account ${a}: ${why}`);
+    once(a, `ttl: ignoring registered account ${a}: ${why}`);
   }
   const instanceDone = new Set<string>();
   for (const r of d.registrations) {
@@ -301,12 +403,11 @@ export async function dependencyEntries(c: Chain, d: Dependencies, o: Dependency
     }
     out.push({ label: `registration ${r.account.slice(0, 8)} @ guard ${r.guard.slice(0, 8)}`, key: registrationKey(r.guard, r.account), group: "watched" });
   }
-  const oz = (d.ozAccounts ?? []).filter((x) => ours.has(x.account));
-  for (const x of oz) {
+  for (const [a, k] of ozKept) {
     // The policy's per-account state is Key::Account(account) too (contracts/oz/policy, save), the guard's key shape.
-    out.push({ label: `policy state ${x.account.slice(0, 8)} @ policy ${x.policy.slice(0, 8)}`, key: registrationKey(x.policy, x.account), group: "watched" });
+    out.push({ label: `policy state ${a.slice(0, 8)} @ policy ${k.policy.slice(0, 8)}`, key: registrationKey(k.policy, a), group: "watched" });
+    for (const e of k.entries) out.push({ ...e, group: "watched" });
   }
-  out.push(...(await ozAccountEntries(c, oz)));
   return out;
 }
 

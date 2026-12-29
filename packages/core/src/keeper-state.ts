@@ -92,6 +92,10 @@ export type State = {
   ozRules?: Record<string, { pool: number; debt: number }>;
   /** OZ account that runs a known wasm but was not accepted (no policy rules) -> ms of its last policy read; read again after OZ_RECHECK_MS */
   ozChecked?: Record<string, number>;
+  /** the guard pair's Parachute policy that s.ozRules and s.ozChecked were read from (keeper-run.ts ozPolicyChanged) */
+  ozPolicy?: string;
+  /** OZ account -> when its next rescue may be tried and the current wait, after a rescue that failed on chain */
+  ozBackoff?: Record<string, { until: number; ms: number }>;
   /** set once reviveOzCandidates (keeper-run.ts) has run on this state */
   ozRevived?: boolean;
   /** account -> the skip reason last logged for it (logOnce): an account that cannot be rescued is logged once per reason, not every run */

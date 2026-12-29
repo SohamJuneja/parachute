@@ -42,7 +42,17 @@ import { describeError, ErrorNamer, fmtErrors, hostMessages } from "./errors.ts"
 import { NotWorthIt, rescueWorth, type Worth } from "./economics.ts";
 import { pausedSkipClear, pausedSkipDue } from "./keeper-state.ts";
 import { lastPrice } from "./prices.ts";
-import { type AccountAuth, NotProtected, ozKeeperEntry, ozPaused, ozRescueRuleIds, ozRules, type OzRules } from "./oz.ts";
+import { type AccountAuth, NotProtected, ozKeeperEntry, ozPaused, ozRescueRuleIds, ozRules, type OzRules, ozWasms } from "./oz.ts";
+import { ozRuleCheck } from "./ttl.ts";
+
+/** A rescue transaction that was sent and failed; `onChain`: it was included and its fee charged. */
+export class RescueTxFailed extends Error {
+  readonly onChain: boolean;
+  constructor(message: string, onChain: boolean) {
+    super(message);
+    this.onChain = onChain;
+  }
+}
 
 /** A delegate (a Parachute account, as callers before OZ support pass it) or an AccountAuth. */
 export type AuthArg = string | AccountAuth;
@@ -234,7 +244,13 @@ export class Keeper {
     const guard = this.st.contracts.guard!;
     const a = asAuth(auth);
     // An OZ account's rule ids are read fresh: its owner may have removed or replaced the rules since discovery.
+    // Then its code and rules are read from the ledger: the rescue runs every policy on the rules it names, so
+    // anything attached besides the Parachute policy (or other code) would be a stranger's code in this transaction.
     const rules = a.type === "oz" ? await this.ozRules(account, a.policy) : undefined;
+    if (a.type === "oz") {
+      const check = await ozRuleCheck(this.chain, { account, policy: a.policy, rules: rules!, pool: this.st.contracts.pool!, debt: this.st.assets.pusd!.sac, ozWasm: ozWasms(this.st) });
+      if (!check.ok) throw new NotProtected(`this OpenZeppelin account is not as the Parachute rules leave it: ${check.reason}`);
+    }
     const q = await this.read<Quote>(guard, "quote", [sv.addr(account)]);
     log(
       `  quote: hf ${fmt7(q.hf)} needed ${fmt7(q.needed_amount)} amount ${fmt7(q.amount)} ` +
@@ -377,7 +393,7 @@ export class Keeper {
     } catch (e) {
       if (e instanceof TxFailed) {
         const msgs = hostMessages(e.events).map((m) => `\n    host: ${m}`).join("");
-        throw new Error(`${e.message}: ${fmtErrors(this.namer.fromEvents(e.events))}${msgs}`);
+        throw new RescueTxFailed(`${e.message}: ${fmtErrors(this.namer.fromEvents(e.events))}${msgs}`, e.onChain);
       }
       throw e;
     }

@@ -24,6 +24,8 @@ export type Hooks = {
   resourceFee?: (kind: Kind, keys: string[], tx: Transaction) => bigint;
   simulate?: (kind: Kind, keys: string[], tx: Transaction) => unknown | undefined;
   send?: (kind: Kind, keys: string[], tx: Transaction) => void;
+  /** The getTransaction answer for a sent transaction (default SUCCESS with no return value), e.g. a FAILED one. */
+  poll?: (sent: SentTx, tx: Transaction) => unknown | undefined;
 };
 
 const keyB64 = (k: xdr.LedgerKey): string => k.toXDR("base64");
@@ -55,6 +57,7 @@ export class FakeLedger {
   hooks: Hooks;
   private seq = 1n;
   private readonly pending = new Map<string, SentTx>();
+  private readonly txs = new Map<string, Transaction>();
 
   constructor(latestLedger: number, hooks: Hooks = {}) {
     this.latestLedger = latestLedger;
@@ -128,6 +131,7 @@ export class FakeLedger {
         const s: SentTx = { hash, kind, keys, fee: BigInt(tx.fee) };
         self.sent.push(s);
         self.pending.set(hash, s);
+        self.txs.set(hash, tx);
         const op = tx.operations[0] as unknown as { extendTo?: number };
         for (const k of keys) {
           const e = self.store.get(k);
@@ -140,6 +144,8 @@ export class FakeLedger {
       async pollTransaction(hash: string) {
         const s = self.pending.get(hash);
         if (!s) return { status: "NOT_FOUND" };
+        const custom = self.hooks.poll?.(s, self.txs.get(hash)!);
+        if (custom) return custom;
         return { status: "SUCCESS", ledger: self.latestLedger, returnValue: undefined, resultXdr: { feeCharged: s.fee } };
       },
     };

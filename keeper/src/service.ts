@@ -120,6 +120,8 @@ async function main(): Promise<void> {
   const seen = new Set<string>();
   /** Registered accounts the TTL pass ignored (not our account wasm), so each is logged once. */
   const ignored = new Set<string>();
+  // OZ accounts admitted to TTL upkeep (ttl.ts DependencyOptions.ozUpkeep); in memory, like the rest of this service's state.
+  const ozUpkeep = new Set<string>();
 
   const run = async (ledger: number): Promise<void> => {
     const results = await runAll(views, kv, kp.secret(), opts);
@@ -160,7 +162,13 @@ async function main(): Promise<void> {
   const ttl = async (): Promise<void> => {
     try {
       const ttlLog = (m: string) => emit("info", m);
-      const entries = await core.dependencyEntries(chain, ttlDependencies(lastResults.length ? lastResults : views.map((view) => ({ view }))), { log: ttlLog, logged: ignored });
+      const entries = await core.dependencyEntries(chain, ttlDependencies(lastResults.length ? lastResults : views.map((view) => ({ view }))), {
+        log: ttlLog,
+        logged: ignored,
+        ozUpkeep,
+        // Each pass reads the rule ids again, so rules an owner replaced are the ones kept alive.
+        ozRules: (policy, account) => core.ozRules(chain, me, policy, account),
+      });
       const r = await core.maintainTtl(chain, kp, entries, ttlLog, { rentBudget: TTL_RENT_BUDGET });
       lastTtl = Date.now();
       emit("info", "ttl done", {

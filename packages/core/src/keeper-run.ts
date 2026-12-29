@@ -29,12 +29,12 @@
 
 import { Account, Address, BASE_FEE, Contract, Keypair, Networks, rpc, scValToNative, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { type Chain, fmt7, makeChain, NeedsRestore, sv } from "./chain.ts";
-import { type Dependencies, instanceWasm, registrationKey } from "./ttl.ts";
+import { type Dependencies, instanceWasm, ozRuleCheck, registrationKey } from "./ttl.ts";
 import { type Deployment, mergeDeployment, type StaticDeployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors } from "./errors.ts";
 import { NotWorthIt } from "./economics.ts";
 import { lockStatus } from "./oracle-lock.ts";
-import { Keeper, type Prepared } from "./rescuer.ts";
+import { Keeper, type Prepared, RescueTxFailed } from "./rescuer.ts";
 import { type AccountAuth, accountType, NotProtected, type OzRules, ozWasms, policyOf } from "./oz.ts";
 import {
   addCandidates,
@@ -74,6 +74,12 @@ export type Options = {
   healthChecksPerRun?: number;
   /** Leave due loans to the demo oracle's lock holder (lockDeferral). Default true; only meaningful for the demo pool. */
   deferToLock?: boolean;
+  /** Most OZ accounts whose policy is read in one run (default OZ_POLICY_READS_PER_RUN). */
+  ozReadsPerRun?: number;
+  /** For tests: the chain, the JSON-RPC calls runOnce makes itself (getHealth, getLedgerEntries, getEvents) and the clock. */
+  chain?: Chain;
+  rpc?: (method: string, params: unknown) => Promise<unknown>;
+  now?: () => number;
 };
 
 /**
@@ -160,7 +166,9 @@ export function ttlDependencies(runs: { view: PoolView; state?: State }[]): Depe
     }
     for (const account of Object.keys(state?.accounts ?? {})) registrations.push({ guard: k.guard!, account });
     const policy = policyOf(view.st);
-    for (const [account, rules] of Object.entries(state?.ozRules ?? {})) if (policy && state?.accounts[account]) ozAccounts.push({ account, policy, rules });
+    for (const [account, rules] of Object.entries(state?.ozRules ?? {})) {
+      if (policy && state?.accounts[account]) ozAccounts.push({ account, policy, rules, pool: k.pool!, debt: a.pusd!.sac });
+    }
   }
   return { contracts, registrations, accountWasm, ozWasm: [...ozWasms(runs[0]!.view.st)], ozAccounts };
 }
@@ -173,21 +181,31 @@ export type AccountFilter = {
   ozWasm?: ReadonlySet<string>;
   /** the guard pair's Parachute policy: rules(account), undefined when it reports none. Absent: the pair has no policy. */
   ozRules?: (account: string) => Promise<OzRules | undefined>;
+  /** what else an OZ account with rules must pass (ttl.ts ozRuleCheck): the reason it fails, undefined when it passes */
+  ozCheck?: (account: string, rules: OzRules) => Promise<string | undefined>;
+  /** most OZ accounts whose policy is read in this call (default no limit); the rest wait, never-read ones first */
+  ozReads?: number;
   /** ms, for OZ_RECHECK_MS (default Date.now()) */
   now?: number;
 };
 
+/** The subrequest budget of a run is spent (Budget.take). */
+export class BudgetSpent extends Error {}
+
 /**
  * The registrations in `found` this keeper watches: an account whose instance
  * runs our account wasm, or a known OZ smart-account wasm with the Parachute
- * policy's two rules (kept in s.ozRules). Each address's executable is read
- * once (getLedgerEntries on its instance, batches of LEDGER_KEYS_PER_CALL,
- * `take` once per call) and kept in s.wasm, so an address running anything
- * else is logged once and dropped from the watch list and the candidates. An
- * OZ account without the rules is logged once, kept as a candidate and read
- * again at most once every OZ_RECHECK_MS (`take` once per policy read); a
- * policy read that fails leaves it for the next run. An address whose
- * instance the RPC does not return is left out this run and read again next run.
+ * policy's two rules (kept in s.ozRules) that pass `ozCheck`. Each address's
+ * executable is read once (getLedgerEntries on its instance, batches of
+ * LEDGER_KEYS_PER_CALL, `take` once per call) and kept in s.wasm, so an
+ * address running anything else is logged once and dropped from the watch
+ * list and the candidates. An OZ account not yet accepted has its policy read
+ * only within `ozReads` (never-read accounts first, then the longest unread),
+ * and is then read again at most once every OZ_RECHECK_MS; without the rules
+ * it is logged once and kept as a candidate. A policy read that fails leaves
+ * it for the next run; a spent budget (BudgetSpent from `take`) ends the
+ * reads, not the run. An address whose instance the RPC does not return is
+ * left out this run and read again next run.
  */
 export async function ourRegistrations<T>(
   chain: Pick<Chain, "server">,
@@ -216,6 +234,7 @@ export async function ourRegistrations<T>(
     }
   }
   const out: Record<string, T> = {};
+  const pending: string[] = [];
   for (const [a, v] of Object.entries(found)) {
     if (!(a in known)) continue;
     const type = accountType(known[a], f.accountWasm, oz);
@@ -240,23 +259,34 @@ export async function ourRegistrations<T>(
     }
     const last = s.ozChecked?.[a];
     if (last !== undefined && now - last < OZ_RECHECK_MS) continue;
-    take(2); // read(): getAccount and a simulation
+    pending.push(a);
+  }
+  pending.sort((x, y) => (s.ozChecked?.[x] ?? -1) - (s.ozChecked?.[y] ?? -1));
+  for (const a of pending.slice(0, f.ozReads ?? pending.length)) {
     let rules: OzRules | undefined;
+    let why: string | undefined;
     try {
-      rules = await f.ozRules(a);
+      take(2); // read(): getAccount and a simulation
+      rules = await f.ozRules!(a);
+      if (rules && f.ozCheck) {
+        take(2); // two getLedgerEntries
+        why = await f.ozCheck(a, rules);
+      }
     } catch (e) {
+      if (e instanceof BudgetSpent) break;
       log(`OpenZeppelin smart account ${a}: reading the Parachute policy failed, trying again next run: ${describeError(e)}`);
       continue;
     }
-    if (rules) {
+    if (rules && !why) {
       s.ozRules = { ...s.ozRules, [a]: rules };
       if (s.ozChecked) delete s.ozChecked[a];
       log(`watching OpenZeppelin smart account ${a}: Parachute policy rules ${rules.pool} (pool) and ${rules.debt} (debt asset)`);
-      out[a] = v;
+      out[a] = found[a]!;
       continue;
     }
     s.ozChecked = { ...s.ozChecked, [a]: now };
-    if (logOnce(s, a, "oz: no rules")) log(`not watching ${a}: it runs a known OpenZeppelin smart-account wasm, but the Parachute policy reports no rules for it (read again at most once a day)`);
+    const reason = why ?? "the Parachute policy reports no rules for it";
+    if (logOnce(s, a, `oz: ${reason}`)) log(`not watching ${a}: it runs a known OpenZeppelin smart-account wasm, but ${reason} (read again at most once a day)`);
   }
   return out;
 }
@@ -280,6 +310,28 @@ export function reviveOzCandidates(s: State, accountWasm: string, oz: ReadonlySe
   return n;
 }
 
+/**
+ * When the guard pair's Parachute policy is not the one the saved OZ
+ * acceptances were made under (a redeploy, or a state from a keeper that did
+ * not record it), forgets them: each accepted account goes back to the
+ * candidates and is read again against the current policy. Returns how many,
+ * or undefined when the policy is unchanged.
+ */
+export function ozPolicyChanged(s: State, policy: string | undefined, ledger: number): number | undefined {
+  if (s.ozPolicy === policy) return undefined;
+  const had = Object.keys(s.ozRules ?? {});
+  for (const a of had) {
+    delete s.accounts[a];
+    s.candidates[a] = Math.max(s.candidates[a] ?? 0, ledger);
+  }
+  s.ozRules = {};
+  s.ozChecked = {};
+  s.ozBackoff = {};
+  if (policy) s.ozPolicy = policy;
+  else delete s.ozPolicy;
+  return had.length;
+}
+
 /** How the keeper authorizes `a`'s side of a rescue, from what discovery found; undefined for an address of no type it can rescue. */
 export function authFor(s: Pick<State, "wasm" | "ozRules">, a: string, accountWasm: string, delegate: string, policy: string | undefined, oz: ReadonlySet<string>): AccountAuth | undefined {
   const type = accountType(s.wasm?.[a], accountWasm, oz);
@@ -294,8 +346,13 @@ const MAX_EVENT_PAGES = 4;
 const LEDGER_KEYS_PER_CALL = 200;
 /** Subrequests held back for one rescue: paused read, quote, getAccount, 2 simulations, 2 prices, send, about 6 polls, status reads. */
 const RESCUE_RESERVE = 16;
-/** An OZ account's rescue reads the policy twice more (rules in prepare, a read() each: getAccount and a simulation; paused is a read() too). */
-const OZ_RESCUE_EXTRA = 3;
+/** What an OZ account's rescue costs beyond ours: paused and rules are read() calls on the policy (getAccount and a simulation each, 3 more), and ozRuleCheck reads the ledger twice. */
+const OZ_RESCUE_EXTRA = 5;
+/** Most OZ accounts whose policy one run reads (each a read(), plus two getLedgerEntries when it has rules). */
+export const OZ_POLICY_READS_PER_RUN = 8;
+/** After an OZ rescue fails on chain: the first wait, doubled after each further failure, up to the max. */
+export const OZ_BACKOFF_MS = 60 * 60 * 1000;
+export const OZ_BACKOFF_MAX_MS = 24 * 60 * 60 * 1000;
 /** Longest the keeper waits for the demo oracle's lock holder to rescue its own loan (lockDeferral). */
 const LOCK_DEFER_MS = 30 * 60 * 1000;
 /** Concurrent health simulations (Workers: 6 simultaneous outgoing connections). */
@@ -308,7 +365,7 @@ class Budget {
     this.limit = limit;
   }
   take(n = 1): void {
-    if (this.used + n > this.limit) throw new Error(`subrequest budget of ${this.limit} reached`);
+    if (this.used + n > this.limit) throw new BudgetSpent(`subrequest budget of ${this.limit} reached`);
     this.used += n;
   }
   left(): number {
@@ -346,7 +403,9 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
   const me = kp.publicKey();
   const budget = new Budget(o.subrequestBudget);
   const explorer = st.network.passphrase === Networks.TESTNET ? "https://stellar.expert/explorer/testnet" : "https://stellar.expert/explorer/public";
-  const chain = makeChain({ rpcUrl, passphrase: st.network.passphrase, explorer, log: o.log, print: o.log, warn: (m) => o.log(`retrying: ${m}`) });
+  const chain = o.chain ?? makeChain({ rpcUrl, passphrase: st.network.passphrase, explorer, log: o.log, print: o.log, warn: (m) => o.log(`retrying: ${m}`) });
+  const call = <T>(method: string, params: unknown): Promise<T> => (o.rpc ? (o.rpc(method, params) as Promise<T>) : rpcCall<T>(rpcUrl, method, params));
+  const now = (): number => o.now?.() ?? Date.now();
   const namer = new ErrorNamer(st);
 
   budget.take(); // KV read
@@ -363,8 +422,8 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
     if (!s.scan.cursor && s.scan.startLedger === null) {
       budget.take(2);
       const [health, inst] = await Promise.all([
-        rpcCall<{ latestLedger: number; oldestLedger: number }>(rpcUrl, "getHealth", {}),
-        rpcCall<{ entries: { lastModifiedLedgerSeq: number }[] }>(rpcUrl, "getLedgerEntries", { keys: [new Contract(guard).getFootprint().toXDR("base64")] }),
+        call<{ latestLedger: number; oldestLedger: number }>("getHealth", {}),
+        call<{ entries: { lastModifiedLedgerSeq: number }[] }>("getLedgerEntries", { keys: [new Contract(guard).getFootprint().toXDR("base64")] }),
       ]);
       const deployed = inst.entries[0]?.lastModifiedLedgerSeq;
       if (deployed === undefined) throw new Error(`guard ${guard} not found on ${rpcUrl}`);
@@ -383,7 +442,7 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
       const params = s.scan.cursor
         ? { filters, pagination: { cursor: s.scan.cursor, limit: EVENT_PAGE } }
         : { startLedger: s.scan.startLedger, filters, pagination: { limit: EVENT_PAGE } };
-      const r = await rpcCall<{ events: RawEvent[]; cursor: string; latestLedger: number }>(rpcUrl, "getEvents", params);
+      const r = await call<{ events: RawEvent[]; cursor: string; latestLedger: number }>("getEvents", params);
       latestLedger = r.latestLedger;
       for (const e of r.events) {
         if (e.inSuccessfulContractCall === false) continue;
@@ -421,6 +480,11 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
     }
 
     // ---------- discovery: registrations ----------
+    const dropped = ozPolicyChanged(s, policy, latestLedger);
+    if (dropped !== undefined) {
+      changed = true;
+      if (dropped) o.log(`the guard pair's Parachute policy is now ${policy ?? "none"}: ${dropped} OpenZeppelin smart account(s) accepted under the old one are candidates again`);
+    }
     const revived = reviveOzCandidates(s, accountWasm, oz, latestLedger);
     if (revived) {
       changed = true;
@@ -444,7 +508,17 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
     const ozRules = policy
       ? (a: string) => keeper.ozRules(a, policy).catch((e: unknown) => (e instanceof NotProtected ? undefined : Promise.reject(e)))
       : undefined;
-    applyRegistrations(s, await ourRegistrations(chain, s, found, { accountWasm, ozWasm: oz, ozRules }, o.log, (n) => budget.take(n)), latestLedger);
+    const ozCheck = policy
+      ? async (a: string, rules: OzRules) => {
+          const c = await ozRuleCheck(chain, { account: a, policy, rules, pool, debt: st.assets.pusd!.sac, ozWasm: oz });
+          return c.ok ? undefined : c.reason;
+        }
+      : undefined;
+    // The policy of an OZ account not yet accepted is read after the rescues
+    // (see the end of this run), so a crowd of rule-less OZ candidates can never
+    // hold up a due loan: here only accounts already accepted are kept.
+    const filter: AccountFilter = { accountWasm, ozWasm: oz, ozRules, ozCheck, now: now() };
+    applyRegistrations(s, await ourRegistrations(chain, s, found, { ...filter, ozReads: 0 }, o.log, (n) => budget.take(n)), latestLedger);
     const watched = Object.keys(s.accounts).sort();
     if (watched.length !== before.accounts) changed = true;
 
@@ -540,6 +614,11 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
           skipOnce(a, `its code (${s.wasm?.[a] ? `wasm ${s.wasm[a]!.slice(0, 8)}` : "unknown"}) is neither our account wasm nor an OpenZeppelin smart account with the Parachute policy`);
           return;
         }
+        const back = s.ozBackoff?.[a];
+        if (auth.type === "oz" && back && now() < back.until) {
+          skipOnce(a, `its last rescue failed on chain: waiting until ${new Date(back.until).toISOString()} (${back.ms / 3_600_000} h, doubling after each failure)`);
+          return;
+        }
         if (budget.left() < RESCUE_RESERVE + (auth.type === "oz" ? OZ_RESCUE_EXTRA : 0)) {
           o.log(`subrequest budget left ${budget.left()}: ${a} waits for the next run`);
           return false;
@@ -562,7 +641,7 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
             skipOnce(a, e.message);
             delete s.accounts[a];
             if (s.ozRules) delete s.ozRules[a];
-            s.ozChecked = { ...s.ozChecked, [a]: Date.now() };
+            s.ozChecked = { ...s.ozChecked, [a]: now() };
             s.candidates[a] = latestLedger;
             return;
           }
@@ -583,8 +662,16 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
         try {
           r = await keeper.submit(name, p);
         } catch (e) {
+          if (auth.type === "oz" && e instanceof RescueTxFailed && e.onChain) {
+            // It passed both simulations and still failed in the ledger, at the keeper's cost: an OZ account may carry
+            // code that behaves differently there. Wait 1 h, then 2, 4, ... up to OZ_BACKOFF_MAX_MS.
+            const ms = Math.min(OZ_BACKOFF_MAX_MS, s.ozBackoff?.[a] ? s.ozBackoff[a]!.ms * 2 : OZ_BACKOFF_MS);
+            s.ozBackoff = { ...s.ozBackoff, [a]: { until: now() + ms, ms } };
+            changed = true;
+          }
           throw new Error(`submit ${name}: ${describeError(e, namer)}`);
         }
+        if (s.ozBackoff?.[a]) delete s.ozBackoff[a];
         o.log(`${name}: rescued, HF ${fmt7(r.report.hf_before)} -> ${fmt7(r.report.hf_after)}, repaid ${fmt7(r.report.repaid)} of ${fmt7(p.amount)} sent, fee ${fmt7(r.report.fee)} PUSD, tx ${r.hash}`);
         recordRescue(s, {
           hash: r.hash,
@@ -607,6 +694,18 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
         failed.push(message);
       },
     );
+    // ---------- discovery: OZ policy reads, after the rescues and capped ----------
+    // Only OZ accounts not yet watched: nothing the rescues above dropped comes back here.
+    const ozPending = Object.fromEntries(Object.entries(found).filter(([a]) => !s.accounts[a] && accountType(s.wasm?.[a], accountWasm, oz) === "oz"));
+    if (ozRules && Object.keys(ozPending).length) {
+      try {
+        const added = await ourRegistrations(chain, s, ozPending, { ...filter, ozReads: o.ozReadsPerRun ?? OZ_POLICY_READS_PER_RUN }, o.log, (n) => budget.take(n));
+        applyRegistrations(s, added, latestLedger);
+        changed = true;
+      } catch (e) {
+        if (!(e instanceof BudgetSpent)) throw e;
+      }
+    }
     if (failed.length) throw new Error(failed.length === 1 ? failed[0]! : `${failed.length} rescues failed: ${failed.join(" | ")}`);
     s.status.lastRunOk = true;
   } catch (e) {

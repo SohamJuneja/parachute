@@ -498,10 +498,13 @@ export class SimFailed extends Error {
 export class TxFailed extends Error {
   readonly hash: string | undefined;
   readonly events: xdr.DiagnosticEvent[];
-  constructor(message: string, txHash: string | undefined, events: xdr.DiagnosticEvent[]) {
+  /** true when the transaction was included and failed (its fee was charged), false when the network refused it at send */
+  readonly onChain: boolean;
+  constructor(message: string, txHash: string | undefined, events: xdr.DiagnosticEvent[], onChain = false) {
     super(message);
     this.hash = txHash;
     this.events = events;
+    this.onChain = onChain;
   }
 }
 
@@ -697,7 +700,7 @@ export async function sendAndPoll(c: Chain, tx: ReturnType<TransactionBuilder["b
   if (res.status !== "SUCCESS") {
     const events = "diagnosticEventsXdr" in res && res.diagnosticEventsXdr ? res.diagnosticEventsXdr : [];
     const code = "resultXdr" in res && res.resultXdr ? resultCode(res.resultXdr) : "";
-    throw new TxFailed(`${label}: tx ${txHash} ${res.status}${code ? `: ${code}` : ""}`, txHash, events);
+    throw new TxFailed(`${label}: tx ${txHash} ${res.status}${code ? `: ${code}` : ""}`, txHash, events, true);
   }
   return {
     hash: txHash,
