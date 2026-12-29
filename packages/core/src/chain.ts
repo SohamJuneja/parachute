@@ -264,8 +264,12 @@ export const nativeSac = (c: Chain): string => Asset.native().contractId(c.passp
 
 // ---------- transactions ----------
 
-/** Signs the given auth entry for a custom account (signature shape is the account's own). */
-export type CustomSigner = (entry: xdr.SorobanAuthorizationEntry, validUntil: number) => Promise<xdr.SorobanAuthorizationEntry>;
+/**
+ * Signs the given auth entry for a custom account (signature shape is the
+ * account's own). It may return more than one entry: an OpenZeppelin smart
+ * account's entry plus its owner's entry for `__check_auth` (oz-protect.ts).
+ */
+export type CustomSigner = (entry: xdr.SorobanAuthorizationEntry, validUntil: number) => Promise<xdr.SorobanAuthorizationEntry | xdr.SorobanAuthorizationEntry[]>;
 
 /**
  * The owner's authorization of `<account>.__check_auth(payload)`: the
@@ -554,7 +558,7 @@ export async function prepareOp(c: Chain, source: string, op: xdr.Operation, lab
             : undefined;
         const pair = await ownerAuthEntries(c, e, owner, source, validUntil, signOwner);
         signed.push(pair.account, pair.owner);
-      } else if (custom) signed.push(await custom(e, validUntil));
+      } else if (custom) signed.push(...[await custom(e, validUntil)].flat());
       else if (kp) signed.push(await authorizeEntry(e, kp, validUntil, c.passphrase));
       else throw new Error(`${label}: no signer for auth address ${credAddr}`);
     }

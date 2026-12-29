@@ -52,6 +52,7 @@
     "web:e2e:protect": "npm run e2e:protect -w web",
     "web:e2e:migrate": "npm run e2e:migrate -w web",
     "web:e2e:mobile": "npm run e2e:mobile -w web",
+    "web:e2e:oz": "npm run e2e:oz -w web",
     "web:gif": "npm run gif -w web",
     "keeper:worker:dev": "npm run dev -w keeper-worker",
     "alerts:service": "node keeper/src/alerts-service.ts"

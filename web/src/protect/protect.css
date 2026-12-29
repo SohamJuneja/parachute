@@ -437,13 +437,76 @@
 
 /* ---------- narrow screens ---------- */
 
+/* which account holds the loan: a Parachute account or an OpenZeppelin smart account */
+.kind {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+  margin: 0 0 var(--s4);
+  padding: 0;
+  border: 0;
+  max-width: 900px;
+}
+.kind legend {
+  font-weight: 700;
+  margin-bottom: var(--s2);
+  padding: 0;
+}
+.kind label {
+  display: flex;
+  gap: var(--s3);
+  align-items: flex-start;
+  padding: var(--s3) var(--s4);
+  border: 2px solid var(--rule);
+  border-radius: 4px;
+  background: var(--cloud);
+  cursor: pointer;
+}
+.kind label:has(input:checked) {
+  border-color: var(--ink);
+}
+.kind input {
+  margin-top: 0.2rem;
+  accent-color: var(--ink);
+}
+.kind span {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  min-width: 0;
+}
+.kind small {
+  color: var(--ink-2);
+  font-size: var(--t-small);
+  line-height: 1.4;
+}
+.pr-sub {
+  font-size: var(--t-h3);
+  margin: var(--s5) 0 0;
+}
+.pr-list {
+  margin: var(--s3) 0;
+  padding-left: 1.2rem;
+}
+.pr-list li.done {
+  font-weight: 700;
+}
+.pr-steps.seven {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
 @media (max-width: 900px) {
-  .pr-steps {
+  .pr-steps,
+  .pr-steps.seven {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     row-gap: var(--s4);
   }
-  .pr-steps li:nth-child(3)::after {
+  .pr-steps li:nth-child(3)::after,
+  .pr-steps.seven li:nth-child(6)::after {
     display: none;
+  }
+  .kind {
+    grid-template-columns: minmax(0, 1fr);
   }
   .fields,
   .dash-grid,
@@ -466,7 +529,8 @@
     flex-direction: column;
   }
   /* the steps as a short vertical list */
-  .pr-steps {
+  .pr-steps,
+  .pr-steps.seven {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 0;
   }
@@ -477,7 +541,8 @@
     padding: 0 0 var(--s3);
   }
   .pr-steps li:not(:last-child)::after,
-  .pr-steps li:nth-child(3)::after {
+  .pr-steps li:nth-child(3)::after,
+  .pr-steps.seven li:nth-child(6)::after {
     display: block;
     top: 1.9rem;
     bottom: 0;

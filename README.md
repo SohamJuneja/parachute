@@ -16,6 +16,7 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 > - **Try it:** the [live demo](https://sohamjuneja.github.io/parachute/) (no wallet, about 2.5 minutes), [protect a loan of your own](https://sohamjuneja.github.io/parachute/protect/) with a testnet wallet, and [try to break it](https://sohamjuneja.github.io/parachute/break/): twelve attacks on the live contracts, simulated, so nothing is spent.
 > - **Real:** Blend v2.1's own contracts, unmodified ([which Blend](#which-blend)); every rescue, auction and fill is a testnet transaction you can open; the mainnet numbers come from Stellar's public data. Parachute also rescued a loan on **Blend's own TestnetV2 pool**, HF 1.0399 to 1.1500 ([54d68981](https://stellar.expert/explorer/testnet/tx/54d68981626bf63ff1b69896e1c5c53b444b4b3bed5c970134b8ce323f8c09cb)).
 > - **Mocked:** the demo pool is our own deployment of Blend's contracts, its oracle is a demo oracle we can crash, PUSD stands in for USDC, and the web demo projects the unprotected loan's fill instead of waiting 15 minutes for one (a full run did wait, see [below](#what-it-looks-like)).
+> - **OpenZeppelin smart accounts:** a policy lets the same guard rescue an OpenZeppelin smart account, with no change to our contracts; /protect has an option for it, and `npm run drill:oz` rescued one from HF 1.0208 to 1.1500 ([1b02be95](https://stellar.expert/explorer/testnet/tx/1b02be95ffcca382c316aa5310bc3c19a27d69ccd04aef9bed3740b80d239439), [how](#works-with-openzeppelin-smart-accounts)).
 > - **Run it:** `npm ci`, then `npm run demo` (about 2.5 minutes on testnet), `npm test` (about 15 seconds) and `cargo test` (about 7 minutes from a cold build). No keys or accounts needed.
 > - **Read next:** [which Blend](#which-blend), [how this differs](#how-this-differs), [what is real and what is not](#what-is-real-and-what-is-not), [how a rescue works](#how-it-works), [add Parachute to your app](#add-parachute-to-your-app), [move a loan you already have](#already-have-a-blend-loan), [SECURITY.md](SECURITY.md).
 
@@ -197,6 +198,15 @@ Most Blend loans sit in a plain wallet, where nothing can rescue them. On [/prot
 
 **Drills** (2026-12-27). On the demo pool a 10,000 XLM loan at HF 1.05 moved in 4 transactions plus a dust collect, for 0.114 XLM in fees, and on Blend's own TestnetV2 pool a 2,000 XLM loan at HF 1.04 in 5 plus the dust collect, for 0.174 XLM, with no retries; in both, the migrator refused a look-alike account with NotWalletsAccount (608), and public keeper Italy North rescued the moved loan 11 seconds after the price drop or registration. Every transaction is linked in [research/migrate-drill/](research/migrate-drill/README.md).
 
+## Works with OpenZeppelin smart accounts
+
+A wallet built on an [OpenZeppelin smart account](https://github.com/OpenZeppelin/stellar-contracts) (OpenZeppelin Contracts for Stellar v0.8.0) can be protected without the Parachute account. The guard, the rescue delegate and the Parachute account are unchanged; a policy does the work ([contracts/oz](contracts/oz/README.md)).
+
+- **How the policy works.** The account's owner adds two context rules, one for calls to the pool and one for the debt asset. Neither has a signer, and each has Parachute's policy as its only policy. OpenZeppelin lets a rule with no signers authorize a call when every policy on it accepts ([storage.rs:358-364](https://github.com/OpenZeppelin/stellar-contracts/blob/ddc327eb92d63709436da3a8455f641c2d5476c5/packages/accounts/src/smart_account/storage.rs#L358-L364)). A keeper calls `guard.rescue` as usual and names the two rules. The guard arms the rescue delegate for that ledger, and the policy reads the arm through the delegate's `get_arm(account)`, so it approves a rescue only when the guard has measured the loan under its trigger.
+- **What it approves.** One repay of the account's own debt from its own reserve, up to the armed amount; the pool pulling exactly that total; and the armed fee to the armed keeper. Each happens at most once, in the armed ledger. Every other call still needs the account's own signers. The owner can pause through the policy's `set_paused`, and then every rescue fails with `Paused` (722).
+- **On /protect.** Choose "I use an OpenZeppelin smart account". A wallet key such as Varial deploys one (or connects one it owns), adds the two rules (two transactions, because a transaction holds one contract call), opens a loan or moves one in, sets the reserve and registers, and can pause or resume through the policy. `npm run web:e2e:oz` runs that whole path, then a crash drill while paused (refused with `Paused`) and one after resuming, which took the loan from HF 1.025 to 1.150 ([1c78dfa8](https://stellar.expert/explorer/testnet/tx/1c78dfa87debcca544eaf2a9fc602fb84260d4bb2d733c5e5af2b621c9a766d3)).
+- **Drill.** `npm run drill:oz` does it from the command line with OpenZeppelin's multisig example account, owned by a friendbot key, on the live demo guard. With `--self`, the rescue took the loan from HF 1.0208 to 1.1500 ([1b02be95](https://stellar.expert/explorer/testnet/tx/1b02be95ffcca382c316aa5310bc3c19a27d69ccd04aef9bed3740b80d239439)).
+
 ## Alerts
 
 Parachute can tell you on Telegram when something happens to a protected loan. After "Turn on protection", /protect shows a "Get alerts on Telegram" link to [@parachute_alerts_bot](https://t.me/parachute_alerts_bot), which opens the bot with your account filled in. Or send it `/watch <C... account>`; `/unwatch <account>` stops one, `/unwatch` alone stops all, and `/list` shows what the chat watches.
@@ -268,7 +278,7 @@ A dry run on mainnet simulates the three uploads at about 60.5 XLM and projects 
 
 ## What comes next
 
-- Support OpenZeppelin smart accounts and passkeys as a module, so any Stellar smart wallet can offer protection without our account contract
+- Passkey signers on the OpenZeppelin path, and the policy offered as a module wallets can install from their own UI
 - A second rescue action: add collateral instead of repaying
 - Rescue with no reserve: flash-borrow the debt asset, repay, withdraw collateral, swap and settle in one transaction ([Blend flash loans](https://github.com/blend-capital/blend-contracts-v2/blob/c19abee5b9be4f49e0cda9057e87d343e5dcc095/pool/src/contract.rs#L484-L494))
 - A keeper set with more than one operator, and fee data from real competition
@@ -279,6 +289,7 @@ A dry run on mainnet simulates the three uploads at about 60.5 XLM and projects 
 | Path | What |
 |---|---|
 | `contracts/` | account, guard, rescue_delegate, migrator, and the demo oracle and comet mocks, in Rust |
+| `contracts/oz/` | The Parachute policy for OpenZeppelin smart accounts and OpenZeppelin's multisig example account, in their own workspace (soroban-sdk 28) |
 | `packages/core/` | Health and auction math, the rescue builder, the keeper, shared by the CLI and the web app |
 | `keeper/`, `scripts/` | CLI keeper, liquidator, setup and demo |
 | `deploy/azure/` | The two public keepers' VMs (`KEEPER=1` or `2`): create, set the key, status, stop and start, failover drill, update, teardown |

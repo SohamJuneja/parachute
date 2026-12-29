@@ -24,7 +24,7 @@ import { Address, Asset, type Keypair, Operation, type rpc, scValToNative, type 
 import { Buffer } from "buffer";
 import { mulCeil, mulFloor, SCALAR_12, SCALAR_7 } from "./auction.ts";
 import { collateralBaseOf, hfOfBases, liabilityBaseOf, maxLiabilityAsset, minCollateralAsset } from "./blend-health.ts";
-import { blendEmissionKeys, type Chain, contractExists, contractIdFor, fmt7, type InvokeOpts, type ReadWriteRule, REQ, request, S7, type Sent, sha256, sv, txLink, view } from "./chain.ts";
+import { blendEmissionKeys, type Chain, contractExists, contractIdFor, type CustomSigner, fmt7, type InvokeOpts, type ReadWriteRule, REQ, request, S7, type Sent, sha256, sv, txLink, view } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { describeError, ErrorNamer } from "./errors.ts";
 import { HF_NO_DEBT } from "./market.ts";
@@ -106,7 +106,7 @@ export type Plan = {
   /** what the action does, in plain words, shown before the readback of the transaction itself */
   summary: string[];
   build:
-    | { kind: "soroban"; op: xdr.Operation; owners?: Record<string, string>; cpuMarginPct?: number; readWrite?: ReadWriteRule[] }
+    | { kind: "soroban"; op: xdr.Operation; owners?: Record<string, string>; custom?: Record<string, CustomSigner>; cpuMarginPct?: number; readWrite?: ReadWriteRule[] }
     | { kind: "classic"; ops: xdr.Operation[] };
 };
 
@@ -136,8 +136,9 @@ const soroban = (st: Deployment, op: xdr.Operation, owners?: Record<string, stri
 export const POOL_SUBMIT_CPU_MARGIN_PCT = 25;
 
 /** The prepareOp options a Soroban plan asks for. */
-export const planOpts = (b: { owners?: Record<string, string>; cpuMarginPct?: number; readWrite?: ReadWriteRule[] }): InvokeOpts => ({
+export const planOpts = (b: { owners?: Record<string, string>; custom?: Record<string, CustomSigner>; cpuMarginPct?: number; readWrite?: ReadWriteRule[] }): InvokeOpts => ({
   owners: b.owners,
+  custom: b.custom,
   cpuMarginPct: b.cpuMarginPct,
   readWrite: b.readWrite,
 });
@@ -325,11 +326,25 @@ export function readback(tx: Transaction, st: Deployment, names: Names): Readbac
       const ownText = BigInt(own) > 0n ? `, repaying ${fmtAmount(BigInt(own), 7)} PUSD from the wallet and borrowing it back to it` : "";
       return `Parachute migrator.migrate: moves ${name(wallet)}'s loan into ${name(acct)} in ${n} step${n === 1 ? "" : "s"} (the account borrows ${fmtAmount(borrowed, 7)} PUSD to repay the wallet${ownText}), ${what}`;
     }
+    if (fn === "set_paused" && args.length === 2) return `${name(contract)}.set_paused(${name(String(args[0]))}, ${String(args[1])}): ${args[1] ? "pause" : "resume"} rescues of that account`;
     if (fn === "set_paused") return `${name(contract)}.set_paused(${String(args[0])}): ${args[0] ? "pause" : "resume"} rescues`;
     if (fn === "__check_auth") {
-      const p = args[0] instanceof Uint8Array ? Buffer.from(args[0]).toString("hex") : String(args[0]);
+      // An OpenZeppelin smart account's Delegated signer authorizes the digest preimage (account, payload, rule ids).
+      const pre = args[0] as { signature_payload?: Uint8Array; context_rule_ids?: number[] } | Uint8Array;
+      if (!(pre instanceof Uint8Array) && pre && typeof pre === "object" && pre.signature_payload) {
+        const ids = (pre.context_rule_ids ?? []).map(Number);
+        return `${name(contract)}.__check_auth for payload ${Buffer.from(pre.signature_payload).toString("hex").slice(0, 16)}... under rule ${[...new Set(ids)].join(", ")}: approves the authorization above, and only it`;
+      }
+      const p = pre instanceof Uint8Array ? Buffer.from(pre).toString("hex") : String(pre);
       return `${name(contract)}.__check_auth for payload ${p.slice(0, 16)}...: approves the authorization above, and only it`;
     }
+    if (fn === "add_context_rule") {
+      const [type, rule, , signers, policies] = args as [[string, string?], string, unknown, unknown[], Record<string, unknown> | Map<string, unknown>];
+      const pols = policies instanceof Map ? [...policies.keys()] : Object.keys(policies ?? {});
+      const what = type[0] === "CallContract" ? `calls to ${name(String(type[1]))}` : "any call";
+      return `${name(contract)}.add_context_rule "${rule}": ${what}, ${Array.isArray(signers) && signers.length ? `${signers.length} signer(s)` : "no signers"}, checked by ${pols.map((x) => name(x)).join(", ") || "no policy"}`;
+    }
+    if (fn === "remove_context_rule") return `${name(contract)}.remove_context_rule(rule ${String(args[0])})`;
     return `${name(contract)}.${fn}(${args.map((a) => (typeof a === "string" ? name(a) : typeof a === "bigint" ? a.toString() : JSON.stringify(a))).join(", ")})`;
   };
 
@@ -343,6 +358,12 @@ export function readback(tx: Transaction, st: Deployment, names: Names): Readbac
     const exe = Buffer.from(cca.executable.toXDR());
     const wasm = exe.length === 36 ? exe.subarray(4, 8).toString("hex") : "?";
     const args = cca.constructorArgs.map((a) => scValToNative(a) as unknown);
+    // An OpenZeppelin smart account's constructor takes (signers, policies) for its Default rule.
+    if (Array.isArray(args[0])) {
+      const signers = (args[0] as unknown[]).map((x) => (Array.isArray(x) && x[0] === "Delegated" ? `Delegated(${name(String(x[1]))})` : JSON.stringify(x)));
+      const pols = args[1] instanceof Map ? args[1].size : Object.keys((args[1] as object) ?? {}).length;
+      return `deploy an OpenZeppelin smart account (wasm ${wasm}...) from ${deployer}: Default rule signed by ${signers.join(", ") || "nobody"}, ${pols ? `${pols} policies` : "no policies"}`;
+    }
     const owner = typeof args[0] === "string" ? name(args[0]) : "?";
     const delegate = typeof args[1] === "string" ? name(args[1]) : "none";
     return `deploy a Parachute account (wasm ${wasm}...) from ${deployer}: owner ${owner}, rescue delegate ${delegate}`;
@@ -476,17 +497,24 @@ async function balanceOr<T>(p: Promise<T>, fallback: T): Promise<T> {
   }
 }
 
-export async function readLoan(c: Chain, st: Deployment, account: string): Promise<Loan> {
+/**
+ * Who controls an account that is not a Parachute account (an OpenZeppelin
+ * smart account has no owner(), rescue_delegate() or paused()): the caller
+ * reads these its own way (oz-protect.ts readOzLoan).
+ */
+export type LoanControl = { owner: string; delegate: string | null; paused: boolean };
+
+export async function readLoan(c: Chain, st: Deployment, account: string, control?: LoanControl): Promise<Loan> {
   const pool = st.contracts.pool!;
   const xlm = st.assets.xlm!.sac;
   const pusd = st.assets.pusd!.sac;
-  const owner = await view<unknown>(c, account, "owner");
+  const owner = control ? control.owner : await view<unknown>(c, account, "owner");
   if (typeof owner !== "string") throw new Error(`${account} is an older Parachute account (its owner is a raw ed25519 key, not an address): open a new one`);
   const [market, pos, delegate, paused, config, reservePusd, accountXlm, ownerXlm, ownerPusd, auction] = await Promise.all([
     readMarketView(c, st),
     view<{ collateral: Record<string, bigint>; liabilities: Record<string, bigint> }>(c, pool, "get_positions", [sv.addr(account)]),
-    view<string | null>(c, account, "rescue_delegate"),
-    balanceOr(view<boolean>(c, account, "paused"), false),
+    control ? Promise.resolve(control.delegate) : view<string | null>(c, account, "rescue_delegate"),
+    control ? Promise.resolve(control.paused) : balanceOr(view<boolean>(c, account, "paused"), false),
     view<AccountConfig | null>(c, st.contracts.guard!, "account_config", [sv.addr(account)]),
     view<bigint>(c, pusd, "balance", [sv.addr(account)]),
     view<bigint>(c, xlm, "balance", [sv.addr(account)]),
@@ -650,7 +678,18 @@ export type DrillStep = { text: string; hash?: string; kind?: "info" | "warn" | 
  * the lock. HF is linear in the XLM price for XLM collateral and PUSD debt,
  * so the drill price is price * hfDrill / hf.
  */
-export async function crashDrill(c: Chain, st: Deployment, helper: Keypair, account: string, onStep: (s: DrillStep) => void): Promise<{ rescue: string | null }> {
+/**
+ * How the drill reads the loan and sends the rescue: by default a Parachute
+ * account's (readLoan, Keeper.rescue with the rescue delegate attached); an
+ * OpenZeppelin smart account passes its own (oz-protect.ts).
+ */
+export type DrillHooks = {
+  readLoan?: (account: string) => Promise<Loan>;
+  rescue?: (keeper: Keeper, account: string, loan: Loan) => Promise<{ hash: string; report: Report }>;
+};
+
+export async function crashDrill(c: Chain, st: Deployment, helper: Keypair, account: string, onStep: (s: DrillStep) => void, hooks: DrillHooks = {}): Promise<{ rescue: string | null }> {
+  const loanOf = hooks.readLoan ?? ((a: string) => readLoan(c, st, a));
   const namer = new ErrorNamer(st);
   namer.addAccount(account, "your account");
   const xlm = st.assets.xlm!.sac;
@@ -671,7 +710,7 @@ export async function crashDrill(c: Chain, st: Deployment, helper: Keypair, acco
     for (const r of await ensureFreshPrices(c, st, helper)) onStep({ text: "Re-stamped a stale oracle price.", hash: r.hash });
     p0 = (await lastPrice(c, st, helper.publicKey(), xlm))?.price ?? null;
     if (p0 === null) throw new Error("the demo oracle has no XLM price");
-    const loan = await readLoan(c, st, account);
+    const loan = await loanOf(account);
     if (!loan.config) throw new Error("this account is not registered with the guard yet");
     if (loan.debtPusd === 0n) throw new Error("this account has no debt to rescue");
     const hfDrill = (S7 + loan.config.trigger) / 2n;
@@ -681,10 +720,10 @@ export async function crashDrill(c: Chain, st: Deployment, helper: Keypair, acco
       const r = await setPrice(c, st, helper, xlm, price);
       onStep({ text: `Moved XLM from $${fmt7(p0)} to $${fmt7(price)}, so your health factor drops to about ${fmtHf(hfDrill)}, below your ${fmtHf(loan.config.trigger)} trigger.`, hash: r.hash });
     }
-    const after = await readLoan(c, st, account);
+    const after = await loanOf(account);
     onStep({ text: `Health factor now ${fmtHf(after.hf)} (trigger ${fmtHf(after.config!.trigger)}).` });
     try {
-      const res = await keeper.rescue("your loan", account, after.delegate ?? st.contracts.rescue_delegate!);
+      const res = hooks.rescue ? await hooks.rescue(keeper, account, after) : await keeper.rescue("your loan", account, after.delegate ?? st.contracts.rescue_delegate!);
       rescue = res.hash;
       onStep({
         text: `The helper key, acting as a keeper, rescued your loan: repaid ${fmtAmount(res.report.repaid)} PUSD from your reserve, HF ${fmtHf(res.report.hf_before)} to ${fmtHf(res.report.hf_after)}, keeper paid ${fmtAmount(res.report.fee, 4)} PUSD.`,

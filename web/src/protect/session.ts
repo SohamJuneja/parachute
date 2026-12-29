@@ -25,6 +25,7 @@ import {
   TxFailed,
   view,
   sv,
+  contractExists,
   lockStatus,
   nextMigrateTx,
   waitForFreeOracle,
@@ -61,22 +62,56 @@ import {
   trustlinePlan,
   txLink,
   withdrawPlan,
+  findOzAccounts,
+  ozAccountId,
+  ozAccountProblem,
+  ozPolicy,
+  type OzPolicy,
+  ozDeployPlan,
+  ozMoveClosePlan,
+  ozMoveOpenPlan,
+  ozMoveStep,
+  ozNamer,
+  ozPausePlan,
+  ozRescue,
+  ozRulePlan,
+  ozSigned,
+  ozStack,
+  type OzMove,
+  type OzStatus,
+  readOzLoan,
+  readOzMove,
+  readOzStatus,
+  OZ_MOVE_KEEP,
 } from "@parachute/core";
-import { Keypair, Networks, type Transaction } from "@stellar/stellar-sdk";
+import { Keypair, Networks, StrKey, type Transaction } from "@stellar/stellar-sdk";
 import deploymentJson from "../../../deployments/testnet.json";
 import { connectWallet, type Signer, testKey, testKeySigner, walletError } from "./wallet.ts";
 
 export const st = mergeDeployment(deploymentJson as StaticDeployment);
+/** Parachute's policy for OpenZeppelin smart accounts (deployments/testnet.json contracts.oz_policy); null before npm run deploy:oz-policy, and then the page offers no OZ path. */
+export const OZ: OzPolicy | null = ozPolicy(st);
+const ozOf = (): OzPolicy => {
+  if (!OZ) throw new Error("deployments/testnet.json names no OpenZeppelin policy (npm run deploy:oz-policy).");
+  return OZ;
+};
 export const EXPLORER = "https://stellar.expert/explorer/testnet";
 
-export type Stage = "connect" | "deploy" | "fund" | "open" | "migrate" | "reserve" | "protect" | "dashboard";
+export type Stage = "connect" | "deploy" | "rules" | "fund" | "open" | "migrate" | "reserve" | "protect" | "dashboard";
+/** A Parachute account (contracts/account), or an OpenZeppelin smart account owned by the wallet key. */
+export type AccountKind = "parachute" | "oz";
 export type LogKind = "tx" | "info" | "warn" | "error";
 export type LogEntry = { id: number; at: number; kind: LogKind; text: string; hash?: string };
 /** `move`: for a migrate transaction, the chain state it was planned on, to tell what happened when its result is unknown. */
 export type Pending = { plan: Plan; tx: Transaction; rb: Readback; preparedAt: number; move?: { state: MigrateState; tx: MigrateTx } };
 
 export type ProtectState = {
+  kind: AccountKind;
   signer: { kind: Signer["kind"]; address: string; label: string } | null;
+  /** OZ only: the account's rules (the wallet's own, the two Parachute ones) and the policy's pause */
+  oz: OzStatus | null;
+  /** OZ only: a Blend loan held by the wallet itself, to move into the smart account (null when there is none) */
+  ozMove: OzMove | null;
   /** the signer's G account exists on testnet */
   ownerFunded: boolean;
   slot: number;
@@ -104,8 +139,11 @@ export type ProtectState = {
   ignoreWalletLoan: boolean;
 };
 
-const initial = (): ProtectState => ({
+const initial = (kind: AccountKind = "parachute"): ProtectState => ({
+  kind,
   signer: null,
+  oz: null,
+  ozMove: null,
   ownerFunded: false,
   slot: 0,
   accounts: [],
@@ -132,11 +170,14 @@ export function stageOf(s: ProtectState): Stage {
   if (!s.account) return "deploy";
   const l = s.loan;
   if (!l) return "deploy";
+  // An OZ account gets Parachute's two policy rules before anything else.
+  if (s.kind === "oz" && !s.oz?.rules && !l.config) return "rules";
+  const walletLoan = (s.walletLoan !== null || s.ozMove !== null) && !s.ignoreWalletLoan;
   if (l.collateralXlm === 0n && l.debtPusd === 0n && !l.config) {
-    if (s.walletLoan && !s.ignoreWalletLoan) return "migrate";
+    if (walletLoan) return "migrate";
     return l.accountXlm > 0n ? "open" : "fund";
   }
-  if (s.walletLoan && !s.ignoreWalletLoan && !l.config) return "migrate"; // between the transactions of a move
+  if (walletLoan && !l.config) return "migrate"; // between the transactions of a move
   // A moved loan's reserve is only the borrow margin Blend refunded (a few stroops): ask for one while the wallet holds PUSD.
   if (!l.config) return l.reservePusd < l.debtPusd / 100n && (l.ownerPusd ?? 0n) > 0n && !s.skipReserve ? "reserve" : "protect";
   return "dashboard";
@@ -145,12 +186,21 @@ export function stageOf(s: ProtectState): Stage {
 /** A prepared transaction older than this is rebuilt before signing (its time bounds are 300 s). */
 const MAX_PENDING_AGE_MS = 240_000;
 const HELPER_KEY = "parachute.protect.helper";
+/** The account kind the visitor chose last, so a reload stays on the same path. */
+const KIND_KEY = "parachute.protect.kind";
+const savedKind = (): AccountKind => {
+  try {
+    return OZ && localStorage.getItem(KIND_KEY) === "oz" ? "oz" : "parachute";
+  } catch {
+    return "parachute";
+  }
+};
 const startKey = (account: string) => `parachute.protect.start.${account}`;
 /** Testnet RPC keeps about 7 days (120,960 ledgers at 5 s). */
 const RETENTION = 120_000;
 
 export class ProtectSession {
-  private state: ProtectState = initial();
+  private state: ProtectState = initial(savedKind());
   private readonly listeners = new Set<(s: ProtectState) => void>();
   private nextLogId = 1;
   readonly chain: Chain;
@@ -242,22 +292,43 @@ export class ProtectSession {
     await this.signer?.disconnect().catch(() => undefined);
     this.signer = null;
     this.historyFrom = null;
-    this.set({ ...initial(), log: this.state.log });
+    this.set({ ...initial(this.state.kind), log: this.state.log });
+  }
+
+  /** Before connecting: a Parachute account, or an OpenZeppelin smart account the wallet key owns. */
+  chooseKind(kind: AccountKind): void {
+    if (this.state.signer || this.state.busy) return;
+    if (kind === "oz" && !OZ) return;
+    localStorage.setItem(KIND_KEY, kind);
+    this.set({ kind });
+  }
+
+  /** The deployment this account's guard pair is in: the OZ policy's for an OZ account. */
+  private d() {
+    return this.state.kind === "oz" ? ozStack(st, ozOf()) : st;
+  }
+  private newNamer(account?: string): ErrorNamer {
+    return this.state.kind === "oz" ? ozNamer(st, ozOf(), account) : new ErrorNamer(st);
+  }
+  private nameAccount(id: string): void {
+    if (this.state.kind === "oz") this.namer = ozNamer(st, ozOf(), id);
+    else this.namer.addAccount(id, "your account");
   }
 
   private async adopt(s: Signer): Promise<void> {
     this.signer = s;
-    this.namer = new ErrorNamer(st);
+    this.namer = this.newNamer();
     const exists = await this.chain.server.getAccount(s.address).then(() => true, () => false);
     this.set({ signer: { kind: s.kind, address: s.address, label: s.label }, ownerFunded: exists });
     this.push("info", `${s.kind === "testkey" ? "Using a test key" : `Connected ${s.label}`}: ${short(s.address)}.`);
-    const accounts = exists ? await findProtectAccounts(this.chain, s.address) : [];
+    const isOz = this.state.kind === "oz";
+    const accounts = exists ? await (isOz ? findOzAccounts : findProtectAccounts)(this.chain, s.address) : [];
     const last = accounts.at(-1);
-    this.set({ accounts, slot: last ? last.index : 0, account: last ? last.id : null, loan: null, history: [], historyState: "idle", walletLoan: null, estimate: null, moveN: 1, moving: false, skipReserve: false });
+    this.set({ accounts, slot: last ? last.index : 0, account: last ? last.id : null, loan: null, oz: null, ozMove: null, history: [], historyState: "idle", walletLoan: null, estimate: null, moveN: 1, moving: false, skipReserve: false });
     if (exists) await this.refreshWalletLoan();
     if (last) {
-      this.push("info", `Found your Parachute account ${short(last.id)} (slot ${last.index}).`);
-      this.namer.addAccount(last.id, "your account");
+      this.push("info", `Found your ${isOz ? "OpenZeppelin smart account" : "Parachute account"} ${short(last.id)} (slot ${last.index}).`);
+      this.nameAccount(last.id);
       await this.refreshLoan();
       void this.refreshHistory();
     }
@@ -266,7 +337,7 @@ export class ProtectSession {
   /** Start over in the next slot: a new account and a new loan, the old one stays as it is. */
   openAnother(): void {
     this.historyFrom = null;
-    this.set({ slot: this.state.accounts.length, account: null, loan: null, history: [], historyState: "idle", estimate: null, moveN: 1, moving: false, skipReserve: false });
+    this.set({ slot: this.state.accounts.length, account: null, loan: null, oz: null, history: [], historyState: "idle", estimate: null, moveN: 1, moving: false, skipReserve: false });
     void this.refreshWalletLoan();
   }
 
@@ -278,6 +349,11 @@ export class ProtectSession {
       const a = this.state.account;
       if (!a) return;
       try {
+        if (this.state.kind === "oz") {
+          const r = await readOzLoan(this.chain, st, ozOf(), a, this.owner());
+          if (this.state.account === a) this.set({ loan: r.loan, oz: r.status });
+          return;
+        }
         const loan = await readLoan(this.chain, st, a);
         if (this.state.account === a) this.set({ loan });
       } catch (e) {
@@ -298,7 +374,7 @@ export class ProtectSession {
         const latest = (await this.chain.server.getLatestLedger()).sequence;
         this.historyFrom = saved > 0 ? saved : Math.max(1, latest - RETENTION);
       }
-      const r = await rescueHistory(this.chain, st, a, this.historyFrom);
+      const r = await rescueHistory(this.chain, this.d(), a, this.historyFrom);
       const known = new Set(this.state.history.map((l) => l.hash));
       const fresh = r.lines.filter((l) => !known.has(l.hash));
       this.historyFrom = r.nextLedger;
@@ -313,6 +389,16 @@ export class ProtectSession {
   async refreshWalletLoan(): Promise<void> {
     const s = this.state.signer;
     if (!s) return;
+    if (this.state.kind === "oz") {
+      const account = this.state.account ?? ozAccountId(this.chain, s.address, this.state.slot);
+      try {
+        const m = await readOzMove(this.chain, st, s.address, account);
+        if (this.state.signer?.address === s.address) this.set({ ozMove: m.wc > 0n || m.wd > 0n ? m : null });
+      } catch (e) {
+        console.warn("[protect] wallet loan", e);
+      }
+      return;
+    }
     const account = this.state.account ?? protectAccountId(this.chain, s.address, this.state.slot);
     try {
       const m = await readMigrateState(this.chain, st, s.address, account);
@@ -335,7 +421,34 @@ export class ProtectSession {
 
   /** The next migrate transaction, planned from chain state read now, then the usual readback and one signature. */
   moveNext(): Promise<void> {
-    return this.guarded("Planning the next transaction from chain state...", () => this.planNextMove());
+    return this.guarded("Planning the next transaction from chain state...", () => (this.state.kind === "oz" ? this.planOzMove() : this.planNextMove()));
+  }
+
+  /**
+   * OZ: the next of the two move transactions (core oz-protect.ts), planned
+   * from chain state read now. The account opens the wallet's loan first, so
+   * it waits out another visitor's crash demo, as the migrator's move does.
+   */
+  private async planOzMove(): Promise<void> {
+    await this.waitForCrashDemo();
+    this.set({ busy: "Planning the next transaction from chain state..." });
+    await this.freshPrices();
+    const m = await readOzMove(this.chain, st, this.owner(), this.acct());
+    if (m.wc === 0n && m.wd === 0n) {
+      this.set({ ozMove: null });
+      await this.refreshLoan();
+      return;
+    }
+    if (m.problems.length) throw new Error(`This loan cannot be moved as it is: ${m.problems.join("; ")}`);
+    this.set({ ozMove: m, moving: true });
+    await this.prepare(ozMoveStep(m) === "open" ? ozMoveOpenPlan(st, m, this.ownerRule(), this.chain.passphrase) : ozMoveClosePlan(st, m));
+  }
+
+  /** The OZ account's rule the wallet signs with (read with the loan). */
+  private ownerRule(): number {
+    const r = this.state.oz?.ownerRule;
+    if (r === null || r === undefined) throw new Error("This smart account has no rule your wallet can sign with alone.");
+    return r;
   }
   private async planNextMove(): Promise<void> {
     await this.waitForCrashDemo();
@@ -403,7 +516,9 @@ export class ProtectSession {
     const owner = this.owner();
     const xlm = BigInt(await view<bigint>(this.chain, st.assets.xlm!.sac, "balance", [sv.addr(owner)]));
     // keep 100 XLM for fees, reserves and the account deploy
-    const collateral = xlm - TEST_LOAN_KEEP < TEST_LOAN_XLM ? ((xlm - TEST_LOAN_KEEP) / S7) * S7 : TEST_LOAN_XLM;
+    // An OZ move supplies the account's collateral from the wallet's free XLM before the wallet withdraws its own (core readOzMove): keep half free.
+    const room = this.state.kind === "oz" ? (xlm - TEST_LOAN_KEEP - OZ_MOVE_KEEP) / 2n : xlm - TEST_LOAN_KEEP;
+    const collateral = room < TEST_LOAN_XLM ? (room / S7) * S7 : TEST_LOAN_XLM;
     if (collateral < 100n * S7) throw new Error(`Your wallet holds ${fmtAmount(xlm)} XLM: fund it with friendbot first (10,000 testnet XLM).`);
     const market = await readMarketView(this.chain, st);
     // HF 1.10 at the lower of today's price and the demos' low, so another
@@ -435,16 +550,20 @@ export class ProtectSession {
     return this.guarded("Preparing the transaction...", () => this.prepare(plan));
   }
 
-  private async prepare(plan: Plan, move?: Pending["move"]): Promise<void> {
+  private async prepare(plan0: Plan, move?: Pending["move"]): Promise<void> {
     {
+      // An OZ account authorizes through the wallet's rule: the Parachute owner path becomes the OZ one.
+      const plan = this.state.kind === "oz" && this.state.account && this.state.oz?.ownerRule != null ? ozSigned(plan0, this.state.account, this.owner(), this.state.oz.ownerRule, this.chain.passphrase) : plan0;
       if (plan.id === "open") await this.freshPrices();
       const tx =
         plan.build.kind === "soroban"
           ? await prepareOp(this.chain, this.owner(), plan.build.op, plan.title, planOpts(plan.build))
           : await prepareClassic(this.chain, this.owner(), plan.build.ops);
-      const names = namesFor(st, { [this.owner()]: `your ${this.state.signer!.kind === "testkey" ? "test key" : "wallet"} (${short(this.owner())})` });
-      const acct = this.state.account ?? (plan.id === "deploy" ? protectAccountId(this.chain, this.owner(), this.state.slot) : null);
-      if (acct) names[acct] = `your Parachute account (${short(acct)})`;
+      const names = namesFor(this.d(), { [this.owner()]: `your ${this.state.signer!.kind === "testkey" ? "test key" : "wallet"} (${short(this.owner())})` });
+      const ozKind = this.state.kind === "oz";
+      if (ozKind) names[ozOf().policy] = "Parachute policy";
+      const acct = this.state.account ?? (plan.id === "deploy" ? protectAccountId(this.chain, this.owner(), this.state.slot) : plan.id === "oz-deploy" ? ozAccountId(this.chain, this.owner(), this.state.slot) : null);
+      if (acct) names[acct] = `your ${ozKind ? "smart account" : "Parachute account"} (${short(acct)})`;
       this.set({ pending: { plan, tx, rb: readback(tx, st, names), preparedAt: Date.now(), move } });
     }
   }
@@ -528,22 +647,32 @@ export class ProtectSession {
       await this.refreshLoan();
       return this.prepareTestLoan();
     }
-    if (plan.id === "deploy") {
-      const id = protectAccountId(this.chain, this.owner(), this.state.slot);
+    if (plan.id === "deploy" || plan.id === "oz-deploy") {
+      const id = plan.id === "deploy" ? protectAccountId(this.chain, this.owner(), this.state.slot) : ozAccountId(this.chain, this.owner(), this.state.slot);
       localStorage.setItem(startKey(id), String(ledger));
       this.historyFrom = ledger;
-      this.namer.addAccount(id, "your account");
+      this.nameAccount(id);
       this.set({ account: id, accounts: [...this.state.accounts, { index: this.state.slot, id }], historyState: "ready", history: [] });
     }
     await this.refreshLoan();
-    if (plan.id.startsWith("migrate-") || plan.id === "wallet-loan" || plan.id === "deploy") {
+    if (plan.id === "oz-rule-pool" && !this.state.oz?.rules) {
+      // The second rule's id follows the first's, so it is prepared now that the first landed.
+      this.set({ busy: "Preparing the second rule..." });
+      return this.prepare(this.nextRulePlan());
+    }
+    if (plan.id.startsWith("oz-move-")) {
+      await this.refreshWalletLoan();
+      if (!this.state.ozMove) this.push("info", "Your wallet's loan is now in your smart account: the wallet owes nothing and holds no collateral on the pool.");
+      return;
+    }
+    if (plan.id.startsWith("migrate-") || plan.id === "wallet-loan" || plan.id === "deploy" || plan.id === "oz-deploy") {
       await this.refreshWalletLoan();
       if (plan.id.startsWith("migrate-")) {
         this.set({ moveN: this.state.moveN + 1 });
         if (!this.state.walletLoan) this.push("info", "Your wallet's loan is now in your Parachute account: the wallet owes nothing and holds no collateral on the pool.");
       }
     }
-    if (plan.id === "deploy" && this.state.signer?.kind === "testkey" && !this.state.walletLoan) {
+    if ((plan.id === "deploy" || plan.id === "oz-deploy") && this.state.signer?.kind === "testkey" && !this.state.walletLoan && !this.state.ozMove) {
       this.set({ busy: "Funding your account with friendbot..." });
       await this.fundAccountFromFriendbot();
     }
@@ -555,15 +684,43 @@ export class ProtectSession {
   }
   private async fundAccountFromFriendbot(): Promise<void> {
     const f = await this.chain.server.fundAddress(this.acct());
-    this.push("tx", "Friendbot sent your Parachute account 10,000 testnet XLM.", f.txHash);
+    this.push("tx", `Friendbot sent your ${this.state.kind === "oz" ? "smart account" : "Parachute account"} 10,000 testnet XLM.`, f.txHash);
     await this.refreshLoan();
   }
 
-  deploy = (): Promise<void> => this.propose(deployPlan(st, this.owner(), this.state.slot));
+  deploy = (): Promise<void> => this.propose(this.state.kind === "oz" ? ozDeployPlan(ozOf(), this.owner(), this.state.slot) : deployPlan(st, this.owner(), this.state.slot));
   fund = (amount: bigint): Promise<void> => this.propose(fundPlan(st, this.owner(), this.acct(), amount));
   open = (collateral: bigint, borrow: bigint, hf: bigint): Promise<void> => this.propose(openPlan(st, this.owner(), this.acct(), collateral, borrow, hf));
-  register = (s: Settings): Promise<void> => this.propose(registerPlan(st, this.owner(), this.acct(), s, this.state.loan?.config != null));
-  pause = (paused: boolean): Promise<void> => this.propose(pausePlan(st, this.owner(), this.acct(), paused));
+  register = (s: Settings): Promise<void> => this.propose(registerPlan(this.d(), this.owner(), this.acct(), s, this.state.loan?.config != null));
+  pause = (paused: boolean): Promise<void> =>
+    this.propose(this.state.kind === "oz" ? ozPausePlan(ozOf(), this.owner(), this.acct(), this.ownerRule(), paused, this.chain.passphrase) : pausePlan(st, this.owner(), this.acct(), paused));
+  /** OZ: the next of Parachute's two rules (the pool's first). */
+  addRule = (): Promise<void> => this.guarded("Preparing the transaction...", () => this.prepare(this.nextRulePlan()));
+  private nextRulePlan(): Plan {
+    const o = this.state.oz;
+    // Neither: pool, 1 of 2. The pool's in: the debt asset's, 2 of 2.
+    if (o?.poolRule == null) return ozRulePlan(st, ozOf(), this.owner(), this.acct(), this.ownerRule(), "pool", 1, o?.debtRule == null ? 2 : 1, this.chain.passphrase);
+    return ozRulePlan(st, ozOf(), this.owner(), this.acct(), this.ownerRule(), "debt", 2, 2, this.chain.passphrase);
+  }
+
+  /** OZ: use a smart account the wallet already has (its Default rule must let the wallet sign alone). */
+  connectOz(address: string): Promise<void> {
+    return this.guarded("Reading your smart account...", async () => {
+      const a = address.trim();
+      if (!StrKey.isValidContract(a)) throw new Error("That is not a contract address (C...).");
+      if (!(await contractExists(this.chain, a))) throw new Error(`${short(a)} does not exist on testnet.`);
+      const status = await readOzStatus(this.chain, st, ozOf(), this.owner(), a, this.owner());
+      const bad = ozAccountProblem(status, this.owner());
+      if (bad) throw new Error(`${short(a)}: ${bad}.`);
+      this.historyFrom = null;
+      this.nameAccount(a);
+      this.set({ account: a, oz: status, loan: null, history: [], historyState: "idle", accounts: this.state.accounts.some((x) => x.id === a) ? this.state.accounts : [...this.state.accounts, { index: -1, id: a }] });
+      this.push("info", `Using your smart account ${short(a)}: your wallet signs through its rule ${status.ownerRule}.`);
+      await this.refreshLoan();
+      await this.refreshWalletLoan();
+      void this.refreshHistory();
+    });
+  }
   withdraw = (amount: bigint): Promise<void> => this.propose(withdrawPlan(st, this.owner(), this.acct(), amount));
   repay = (amount: bigint): Promise<void> => this.propose(repayPlan(st, this.owner(), this.acct(), amount));
   trustline = (): Promise<void> => this.propose(trustlinePlan(st));
@@ -614,7 +771,14 @@ export class ProtectSession {
       this.set({ drill: true });
       try {
         const h = await this.helper();
-        const r = await crashDrill(this.chain, st, h, this.acct(), (s) => this.push(s.kind ?? (s.hash ? "tx" : "info"), s.text, s.hash));
+        const step = (s: { text: string; hash?: string; kind?: LogKind }) => this.push(s.kind ?? (s.hash ? "tx" : "info"), s.text, s.hash);
+        const r =
+          this.state.kind === "oz"
+            ? await crashDrill(this.chain, this.d(), h, this.acct(), step, {
+                readLoan: async (a) => (await readOzLoan(this.chain, st, ozOf(), a, this.owner())).loan,
+                rescue: (keeper, a) => ozRescue(this.chain, st, ozOf(), keeper.kp, a),
+              })
+            : await crashDrill(this.chain, st, h, this.acct(), step);
         if (!r.rescue) this.push("info", "No rescue landed in this drill.");
       } finally {
         this.set({ drill: false });

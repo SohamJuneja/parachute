@@ -11,6 +11,8 @@ import {
   type Loan,
   BETWEEN_TRANSACTIONS,
   type MigrateState,
+  type OzMove,
+  ozMoveStep,
   planFromState,
   parseAmount,
   publicKeepers,
@@ -24,7 +26,7 @@ import { Altimeter, type LaneState } from "../Altimeter.tsx";
 import { EventLog } from "../components.tsx";
 import { KeeperBadge } from "../KeeperBadge.tsx";
 import { StressPanel } from "../StressPanel.tsx";
-import { EXPLORER, type ProtectSession, type ProtectState, short, stageOf, st } from "./session.ts";
+import { EXPLORER, OZ, type ProtectSession, type ProtectState, short, stageOf, st } from "./session.ts";
 import keeperConfig from "../../../deployments/public-keeper.json";
 import alertsConfig from "../../../deployments/alerts.json";
 
@@ -82,14 +84,16 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
         <div>
           <h1>Protect a loan of your own</h1>
           <p className="lead">
-            Open a Blend loan from your own smart account, keep a PUSD reserve in it, and let any keeper repay a little, early, when the chain says you are falling. Testnet only.
+            {s.kind === "oz"
+              ? "Protect a Blend loan in your OpenZeppelin smart account: add Parachute's policy rules, keep a PUSD reserve in it, and let any keeper repay a little, early, when the chain says you are falling. Testnet only."
+              : "Open a Blend loan from your own smart account, keep a PUSD reserve in it, and let any keeper repay a little, early, when the chain says you are falling. Testnet only."}
           </p>
           <KeeperBadge />
         </div>
         {s.signer && <SignerChip s={s} session={session} />}
       </div>
 
-      <Progress stage={stage} move={s.moving || (s.walletLoan !== null && !s.ignoreWalletLoan)} />
+      <Progress stage={stage} oz={s.kind === "oz"} move={s.moving || ((s.walletLoan !== null || s.ozMove !== null) && !s.ignoreWalletLoan)} />
 
       {s.busy && (
         <p className="pr-busy" data-testid="busy">
@@ -104,13 +108,14 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
       )}
 
       <main className="protect-main">
-        {stage === "connect" && <Connect session={session} busy={s.busy !== null} />}
+        {stage === "connect" && <Connect s={s} session={session} busy={s.busy !== null} />}
         {stage !== "connect" && !s.ownerFunded && <FundOwner s={s} session={session} />}
-        {stage === "deploy" && s.ownerFunded && <Deploy s={s} session={session} />}
+        {stage === "deploy" && s.ownerFunded && (s.kind === "oz" ? <OzDeploy s={s} session={session} /> : <Deploy s={s} session={session} />)}
+        {stage === "rules" && <OzRules s={s} session={session} />}
         {stage === "fund" && <Fund s={s} session={session} />}
         {stage === "open" && s.loan && <OpenLoan loan={s.loan} session={session} busy={s.busy !== null} />}
-        {(stage === "deploy" || stage === "fund" || stage === "open") && s.ownerFunded && <WalletLoanOffer s={s} session={session} />}
-        {stage === "migrate" && <MoveLoan s={s} session={session} />}
+        {(stage === "deploy" || stage === "rules" || stage === "fund" || stage === "open") && s.ownerFunded && <WalletLoanOffer s={s} session={session} />}
+        {stage === "migrate" && (s.kind === "oz" ? <OzMoveLoan s={s} session={session} /> : <MoveLoan s={s} session={session} />)}
         {stage === "reserve" && s.loan && <Reserve s={s} loan={s.loan} session={session} />}
         {stage === "protect" && s.loan && (
           <Panel title="Set protection" testid="step-protect">
@@ -126,6 +131,7 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
         <EventLog log={s.log} startedAt={s.log[0]?.at ?? null} txUrl={txUrl} />
         <section className="pr-notes">
           <h2>How signing works here</h2>
+          {s.kind === "oz" && OZ ? <OzNotes /> : (
           <ul>
             <li>Your Parachute account is a contract whose owner is your wallet address. Its check asks your wallet to approve each use, and only that use.</li>
             <li>Every action is one transaction from your wallet, so you sign once. Before you sign, this page decodes that exact transaction: every call and every authorization in it.</li>
@@ -143,6 +149,7 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
               , account wasm {st.wasm.account!.slice(0, 8)}. XLM is priced by the shared demo oracle, which the crash demo also moves.
             </li>
           </ul>
+          )}
         </section>
       </div>
     </div>
@@ -193,11 +200,31 @@ const MOVE_STAGES: { id: string; label: string }[] = [
   { id: "dashboard", label: "Dashboard" },
 ];
 
-function Progress({ stage, move }: { stage: string; move: boolean }) {
-  const list = move ? MOVE_STAGES : STAGES;
+/** The OZ path: the smart account, then Parachute's two policy rules, then the same steps. */
+const OZ_STAGES: { id: string; label: string }[] = [
+  { id: "connect", label: "Connect" },
+  { id: "deploy", label: "Smart account" },
+  { id: "rules", label: "Policy rules" },
+  { id: "fund", label: "Fund it" },
+  { id: "open", label: "Supply and borrow" },
+  { id: "protect", label: "Set protection" },
+  { id: "dashboard", label: "Dashboard" },
+];
+const OZ_MOVE_STAGES: { id: string; label: string }[] = [
+  { id: "connect", label: "Connect" },
+  { id: "deploy", label: "Smart account" },
+  { id: "rules", label: "Policy rules" },
+  { id: "migrate", label: "Move my loan" },
+  { id: "reserve", label: "Reserve" },
+  { id: "protect", label: "Set protection" },
+  { id: "dashboard", label: "Dashboard" },
+];
+
+function Progress({ stage, move, oz }: { stage: string; move: boolean; oz: boolean }) {
+  const list = oz ? (move ? OZ_MOVE_STAGES : OZ_STAGES) : move ? MOVE_STAGES : STAGES;
   const at = list.findIndex((x) => x.id === stage);
   return (
-    <ol className="pr-steps" aria-label="Steps">
+    <ol className={`pr-steps${list.length === 7 ? " seven" : ""}`} aria-label="Steps">
       {list.map((x, i) => (
         <li key={x.id} className={i < at ? "done" : i === at ? "now" : "todo"} aria-current={i === at ? "step" : undefined}>
           <span className="n">{i + 1}</span>
@@ -208,14 +235,36 @@ function Progress({ stage, move }: { stage: string; move: boolean }) {
   );
 }
 
-function Connect({ session, busy }: { session: ProtectSession; busy: boolean }) {
+function Connect({ s, session, busy }: { s: ProtectState; session: ProtectSession; busy: boolean }) {
   // The landing page links to #move; the page renders after load, so the browser's own jump misses it.
   useEffect(() => {
     if (location.hash === "#move") document.getElementById("move")?.scrollIntoView({ block: "center" });
   }, []);
   return (
     <Panel title="Connect" testid="step-connect">
-      <p>Connect a Stellar wallet set to Testnet (Varial, xBull, Albedo, Lobstr and others through Stellar Wallets Kit). It becomes the owner of your Parachute account.</p>
+      {OZ && (
+        <fieldset className="kind" disabled={busy}>
+          <legend>Which account holds the loan?</legend>
+          <label>
+            <input type="radio" name="kind" checked={s.kind === "parachute"} onChange={() => session.chooseKind("parachute")} data-testid="kind-parachute" />
+            <span>
+              <strong>A Parachute account</strong>
+              <small>A small smart account this page deploys for your wallet. The default.</small>
+            </span>
+          </label>
+          <label>
+            <input type="radio" name="kind" checked={s.kind === "oz"} onChange={() => session.chooseKind("oz")} data-testid="kind-oz" />
+            <span>
+              <strong>I use an OpenZeppelin smart account</strong>
+              <small>OpenZeppelin's smart account ({OZ.release}), owned by a regular wallet key. Parachute adds two policy rules to it; nothing else changes.</small>
+            </span>
+          </label>
+        </fieldset>
+      )}
+      <p>
+        Connect a Stellar wallet set to Testnet (Varial, xBull, Albedo, Lobstr and others through Stellar Wallets Kit).{" "}
+        {s.kind === "oz" ? "Its key signs for your OpenZeppelin smart account." : "It becomes the owner of your Parachute account."}
+      </p>
       <div className="row">
         <button className="primary" disabled={busy} onClick={() => void session.connect()} data-testid="connect-wallet">
           Connect a wallet
@@ -228,7 +277,7 @@ function Connect({ session, busy }: { session: ProtectSession; busy: boolean }) 
         No extension? The test key is a throwaway testnet key made in this browser and funded by friendbot. You still review every transaction before it is signed.
       </p>
       <p id="move">
-        Already have a Blend loan in your wallet? Connect that wallet. After you deploy your Parachute account, the next step moves the loan into it, so a keeper can protect it.
+        Already have a Blend loan in your wallet? Connect that wallet. After you deploy your {s.kind === "oz" ? "smart account and add the rules" : "Parachute account"}, the next step moves the loan into it, so a keeper can protect it.
       </p>
     </Panel>
   );
@@ -335,10 +384,11 @@ function OpenLoan({ loan, session, busy }: { loan: Loan; session: ProtectSession
   );
 }
 
-function WalletLoanLine({ w }: { w: MigrateState }) {
+function WalletLoanLine({ w }: { w: MigrateState | OzMove }) {
+  const [c, d] = "book" in w ? [w.book.wc, w.book.wd] : [w.wc, w.wd];
   return (
     <p data-testid="wallet-loan">
-      Your wallet has a Blend loan on this pool: {fmtAmount(w.book.wc)} XLM collateral, {fmtAmount(w.book.wd)} PUSD debt, HF {fmtHf(w.walletHf)}.
+      Your wallet has a Blend loan on this pool: {fmtAmount(c)} XLM collateral, {fmtAmount(d)} PUSD debt, HF {fmtHf(w.walletHf)}.
     </p>
   );
 }
@@ -346,29 +396,163 @@ function WalletLoanLine({ w }: { w: MigrateState }) {
 /** Before the account holds a loan: point at the wallet's loan, or (test key) offer to make one to move. */
 function WalletLoanOffer({ s, session }: { s: ProtectState; session: ProtectSession }) {
   const busy = s.busy !== null;
-  if (s.walletLoan && !s.ignoreWalletLoan) {
+  const found = s.walletLoan ?? s.ozMove;
+  if (found && !s.ignoreWalletLoan) {
     return (
       <Panel title="Already have a Blend loan?" testid="wallet-loan-found">
-        <WalletLoanLine w={s.walletLoan} />
-        <p className="muted">Deploy your account first. The next step moves this loan into it, so a keeper can protect it.</p>
+        <WalletLoanLine w={found} />
+        <p className="muted">
+          {s.kind === "oz" ? "Set up your smart account and its two rules first. The next step moves this loan into it, so a keeper can protect it." : "Deploy your account first. The next step moves this loan into it, so a keeper can protect it."}
+        </p>
       </Panel>
     );
   }
-  if (!s.signer || s.walletLoan) return null;
+  if (!s.signer || found) return null;
   const testKey = s.signer.kind === "testkey";
   return (
     <Panel title="Or try moving an existing loan" testid="test-wallet-loan">
       <p>
         Most Blend loans today sit in a plain wallet, where nothing can rescue them. This opens one from your {testKey ? "test key" : `${s.signer.label} wallet`} on the demo pool (up to 5,000
-        testnet XLM; a PUSD trustline first if it has none) so you can try the move. It borrows to HF 1.10 at XLM $0.225, the lowest price the demos set, so another visitor's crash
-        cannot push it under the 1.01 floor while you move it. At $0.30 that is about HF 1.47, a move of one or two transactions plus one that collects a few stroops of dust back to your
-        wallet.
+        testnet XLM{s.kind === "oz" ? ", and at most half of what the wallet holds, since the move supplies the same XLM from your wallet before it takes its own back" : ""}; a PUSD trustline first if it has none) so you can try the move. It borrows to HF 1.10 at XLM $0.225, the lowest price the demos set, so another visitor's crash
+        cannot push it under the 1.01 floor while you move it. At $0.30 that is about HF 1.47,{" "}
+        {s.kind === "oz" ? "a move of two transactions." : "a move of one or two transactions plus one that collects a few stroops of dust back to your wallet."}
         {testKey ? "" : ` ${s.signer.label} shows you each transaction to sign.`}
       </p>
       <button disabled={busy} onClick={() => void session.makeTestWalletLoan()} data-testid="make-test-wallet-loan">
         Make a test wallet loan
       </button>
     </Panel>
+  );
+}
+
+// ---------- OpenZeppelin smart accounts ----------
+
+function OzDeploy({ s, session }: { s: ProtectState; session: ProtectSession }) {
+  const [addr, setAddr] = useState("");
+  const busy = s.busy !== null;
+  return (
+    <Panel title="Your OpenZeppelin smart account" testid="step-oz-account">
+      <p>
+        Deploy OpenZeppelin's smart account (OpenZeppelin Contracts for Stellar {OZ!.release}, the multisig example account, unchanged). Its one rule lets your wallet key sign alone. Your Blend loan
+        and its PUSD reserve live in it.
+      </p>
+      {s.accounts.length > 0 && <p className="muted">You already have {s.accounts.length} smart account(s) from this page; this deploys slot {s.slot}.</p>}
+      <button className="primary" disabled={busy} onClick={() => void session.deploy()} data-testid="oz-deploy">
+        Review: deploy my smart account
+      </button>
+      <h3 className="pr-sub">Or use one you already have</h3>
+      <p className="muted">It needs a rule your wallet signs alone: a Default rule whose only signer is your wallet address (Signer::Delegated), with no policies.</p>
+      <div className="field-row">
+        <label className="field">
+          <span>Smart account address</span>
+          <input value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="C..." spellCheck={false} autoComplete="off" data-testid="oz-address" />
+        </label>
+        <button disabled={busy || addr.trim().length === 0} onClick={() => void session.connectOz(addr)} data-testid="oz-connect">
+          Use this account
+        </button>
+      </div>
+    </Panel>
+  );
+}
+
+function OzRules({ s, session }: { s: ProtectState; session: ProtectSession }) {
+  const o = s.oz;
+  const busy = s.busy !== null;
+  const first = o?.poolRule == null;
+  return (
+    <Panel title="Add Parachute's policy rules" testid="step-oz-rules">
+      <p>
+        Two context rules on your smart account, each with no signers and Parachute's policy (
+        <a className="mono" href={`${EXPLORER}/contract/${OZ!.policy}`} target="_blank" rel="noreferrer">
+          {short(OZ!.policy)}
+        </a>
+        ) as its only check: one for calls to the Blend pool, one for {st.assets.pusd!.code} transfers. The policy approves what a rescue needs and nothing else: a repay of your own debt from your own
+        reserve, the pool pulling that repay, and the keeper's fee, each at most once, only in the ledger the guard armed it, for at most the amounts the guard armed.
+      </p>
+      <ul className="pr-list">
+        <li className={o?.poolRule != null ? "done" : ""} data-testid="oz-rule-pool">
+          Blend pool rule: {o?.poolRule != null ? `in (rule ${o.poolRule})` : "not yet"}
+        </li>
+        <li className={o?.debtRule != null ? "done" : ""} data-testid="oz-rule-debt">
+          {st.assets.pusd!.code} rule: {o?.debtRule != null ? `in (rule ${o.debtRule})` : "not yet"}
+        </li>
+      </ul>
+      <p className="muted">
+        A transaction holds one call, so this is two transactions, one signature each. The second is read back for you as soon as the first lands: its rule id follows the first one's.
+      </p>
+      <button className="primary" disabled={busy || !o || o.ownerRule === null} onClick={() => void session.addRule()} data-testid="oz-add-rules">
+        {first ? "Review: add the rules (1 of 2)" : "Review: add the second rule (2 of 2)"}
+      </button>
+    </Panel>
+  );
+}
+
+function OzMoveLoan({ s, session }: { s: ProtectState; session: ProtectSession }) {
+  const busy = s.busy !== null;
+  const m = s.ozMove;
+  if (!m) return null;
+  const next = ozMoveStep(m);
+  return (
+    <Panel title="Move my existing loan" testid="step-migrate">
+      <WalletLoanLine w={m} />
+      {m.ad > 0n && (
+        <p data-testid="moved-so-far">
+          In your smart account so far: {fmtAmount(m.ac)} XLM collateral, {fmtAmount(m.ad)} PUSD debt.
+        </p>
+      )}
+      <p>
+        Two transactions. First your smart account opens the same loan: it supplies your wallet loan's XLM, paid from your wallet's free XLM, and borrows its PUSD debt to your wallet. Then your wallet
+        repays its own loan with that PUSD and takes all its XLM back. Each one alone leaves every loan at least as healthy as yours is now, so stopping between them is safe: you would just have two
+        loans. (Parachute's migrator moves a loan in one go, but only into a Parachute account.)
+      </p>
+      {m.problems.map((p) => (
+        <p className="warn-line" key={p}>
+          This loan cannot be moved as it is: {p}.
+        </p>
+      ))}
+      <div className="row">
+        <button className="primary" disabled={busy || m.problems.length > 0} onClick={() => void session.moveNext()} data-testid="move-next">
+          {next === "open" ? "Review: transaction 1 of 2" : "Review: transaction 2 of 2"}
+        </button>
+        {next === "open" && (
+          <button disabled={busy} onClick={() => session.skipTheMove()} data-testid="skip-move">
+            Open a new loan instead
+          </button>
+        )}
+      </div>
+    </Panel>
+  );
+}
+
+function OzNotes() {
+  return (
+    <ul>
+      <li>
+        Your OpenZeppelin smart account checks every call against its context rules. Your wallet signs through its Default rule: each transaction names that rule, and your wallet approves the
+        account's check of it, and only that use.
+      </li>
+      <li>Every action is one transaction from your wallet, so you sign once. Adding the two Parachute rules is two transactions. Before you sign, this page decodes that exact transaction.</li>
+      <li>
+        Parachute's rules have no signers: a keeper names them, and only the policy decides. It reads the guard's arm, so it approves a rescue only when the guard measures your health factor below
+        your trigger. Pause in the policy stops every rescue.
+      </li>
+      <li>A test key lives in this browser's storage only. The crash drill uses a separate helper key in this tab, never your wallet.</li>
+      <li>
+        Contracts: pool{" "}
+        <a href={`${EXPLORER}/contract/${st.contracts.pool}`} target="_blank" rel="noreferrer">
+          {short(st.contracts.pool!)}
+        </a>
+        , guard{" "}
+        <a href={`${EXPLORER}/contract/${OZ!.guard}`} target="_blank" rel="noreferrer">
+          {short(OZ!.guard)}
+        </a>
+        , policy{" "}
+        <a href={`${EXPLORER}/contract/${OZ!.policy}`} target="_blank" rel="noreferrer">
+          {short(OZ!.policy)}
+        </a>
+        , OpenZeppelin account wasm {OZ!.accountWasm.slice(0, 8)}. XLM is priced by the shared demo oracle, which the crash demo also moves.
+      </li>
+    </ul>
   );
 }
 
