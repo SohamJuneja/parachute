@@ -241,12 +241,18 @@ impl ParachutePolicy {
     }
 
     /// The owner pauses or resumes rescues. Needs the account's own authorization, which the
-    /// Parachute rules cannot give (they only cover the pool and the debt asset).
+    /// Parachute rules cannot give (they only cover the pool and the debt asset). The pause
+    /// outlives the rules: removing and adding them again keeps it.
     pub fn set_paused(env: Env, account: Address, paused: bool) -> Result<(), PolicyError> {
         account.require_auth();
         let mut s = state(&env, &account).ok_or(PolicyError::NotInstalled)?;
         s.paused = paused;
-        save(&env, &account, &s);
+        if !paused && s.pool_rule.is_none() && s.debt_rule.is_none() {
+            // resumed with no rules left (see uninstall): nothing to keep
+            env.storage().persistent().remove(&Key::Account(account.clone()));
+        } else {
+            save(&env, &account, &s);
+        }
         PausedEvent { account, paused }.publish(&env);
         Ok(())
     }
@@ -291,11 +297,16 @@ impl Policy for ParachutePolicy {
         }
         *slot = Some(context_rule.id);
         save(e, &smart_account, &s);
+        // A newly protected account's instance and code get the full TTL here, not the network
+        // minimum it was deployed with (review finding 2).
+        keep_alive(e, &smart_account);
         InstalledEvent { account: smart_account, rule_id: context_rule.id, contract }.publish(e);
     }
 
     /// OZ calls this through `try_uninstall` when the rule or the policy is removed
-    /// (storage.rs:1019-1050, 1356-1380), so it never fails.
+    /// (storage.rs:1019-1050, 1356-1380), so it never fails. A paused account keeps its entry with
+    /// no rules, so removing and adding the rules again does not lift the owner's pause (review
+    /// finding 3); only `set_paused(account, false)` does.
     fn uninstall(e: &Env, context_rule: ContextRule, smart_account: Address) {
         smart_account.require_auth();
         let Some(mut s) = state(e, &smart_account) else { return };
@@ -305,7 +316,7 @@ impl Policy for ParachutePolicy {
         if s.debt_rule == Some(context_rule.id) {
             s.debt_rule = None;
         }
-        if s.pool_rule.is_none() && s.debt_rule.is_none() {
+        if s.pool_rule.is_none() && s.debt_rule.is_none() && !s.paused {
             e.storage().persistent().remove(&Key::Account(smart_account.clone()));
         } else {
             save(e, &smart_account, &s);

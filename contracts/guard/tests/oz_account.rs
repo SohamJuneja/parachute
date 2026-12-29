@@ -569,13 +569,106 @@ fn oz_keep_alive_extends_every_entry_it_owns_and_the_account_instance() {
     let r = oz_rig(&w);
     let a = &r.account;
     let instance_ttl = |c: &Address| env.as_contract(c, || env.storage().instance().get_ttl());
-    let before = instance_ttl(a);
-    println!("[keep_alive] account instance TTL before {before}");
+    // An OZ account with no Parachute rules: still at the TTL it was deployed with.
+    let bare = env.register(oz::WASM, (vec![env, oz::Signer::Delegated(r.owner.clone())], Map::<Address, Val>::new(env)));
+    let before = instance_ttl(&bare);
+    println!("[keep_alive] bare account instance TTL before {before}");
     assert!(before < TTL_EXTEND_TO);
-    r.policy(&w).keep_alive(a); // no auth needed
+    r.policy(&w).keep_alive(&bare); // no auth needed
+    assert_eq!(instance_ttl(&bare), TTL_EXTEND_TO);
+    r.policy(&w).keep_alive(a);
     assert_eq!(instance_ttl(a), TTL_EXTEND_TO);
     assert_eq!(instance_ttl(&r.policy), TTL_EXTEND_TO);
     let entry_ttl = env.as_contract(&r.policy, || env.storage().persistent().get_ttl(&PolicyKey::Account(a.clone())));
     assert_eq!(entry_ttl, TTL_EXTEND_TO);
     let _ = (PolicyKey::Config, PolicyKey::Use(a.clone()));
+}
+
+/// Review finding 2: installing the policy gives the account's instance the full TTL at once, not the
+/// network minimum it was deployed with.
+#[test]
+fn oz_install_gives_the_account_instance_the_full_ttl() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = oz_rig(&w);
+    env.mock_all_auths();
+    let instance_ttl = |c: &Address| env.as_contract(c, || env.storage().instance().get_ttl());
+    let fresh = env.register(oz::WASM, (vec![env, oz::Signer::Delegated(r.owner.clone())], Map::<Address, Val>::new(env)));
+    let before = instance_ttl(&fresh);
+    println!("[install] fresh account instance TTL before {before}");
+    assert!(before < TTL_EXTEND_TO);
+    oz::Client::new(env, &fresh).add_context_rule(
+        &oz::ContextRuleType::CallContract(w.pool.clone()),
+        &String::from_str(env, "parachute pool"),
+        &None,
+        &vec![env],
+        &policies(env, &r.policy),
+    );
+    assert_eq!(instance_ttl(&fresh), TTL_EXTEND_TO);
+    let entry_ttl = env.as_contract(&r.policy, || env.storage().persistent().get_ttl(&PolicyKey::Account(fresh.clone())));
+    assert_eq!(entry_ttl, TTL_EXTEND_TO);
+    // The rig's account, installed the same way, too.
+    assert_eq!(instance_ttl(&r.account), TTL_EXTEND_TO);
+}
+
+/// Review finding 3: removing both Parachute rules and adding them again does not lift the owner's
+/// pause; only set_paused(false) does.
+#[test]
+fn oz_pause_survives_removing_and_adding_the_rules() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = oz_rig(&w);
+    let keeper = Address::generate(env);
+    let a = &r.account;
+    let set_paused = |p: bool| invocation(env, &r.policy, "set_paused", std::vec![sc(env, a.clone()), sc(env, p)], std::vec![]);
+    env.set_auths(&owner_entries(&w, &r, &r.owner_key, &[OWNER_RULE], set_paused(true)));
+    r.policy(&w).set_paused(a, &true);
+
+    env.mock_all_auths();
+    let acct = r.oz(&w);
+    acct.remove_context_rule(&POOL_RULE);
+    acct.remove_context_rule(&DEBT_RULE);
+    assert!(r.policy(&w).paused(a), "still paused with no rules");
+    assert_eq!(r.policy(&w).account_state(a), Some(policy::AccountState { pool_rule: None, debt_rule: None, paused: true }));
+    assert_eq!(r.policy(&w).try_rules(a).err(), Some(Ok(policy::PolicyError::NotInstalled)));
+    let add = |target: &Address, name: &str| {
+        acct.add_context_rule(&oz::ContextRuleType::CallContract(target.clone()), &String::from_str(env, name), &None, &vec![env], &policies(env, &r.policy)).id
+    };
+    let (pool_rule, debt_rule) = (add(&w.pool, "parachute pool"), add(&w.usdc, "parachute debt"));
+    assert_eq!(r.policy(&w).rules(a), policy::RuleIds { pool: pool_rule, debt: debt_rule });
+    assert!(r.policy(&w).paused(a), "still paused after the rules are back");
+
+    env.set_auths(&[]);
+    w.set_xlm(0_2450000);
+    let q = r.guard(&w).quote(a);
+    let reqs = req(env, REPAY, &w.usdc, q.amount);
+    let entries = std::vec![
+        keeper_entry(&w, a, &[pool_rule, debt_rule], submit_invocation(&w, a, a, a, &reqs, Some((&w.usdc, q.amount)))),
+        keeper_entry(&w, a, &[debt_rule], fee_invocation(&w, a, &keeper, q.suggested_fee)),
+    ];
+    env.set_auths(&entries);
+    lift_budget(env);
+    let (res, ev) = expect_fail(env, "rescue, paused, rules re-added", || r.guard(&w).try_rescue(a, &keeper, &q.amount, &q.suggested_fee));
+    assert!(res.is_err());
+    assert_code(&ev, PAUSED, "rescue, paused, rules re-added");
+
+    // The owner resumes: the rescue goes through.
+    env.set_auths(&owner_entries(&w, &r, &r.owner_key, &[OWNER_RULE], set_paused(false)));
+    r.policy(&w).set_paused(a, &false);
+    next_ledger(&w);
+    let q = r.guard(&w).quote(a);
+    let reqs = req(env, REPAY, &w.usdc, q.amount);
+    env.set_auths(&[
+        keeper_entry(&w, a, &[pool_rule, debt_rule], submit_invocation(&w, a, a, a, &reqs, Some((&w.usdc, q.amount)))),
+        keeper_entry(&w, a, &[debt_rule], fee_invocation(&w, a, &keeper, q.suggested_fee)),
+    ]);
+    lift_budget(env);
+    let report = r.guard(&w).rescue(a, &keeper, &q.amount, &q.suggested_fee);
+    assert!(report.hf_after >= TRIGGER);
+
+    // Unpaused with no rules: the entry goes away.
+    env.mock_all_auths();
+    acct.remove_context_rule(&pool_rule);
+    acct.remove_context_rule(&debt_rule);
+    assert_eq!(r.policy(&w).account_state(a), None);
 }

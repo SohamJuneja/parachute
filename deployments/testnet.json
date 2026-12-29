@@ -37,7 +37,7 @@
     "guard": "3036a3485566776b0be5be43d7382e5901f44a01ff52abcb67c36daca0f364cd",
     "migrator": "ef6cc94d2a84ef5928aba8f467a25f1d0c33e25e33d94017eea7bee56ddc2cce",
     "oz_account": "223a4d56afb6c75f251e559d973e6f0b7893b300d3a67337714c4ee06cf71c2c",
-    "oz_policy": "056ee0fa336cb92723774cd08f2c338a0d1eaf357d98e0b38465e8a8007baeae"
+    "oz_policy": "330fd34e67946659d7a966717c34c02d214a469888ea27f06ebdb926629fbac1"
   },
   "deployedWasm": {
     "mock_comet": "52112aa28989a3aa6071965673eb43126ecd1ecd2a31ee1bdd1fdb780a64430b",
@@ -47,7 +47,7 @@
     "rescue_delegate": "066e34ce67a71b96bc4451970f9835801f3c2ab676bf6026a4525889d36d038d",
     "guard": "3036a3485566776b0be5be43d7382e5901f44a01ff52abcb67c36daca0f364cd",
     "migrator": "ef6cc94d2a84ef5928aba8f467a25f1d0c33e25e33d94017eea7bee56ddc2cce",
-    "oz_policy": "056ee0fa336cb92723774cd08f2c338a0d1eaf357d98e0b38465e8a8007baeae"
+    "oz_policy": "330fd34e67946659d7a966717c34c02d214a469888ea27f06ebdb926629fbac1"
   },
   "contracts": {
     "mock_comet": "CDBS7K5WBIQG7CL35NMBJQFB6LB6NASMLGJKVAH5KXD6VTNKCG23E73N",
@@ -58,7 +58,7 @@
     "rescue_delegate": "CC5575PKPDBHD36V3VI5EAOYEHCIG67WEMOVR3W3L6QNZZZRN5SHR2JV",
     "guard": "CA6PJV54ER3EERAHDHTHTM73XEGNVQ5XVOWY3DRTRC34BNA53Y5A3KDK",
     "migrator": "CBRNMK5KSDWYYHAQN26VSBYJ4EPJ4AISRZNJBGWPPOJICBKHGWHSGSLA",
-    "oz_policy": "CCGHG5XBXUMRRSNSC3R5B3HHQBVL4LPU2CWRLSYP4IJZH23FVZIBZQ5S"
+    "oz_policy": "CBA7QWAIKGBIW42B3IBDLASAJ55RY4VS3USAC2IQQY4DOPZBUPUXN3MT"
   },
   "blendTestnetPool": {
     "source": "https://github.com/blend-capital/blend-utils/blob/b05242df30b6b6caf9d317646f754541824a5a8b/testnet.contracts.json",
@@ -75,13 +75,13 @@
       "guard": "3036a3485566776b0be5be43d7382e5901f44a01ff52abcb67c36daca0f364cd",
       "rescue_delegate": "066e34ce67a71b96bc4451970f9835801f3c2ab676bf6026a4525889d36d038d",
       "migrator": "ef6cc94d2a84ef5928aba8f467a25f1d0c33e25e33d94017eea7bee56ddc2cce",
-      "oz_policy": "056ee0fa336cb92723774cd08f2c338a0d1eaf357d98e0b38465e8a8007baeae"
+      "oz_policy": "330fd34e67946659d7a966717c34c02d214a469888ea27f06ebdb926629fbac1"
     },
     "txs": {
       "deploy_rescue_delegate": "d318a4433cbe3a8dcb93d57b3817f5b6739741cfdae9ec406d0458da90d78935",
       "deploy_guard": "e3b4edbdcc656e93d95da48ebd102f2f9407f18732b9f78daa69aef8b77b37d3",
       "deploy_migrator": "9970dd3ade7eb7ec24c5aba2cafa9c22dbd474366090eebcaff5bafe99a93a46",
-      "deploy_oz_policy": "6ff3580fe806341db4b46e834c8a7c81ea5c3e20f5011332744dc1b0632836b2"
+      "deploy_oz_policy": "752705831c6e5b1bff05800014bdc91fc8a5da7c59a22fd11f42f7f0ca154b7e"
     },
     "drill": {
       "at": "2026-12-24T19:33:33.195Z",
@@ -94,14 +94,14 @@
       "feeBps": "60"
     },
     "migrator": "CALLIIRAWNEZMARNYJ4LO7CI44CEP5RLZPMBX37IAMUZTZDVH4ODPH26",
-    "oz_policy": "CBOI3XTQ4MNEQSI2USYNVID76HF43J724OXYEAU355L7KDX244XFJN23"
+    "oz_policy": "CAZJECRUJEKQBSCETVC5MWBMV2SIDZ5LRTITXRPDJM3QRJS2LSCHGKKO"
   },
   "oz": {
     "release": "OpenZeppelin/stellar-contracts v0.8.0 (ddc327eb92d63709436da3a8455f641c2d5476c5)",
     "deployer": "GA26765Q3RSFVGZLR2ZN4SY3MD64PII72DBCDYETI23A2AURLDP6FNDX",
     "txs": {
-      "upload_oz_policy": "9cfe19b42219f9812a4e22cf47c53c47447c0682d5322ac6ed95e7c951b02ed7",
-      "deploy_oz_policy": "5b3fc7d0addb42aded5abbca66149243ade12ee1cab8ddd8fb11767cc8020657"
+      "upload_oz_policy": "5b9f10cd5dfb019dd7d346da26d198ec205305f5e216eba4d1b26982dba8ddc4",
+      "deploy_oz_policy": "d5db1e8b19c4c722162c733be04530ce762d52df3716f2d76eb2361bae087477"
     },
     "drill": {
       "demo": {

@@ -38,7 +38,7 @@ All other calls still need the account's own signers.
 - a rule that is not one of the two `CallContract` rules (`WrongRuleType`, 721);
 - a second rule for the same contract (`AlreadyInstalled`, 723).
 
-Removing a rule from the account uninstalls the policy from that rule. The errors are 701-724, named in `packages/core/src/errors.ts`.
+Removing a rule from the account uninstalls the policy from that rule. A pause outlives the rules: removing them and adding them again leaves the account paused until the owner calls `set_paused(account, false)`. `install` also extends the account's instance and code to the full TTL. The errors are 701-724, named in `packages/core/src/errors.ts`.
 
 ## Build and check
 
