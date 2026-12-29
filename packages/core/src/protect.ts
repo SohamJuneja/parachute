@@ -23,6 +23,7 @@
 import { Address, Asset, type Keypair, Operation, type rpc, scValToNative, type Transaction, xdr } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
 import { mulCeil, mulFloor, SCALAR_12, SCALAR_7 } from "./auction.ts";
+import { collateralBaseOf, hfOfBases, liabilityBaseOf, maxLiabilityAsset, minCollateralAsset } from "./blend-health.ts";
 import { blendEmissionKeys, type Chain, contractExists, contractIdFor, fmt7, type InvokeOpts, type ReadWriteRule, REQ, request, S7, type Sent, sha256, sv, txLink, view } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { describeError, ErrorNamer } from "./errors.ts";
@@ -415,22 +416,36 @@ export async function readMarketView(c: Chain, st: Deployment): Promise<LoanMark
   };
 }
 
-/** Blend's HF for XLM collateral and PUSD debt (pool/src/pool/health_factor.rs:27-84), as market.ts healthFactor. */
+// Both reserves and the oracle use 7 decimals on the demo pool and on TestnetV2
+// (reserve scalar and oracle scalar 1e7), so the scalars below are SCALAR_7.
+
+/**
+ * Blend's HF for XLM collateral and PUSD debt (underlying, 7 decimals), with
+ * blend-health.ts's steps in Blend's order (health_factor.rs:27-84): c_factor
+ * and l_factor before the price.
+ */
 export function hfFrom(collateralXlm: bigint, debtPusd: bigint, m: LoanMarket): bigint {
   if (debtPusd <= 0n) return HF_NO_DEBT;
-  const coll = mulFloor(collateralXlm, m.xlmPrice, SCALAR_7);
-  const liab = mulCeil(debtPusd, m.pusdPrice, SCALAR_7);
-  const collBase = mulFloor(coll, m.cXlm, SCALAR_7);
-  const liabBase = mulCeil(liab, SCALAR_7, m.lPusd);
-  return mulFloor(collBase, SCALAR_7, liabBase);
+  const collBase = collateralBaseOf(m.xlmPrice, collateralXlm, m.cXlm, SCALAR_7);
+  const liabBase = liabilityBaseOf(m.pusdPrice, debtPusd, m.lPusd, SCALAR_7);
+  return hfOfBases(collBase, liabBase, SCALAR_7)!;
+}
+
+/** The most PUSD debt `collateralXlm` can carry with hfFrom at least `hf` (the exact inverse of hfFrom's rounding). */
+export function maxDebtAt(collateralXlm: bigint, hf: bigint, m: LoanMarket): bigint {
+  const collBase = collateralBaseOf(m.xlmPrice, collateralXlm, m.cXlm, SCALAR_7);
+  return maxLiabilityAsset(mulFloor(collBase, SCALAR_7, hf), m.pusdPrice, m.lPusd, SCALAR_7);
+}
+
+/** The least XLM collateral that carries `debtPusd` with hfFrom at least `hf` (the exact inverse of hfFrom's rounding). */
+export function minCollateralAt(debtPusd: bigint, hf: bigint, m: LoanMarket): bigint {
+  const liabBase = liabilityBaseOf(m.pusdPrice, debtPusd, m.lPusd, SCALAR_7);
+  return minCollateralAsset(mulCeil(liabBase, hf, SCALAR_7), m.xlmPrice, m.cXlm, SCALAR_7);
 }
 
 /** The borrow that gives `hf` for `collateralXlm` at today's price (rounded down to whole PUSD). */
 export function borrowFor(collateralXlm: bigint, hf: bigint, m: LoanMarket): bigint {
-  const collBase = mulFloor(mulFloor(collateralXlm, m.xlmPrice, SCALAR_7), m.cXlm, SCALAR_7);
-  const liab = mulFloor(mulFloor(collBase, SCALAR_7, hf), m.lPusd, SCALAR_7);
-  const pusd = mulFloor(liab, SCALAR_7, m.pusdPrice);
-  return (pusd / S7) * S7;
+  return (maxDebtAt(collateralXlm, hf, m) / S7) * S7;
 }
 
 export type Loan = {

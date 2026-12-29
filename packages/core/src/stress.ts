@@ -26,6 +26,7 @@
 // the price falls); the oracle and both reserves use 7 decimals, as on testnet;
 // a rescue's network fee is `networkFeeXlm` (default: the recorded rescue's).
 
+import { collateralBaseOf, hfOfBases, liabilityBaseOf } from "./blend-health.ts";
 import { EST_RESCUE_NETWORK_FEE, rescueWorth } from "./economics.ts";
 
 const S7 = 10_000_000n;
@@ -76,18 +77,17 @@ export function positionFor(i: StressInput, m: StressMarket): StressPosition {
   return { bXlm: floor(i.collateralXlm, S12, m.bRateXlm), dPusd: ceil(i.debtPusd, S12, m.dRatePusd), reserve: i.reservePusd };
 }
 
+/** Collateral and liability base with blend-health.ts's per-reserve steps (c_factor and l_factor before the price). */
 function bases(price: bigint, p: StressPosition, m: StressMarket): { c: bigint; l: bigint } {
-  const asset = floor(p.bXlm, m.bRateXlm, S12);
-  const c = floor(price, floor(asset, m.cXlm, S7), RS);
-  const owed = ceil(p.dPusd, m.dRatePusd, S12);
-  const l = p.dPusd > 0n ? ceil(m.pusdPrice, ceil(owed, S7, m.lPusd), RS) : 0n;
+  const c = collateralBaseOf(price, floor(p.bXlm, m.bRateXlm, S12), m.cXlm, RS);
+  const l = p.dPusd > 0n ? liabilityBaseOf(m.pusdPrice, ceil(p.dPusd, m.dRatePusd, S12), m.lPusd, RS) : 0n;
   return { c, l };
 }
 
 /** The guard's HF (7 decimals) at XLM `price`; null with no debt. */
 export function stressHf(price: bigint, p: StressPosition, m: StressMarket): bigint | null {
   const { c, l } = bases(price, p, m);
-  return l === 0n ? null : floor(c, OS, l);
+  return hfOfBases(c, l, OS) ?? null;
 }
 
 /** True when Blend would accept a user-liquidation auction at `price`. */

@@ -38,13 +38,13 @@
 // with fixed arguments.
 
 import { Operation, type xdr } from "@stellar/stellar-sdk";
-import { mulCeil, mulFloor, SCALAR_12, SCALAR_7 } from "./auction.ts";
+import { SCALAR_12 } from "./auction.ts";
 import { blendEmissionKeys, type Chain, fmt7, type InvokeOpts, prepareOp, type ReadWriteRule, REQ, request, SimFailed, sv, view } from "./chain.ts";
 import { contractCodes, hostMessages } from "./errors.ts";
 import { instanceWasm } from "./ttl.ts";
 import type { Deployment } from "./deployment.ts";
 import { HF_NO_DEBT } from "./market.ts";
-import { fmtAmount, fmtHf, hfFrom, type LoanMarket, type Plan, planOpts, POOL_SUBMIT_CPU_MARGIN_PCT, protectAccountId, protectSalt, readMarketView, short } from "./protect.ts";
+import { fmtAmount, fmtHf, hfFrom, type LoanMarket, type Plan, planOpts, POOL_SUBMIT_CPU_MARGIN_PCT, maxDebtAt, minCollateralAt, protectAccountId, protectSalt, readMarketView, short } from "./protect.ts";
 
 /** contracts/migrator FLOOR: the lowest HF a step or a chunk may leave either loan at. */
 export const MIGRATE_FLOOR = 10_100_000n;
@@ -98,16 +98,6 @@ export type MigrateTx = {
   accountHfAfter: bigint;
 };
 
-function maxDebt(coll: bigint, hf: bigint, m: LoanMarket): bigint {
-  const collBase = mulFloor(mulFloor(coll, m.xlmPrice, SCALAR_7), m.cXlm, SCALAR_7);
-  const liab = mulFloor(mulFloor(collBase, SCALAR_7, hf), m.lPusd, SCALAR_7);
-  return mulFloor(liab, SCALAR_7, m.pusdPrice);
-}
-function minColl(debt: bigint, hf: bigint, m: LoanMarket): bigint {
-  const liabBase = mulCeil(mulCeil(debt, m.pusdPrice, SCALAR_7), SCALAR_7, m.lPusd);
-  const collBase = mulCeil(liabBase, hf, SCALAR_7);
-  return mulCeil(mulCeil(collBase, SCALAR_7, m.cXlm), SCALAR_7, m.xlmPrice);
-}
 /** 0.1% under an exact bound, for Blend's b- and d-token rounding. */
 const shave = (v: bigint): bigint => v - v / 1000n - 1n;
 /** Interest margin on the last borrow; Blend refunds the excess to the account. */
@@ -165,12 +155,12 @@ export function planMigrateTx(book: MigrateBook, ownRepay: bigint, m: LoanMarket
     return done([], last, 0n);
   }
   const steps: MigrateStep[] = [];
-  let x = shave(wc - minColl(wd, floor, m));
+  let x = shave(wc - minCollateralAt(wd, floor, m));
   if (x <= 0n) throw new CannotMigrate("no room above the floor to start");
   for (let i = 0; i < maxSteps; i++) {
     wc -= x;
     ac += x;
-    let y = shave(maxDebt(ac, floor, m) - ad);
+    let y = shave(maxDebtAt(ac, floor, m) - ad);
     if (y <= 0n) throw new CannotMigrate(`step ${i + 1}: the account cannot borrow at the floor`);
     if (y >= wd) {
       y = wd + borrowMargin(wd);
@@ -185,7 +175,7 @@ export function planMigrateTx(book: MigrateBook, ownRepay: bigint, m: LoanMarket
     steps.push({ withdraw: x, borrow: y });
     ad += y;
     wd -= y;
-    x = i === maxSteps - 1 ? shave(wc - minColl(wd, combined, m)) : shave(wc - minColl(wd, floor, m));
+    x = i === maxSteps - 1 ? shave(wc - minCollateralAt(wd, combined, m)) : shave(wc - minCollateralAt(wd, floor, m));
   }
   wc -= x;
   ac += x;

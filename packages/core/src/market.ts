@@ -7,10 +7,11 @@
 
 import { xdr } from "@stellar/stellar-sdk";
 import { type FillQuote, type Market, mulCeil, mulFloor, SCALAR_12, SCALAR_7 } from "./auction.ts";
+import { type BlendReserve, hfOf, positionData } from "./blend-health.ts";
 import { type Chain, read, sv } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 
-type Reserve = { config: { index: number; c_factor: number; l_factor: number }; data: { b_rate: bigint; d_rate: bigint } };
+type Reserve = { config: { index: number; decimals: number; c_factor: number; l_factor: number }; data: { b_rate: bigint; d_rate: bigint } };
 type PriceData = { price: bigint; timestamp: bigint };
 export type Positions = { collateral: Record<string, bigint>; liabilities: Record<string, bigint>; supply: Record<string, bigint> };
 
@@ -44,8 +45,9 @@ export const HF_NO_DEBT = 2n ** 127n - 1n;
 
 /**
  * Blend's health factor (7 decimals) for an XLM-collateral, PUSD-debt account,
- * computed as pool/src/pool/health_factor.rs:27-84 does: collateral base =
- * value * c_factor (down), liability base = value / l_factor (up).
+ * with blend-health.ts positionData (pool/src/pool/health_factor.rs:27-84):
+ * c_factor and l_factor first, then the price; the demo oracle has 7 decimals.
+ * Rates come from `m` when given (otherwise read live).
  */
 export async function healthFactor(c: Chain, st: Deployment, source: string, account: string, m?: Market): Promise<bigint> {
   const xlm = st.assets.xlm!.sac;
@@ -57,12 +59,18 @@ export async function healthFactor(c: Chain, st: Deployment, source: string, acc
     read<Reserve>(c, source, pool, "get_reserve", [sv.addr(xlm)]),
     read<Reserve>(c, source, pool, "get_reserve", [sv.addr(pusd)]),
   ]);
-  const coll = mulFloor(mulFloor(BigInt(pos.collateral["0"] ?? 0n), market.bRate[xlm]!, SCALAR_12), market.price[xlm]!, SCALAR_7);
-  const liab = mulCeil(mulCeil(BigInt(pos.liabilities["1"] ?? 0n), market.dRate[pusd]!, SCALAR_12), market.price[pusd]!, SCALAR_7);
-  if (liab === 0n) return HF_NO_DEBT;
-  const collBase = mulFloor(coll, BigInt(rx.config.c_factor), SCALAR_7);
-  const liabBase = mulCeil(liab, SCALAR_7, BigInt(rp.config.l_factor));
-  return mulFloor(collBase, SCALAR_7, liabBase);
+  const reserve = (r: Reserve, asset: string): BlendReserve => ({
+    index: r.config.index,
+    decimals: r.config.decimals,
+    cFactor: BigInt(r.config.c_factor),
+    lFactor: BigInt(r.config.l_factor),
+    bRate: market.bRate[asset]!,
+    dRate: market.dRate[asset]!,
+  });
+  // the XLM reserve's collateral and the PUSD reserve's debt only, as before
+  const positions = { collateral: { [rx.config.index]: BigInt(pos.collateral[String(rx.config.index)] ?? 0n) }, liabilities: { [rp.config.index]: BigInt(pos.liabilities[String(rp.config.index)] ?? 0n) } };
+  const prices = new Map([[rx.config.index, market.price[xlm]!], [rp.config.index, market.price[pusd]!]]);
+  return hfOf(positionData(positions, [reserve(rx, xlm), reserve(rp, pusd)], prices, 7)) ?? HF_NO_DEBT;
 }
 
 export type Equity = {

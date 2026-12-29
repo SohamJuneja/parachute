@@ -36,6 +36,29 @@ export type PositionData = {
   scalar: bigint;
 };
 
+/**
+ * One reserve's collateral in oracle base units: price.fixed_mul_floor(asset.fixed_mul_floor(c_factor, SCALAR_7), scalar)
+ * (health_factor.rs:46-48, reserve.rs:201-204). c_factor comes first: applying the price first can floor one stroop lower.
+ * `asset` is underlying (b_tokens already converted with b_rate, rounded down); `scalar` is 10^reserve decimals.
+ */
+export const collateralBaseOf = (price: bigint, asset: bigint, cFactor: bigint, scalar: bigint): bigint => mulFloor(price, mulFloor(asset, cFactor, SCALAR_7), scalar);
+
+/**
+ * One reserve's liability in oracle base units: price.fixed_mul_ceil(asset.fixed_div_ceil(l_factor, SCALAR_7), scalar)
+ * (health_factor.rs:58-60, reserve.rs:191-194). l_factor comes first, as Blend does. `asset` is underlying debt (rounded up).
+ */
+export const liabilityBaseOf = (price: bigint, asset: bigint, lFactor: bigint, scalar: bigint): bigint => mulCeil(price, mulCeil(asset, SCALAR_7, lFactor), scalar);
+
+/** health_factor.rs:81-84: collateral_base.fixed_div_floor(liability_base, oracle_scalar); undefined with no liability. */
+export const hfOfBases = (collateralBase: bigint, liabilityBase: bigint, oracleScalar: bigint): bigint | undefined =>
+  liabilityBase === 0n ? undefined : mulFloor(collateralBase, oracleScalar, liabilityBase);
+
+/** The most underlying debt whose liabilityBaseOf is at most `liabilityBase` (the exact inverse, so the HF it gives never falls under the aim). */
+export const maxLiabilityAsset = (liabilityBase: bigint, price: bigint, lFactor: bigint, scalar: bigint): bigint => mulFloor(mulFloor(liabilityBase, scalar, price), lFactor, SCALAR_7);
+
+/** The least underlying collateral whose collateralBaseOf is at least `collateralBase` (the exact inverse). */
+export const minCollateralAsset = (collateralBase: bigint, price: bigint, cFactor: bigint, scalar: bigint): bigint => mulCeil(mulCeil(collateralBase, scalar, price), SCALAR_7, cFactor);
+
 /** Thrown when a reserve with a position has no price: Blend would fail the whole call (pool.rs:125-128). */
 export class MissingPrice extends Error {}
 
@@ -54,12 +77,12 @@ export function positionData(p: BlendPositions, reserves: readonly BlendReserve[
     const scalar = 10n ** BigInt(r.decimals);
     if (b > 0n) {
       const asset = mulFloor(b, r.bRate, SCALAR_12);
-      collateralBase += mulFloor(price, mulFloor(asset, r.cFactor, SCALAR_7), scalar);
+      collateralBase += collateralBaseOf(price, asset, r.cFactor, scalar);
       collateralRaw += mulFloor(price, asset, scalar);
     }
     if (d > 0n) {
       const asset = mulCeil(d, r.dRate, SCALAR_12);
-      liabilityBase += mulCeil(price, mulCeil(asset, SCALAR_7, r.lFactor), scalar);
+      liabilityBase += liabilityBaseOf(price, asset, r.lFactor, scalar);
       liabilityRaw += mulCeil(price, asset, scalar);
     }
   }
@@ -68,5 +91,5 @@ export function positionData(p: BlendPositions, reserves: readonly BlendReserve[
 
 /** Blend's as_health_factor (oracle decimals), or undefined when there is no liability (Blend never computes it then, health_factor.rs:89,102). */
 export function hfOf(d: PositionData): bigint | undefined {
-  return d.liabilityBase === 0n ? undefined : mulFloor(d.collateralBase, d.scalar, d.liabilityBase);
+  return hfOfBases(d.collateralBase, d.liabilityBase, d.scalar);
 }
