@@ -105,27 +105,51 @@
     },
     "drill": {
       "demo": {
-        "at": "2026-12-29T19:52:28.153Z",
-        "account": "CBQBV7EJ4NLOCCCWAWRCGLITBRKHEC7KOSUBXAHFEAV3QQPU5I3MCMKM",
-        "owner": "GCGI2XLUJFA4DGUUCWG2FXFTUC7UBBYX3PW5ZSZHZAP6UXNMNFVCP2P4",
+        "at": "2026-12-29T19:59:23.700Z",
+        "account": "CB67HLZ7ZGZ62YV7KHU2NJ6VC6EXUV5L6NAJ7MOYI5SJVK73UNJRHRU3",
+        "owner": "GB3BNKTHQIQJC74ZVOEMZ7SH2EQMHWMKFDUSF4EN3SWZDK4JE5YI2Y4H",
         "rules": {
           "pool": 1,
           "debt": 2
         },
         "txs": {
-          "deploy OZ account": "ebc7f0729d80adde8510a0c4131ff857ee162d1db3746bf1decfd3c1caf58572",
-          "add_context_rule parachute pool": "3e10b27bde832056b2619d8414cf9fd6bd8b84575f2fda9712dd094e47edc16c",
-          "add_context_rule parachute debt": "30df86c9e274ce88bc6ba387b4ff834d1b03b7df4034a371657f6da8253f89e1",
-          "supply 10000.0000000 XLM": "fe7b733d4dd6eed20b2c8724cabf3b2ebab97cd8a75a2aceabc56b61618a45c3",
-          "borrow 1710.0000000 PUSD": "a9902a173144aed49bd9ab4c19d2cc12e432ee5cdbe08d41fb325bb071e0a718",
-          "guard.register": "9b17ef6fb1f4028c8470c474273ba05c504536c5b44eabe7a7c721a6d3bca91a"
+          "deploy OZ account": "7b418e372ffe0c64d986d04f598eddef99ceaf616ef26b106a26b30042046f33",
+          "add_context_rule parachute pool": "2c84df78f0cad13e5e4bf9bede772dcb5a6486a8fcdb802bebec9fea644828db",
+          "add_context_rule parachute debt": "e305d6b51554e3be8e72fe3ab4e2d1254560fba552dbb2c791e95926b1b6ae0d",
+          "supply 10000.0000000 XLM": "629e9491bd34132c3116443de678c6cea07de5ba897227d8cc5e975bc6fb6b7a",
+          "borrow 1710.0000000 PUSD": "7057cff7dc99387a450fc4ac9e6dd60d8e97cea005d99359f7b68f50e793746e",
+          "guard.register": "55ade14bde723a7b43de6b37cf92f4bf0929dd2bd374c954a6d98384401a0748"
         },
-        "rescue": "4ed07fb0ee9deb9a76feb9bf14c411bba0a141c4b30e66f9cdd9e23f9f491422",
-        "keeper": "GCGSAFWZ5N62GIIHIHICZQO663LPRSXDPMXAMN2KS4ONMXUYPIBWUTZY",
+        "rescue": "75c16d7ed84a8512121dfe35ea278bcedbccc8469486766c976965fa8d35d55b",
+        "keeper": "GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD",
         "hfBefore": "1.0208333",
         "hfAfter": "1.1499999",
-        "repaid": "192.0652228",
+        "repaid": "192.0652221",
         "fee": "2.1953054"
+      },
+      "blend": {
+        "at": "2026-12-29T20:01:39.315Z",
+        "account": "CA6RBPUIMC7XXBWOOXAKLJPBMALBSIJHWU36XFR2ML74AO6N3657ZGOE",
+        "owner": "GCNW5MUSGANQ4J2CFDDQPOKO7KSWEYXB5Z4HFKF2AIN5BL4NCXJEQVTR",
+        "rules": {
+          "pool": 1,
+          "debt": 2
+        },
+        "txs": {
+          "deploy OZ account": "079459611955660cb3cdb1eda782ec1a197491f24562189c8eab31ad3977091b",
+          "add_context_rule parachute pool": "e62d7c2834d05f7e92e534148fbbc1dc48f81e39cedd6e0f49908c78326b7121",
+          "add_context_rule parachute debt": "48bd0c87d1e1faa6556fa73900a1b8d397efea6f5b3fb9101a91f95b3f04d9d9",
+          "supply 1200.0000000 XLM": "907e65a4765a0c7ed2d97b852b22e137017ffbc13455d64e10dc7b729fccdc85",
+          "borrow 415.0000000 USDC": "e5fa395166d63d811efe9c3818826f40c50e474b6feeb2220be0610d047a10b8",
+          "guard.register": "36fe71a30efadf843402548fbc2e5296ce4aacf2b420595a847c32919c2dd32f",
+          "repay 374.4776603 USDC (clean-up)": "83750ee1317b61849049287980f4c9859fc20bd3a708187d66f836464671e807"
+        },
+        "rescue": "d1a4d99d298ac945d117aedca9e3a5f460a8a91099a5f50bd0df631c5d1c2c6c",
+        "keeper": "GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD",
+        "hfBefore": "1.0383625",
+        "hfAfter": "1.1500002",
+        "repaid": "40.2866627",
+        "fee": "0.2356769"
       }
     }
   },
