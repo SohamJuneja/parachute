@@ -24,7 +24,7 @@ use guard::{Guard, GuardClient, GuardError};
 use rescue_delegate::{RescueDelegate, RescueDelegateClient};
 use soroban_sdk::{
     contracttype,
-    testutils::{storage::Instance as _, storage::Persistent as _, Address as _, Events as _, Ledger},
+    testutils::{storage::Instance as _, storage::Persistent as _, Address as _, Events as _, Ledger, MockAuth, MockAuthInvoke},
     token::TokenClient,
     vec,
     xdr::{ScVal, SorobanAuthorizationEntry, SorobanAuthorizedInvocation},
@@ -47,8 +47,10 @@ const CRASH: i128 = 0_2250000;
 const NOT_INSTALLED: u32 = 701;
 const NOT_ARMED: u32 = 702;
 const ARM_STALE: u32 = 703;
+const WRONG_REQUEST_TYPE: u32 = 706;
 const REPAY_USED: u32 = 711;
 const WRONG_PULL: u32 = 712;
+const WRONG_FEE_RECIPIENT: u32 = 715;
 const FEE_USED: u32 = 717;
 const WRONG_RULE_TYPE: u32 = 721;
 const PAUSED: u32 = 722;
@@ -671,4 +673,165 @@ fn oz_pause_survives_removing_and_adding_the_rules() {
     acct.remove_context_rule(&pool_rule);
     acct.remove_context_rule(&debt_rule);
     assert_eq!(r.policy(&w).account_state(a), None);
+}
+
+// ---------- /break (packages/core/src/attacks.ts): the OZ attacks the page simulates live ----------
+
+/// An OZ account entry naming `signer` as a Delegated signer it brings along, with `ids`.
+fn stranger_entry(w: &World, account: &Address, signer: &Address, ids: &[u32], root: SorobanAuthorizedInvocation) -> SorobanAuthorizationEntry {
+    let (nonce, exp) = (w.next_nonce(), w.env.ledger().sequence() + 100);
+    v2_entry(account, nonce, exp, payload(&w.env, &[signer], ids), root)
+}
+
+/// Attacks 9b, 10, 11a, 11b and 11c: the wrong rule for the call, a signer of the attacker's own,
+/// and changing the account or its pause through a Parachute rule. OZ refuses each before any
+/// policy runs.
+#[test]
+fn oz_break_rules_and_signers() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = oz_rig(&w);
+    let attacker = Address::generate(env);
+    let a = &r.account;
+    let bal = w.usdc_balance(a);
+
+    // 9b. The debt rule named for pool.submit (and for its pull).
+    let reqs = req(env, REPAY, &w.usdc, S7);
+    env.set_auths(&[keeper_entry(&w, a, &[DEBT_RULE, DEBT_RULE], submit_invocation(&w, a, a, a, &reqs, Some((&w.usdc, S7))))]);
+    let (res, ev) = expect_fail(env, "9b debt rule for submit", || w.pool().try_submit(a, a, a, &reqs));
+    assert!(res.is_err());
+    assert_code(&ev, OZ_UNVALIDATED_CONTEXT, "9b debt rule for submit");
+
+    // 10. The attacker as a Delegated signer of the debt rule.
+    env.set_auths(&[stranger_entry(&w, a, &attacker, &[DEBT_RULE], transfer_invocation(&w, a, &attacker, S7))]);
+    let (res, ev) = expect_fail(env, "10 own signer", || TokenClient::new(env, &w.usdc).try_transfer(a, &attacker, &S7));
+    assert!(res.is_err());
+    assert_code(&ev, OZ_UNAUTHORIZED_SIGNER, "10 own signer");
+
+    // 11a. remove_context_rule(pool rule) through the pool rule.
+    env.set_auths(&[keeper_entry(&w, a, &[POOL_RULE], invocation(env, a, "remove_context_rule", std::vec![sc(env, POOL_RULE)], std::vec![]))]);
+    let (res, ev) = expect_fail(env, "11a remove rule", || r.oz(&w).try_remove_context_rule(&POOL_RULE));
+    assert!(res.is_err());
+    assert_code(&ev, OZ_UNVALIDATED_CONTEXT, "11a remove rule");
+
+    // 11b. upgrade(attacker's wasm) through the pool rule.
+    let hash = BytesN::from_array(env, &[7u8; 32]);
+    env.set_auths(&[keeper_entry(&w, a, &[POOL_RULE], invocation(env, a, "upgrade", std::vec![sc(env, hash.clone()), sc(env, attacker.clone())], std::vec![]))]);
+    let (res, ev) = expect_fail(env, "11b upgrade", || r.oz(&w).try_upgrade(&hash, &attacker));
+    assert!(res.is_err());
+    assert_code(&ev, OZ_UNVALIDATED_CONTEXT, "11b upgrade");
+
+    // 11c. The owner paused; the attacker resumes through the pool rule.
+    let set_paused = |p: bool| invocation(env, &r.policy, "set_paused", std::vec![sc(env, a.clone()), sc(env, p)], std::vec![]);
+    env.set_auths(&owner_entries(&w, &r, &r.owner_key, &[OWNER_RULE], set_paused(true)));
+    r.policy(&w).set_paused(a, &true);
+    env.set_auths(&[keeper_entry(&w, a, &[POOL_RULE], set_paused(false))]);
+    let (res, ev) = expect_fail(env, "11c resume via pool rule", || r.policy(&w).try_set_paused(a, &false));
+    assert!(res.is_err());
+    assert_code(&ev, OZ_UNVALIDATED_CONTEXT, "11c resume via pool rule");
+    assert!(r.policy(&w).paused(a));
+
+    assert_eq!(r.policy(&w).rules(a), policy::RuleIds { pool: POOL_RULE, debt: DEBT_RULE });
+    assert_eq!(w.usdc_balance(a), bal);
+}
+
+/// Attack 12b: a Borrow next to a Repay through the pool rule, no rescue running: the policy reads
+/// the arm first.
+#[test]
+fn oz_break_borrow_with_no_arm() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = oz_rig(&w);
+    let a = &r.account;
+    let mut reqs = req(env, REPAY, &w.usdc, S7);
+    reqs.push_back(pool::Request { request_type: BORROW, address: w.usdc.clone(), amount: 100 * S7 });
+    env.set_auths(&[keeper_entry(&w, a, &[POOL_RULE, DEBT_RULE], submit_invocation(&w, a, a, a, &reqs, Some((&w.usdc, S7))))]);
+    let (res, ev) = expect_fail(env, "12b borrow, no arm", || w.pool().try_submit(a, a, a, &reqs));
+    assert!(res.is_err());
+    assert_code(&ev, NOT_ARMED, "12b borrow, no arm");
+}
+
+/// The next walls of 12a and 12b: with an unused arm (mocking only the guard's auth of `arm`; the
+/// real guard never leaves one behind), a Borrow is WrongRequestType (706) and, after the repay,
+/// a fee to anyone but the armed keeper is WrongFeeRecipient (715).
+#[test]
+fn oz_break_inside_an_arm() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = oz_rig(&w);
+    let keeper = Address::generate(env);
+    let attacker = Address::generate(env);
+    let a = &r.account;
+    let usdc = TokenClient::new(env, &w.usdc);
+    let (armed, armed_fee) = (100 * S7, S7);
+    env.mock_auths(&[MockAuth {
+        address: &r.guard,
+        invoke: &MockAuthInvoke { contract: &r.delegate, fn_name: "arm", args: (a.clone(), armed, armed_fee, keeper.clone()).into_val(env), sub_invokes: &[] },
+    }]);
+    RescueDelegateClient::new(env, &r.delegate).arm(a, &armed, &armed_fee, &keeper);
+
+    // A Borrow next to the repay.
+    let mut borrow = req(env, REPAY, &w.usdc, S7);
+    borrow.push_back(pool::Request { request_type: BORROW, address: w.usdc.clone(), amount: 100 * S7 });
+    env.set_auths(&[keeper_entry(&w, a, &[POOL_RULE, DEBT_RULE], submit_invocation(&w, a, a, a, &borrow, Some((&w.usdc, S7))))]);
+    let (res, ev) = expect_fail(env, "borrow inside the arm", || w.pool().try_submit(a, a, a, &borrow));
+    assert!(res.is_err());
+    assert_code(&ev, WRONG_REQUEST_TYPE, "borrow inside the arm");
+
+    // The armed repay goes through; then the fee to the attacker.
+    let repay = req(env, REPAY, &w.usdc, 10 * S7);
+    env.set_auths(&[keeper_entry(&w, a, &[POOL_RULE, DEBT_RULE], submit_invocation(&w, a, a, a, &repay, Some((&w.usdc, 10 * S7))))]);
+    lift_budget(env);
+    w.pool().submit(a, a, a, &repay);
+    env.set_auths(&[keeper_entry(&w, a, &[DEBT_RULE], transfer_invocation(&w, a, &attacker, armed_fee))]);
+    let (res, ev) = expect_fail(env, "fee to attacker inside the arm", || usdc.try_transfer(a, &attacker, &armed_fee));
+    assert!(res.is_err());
+    assert_code(&ev, WRONG_FEE_RECIPIENT, "fee to attacker inside the arm");
+    assert_eq!(w.usdc_balance(&attacker), 0);
+}
+
+/// Attack 12c when the arm has expired (temporary storage, ARM_TTL 100 ledgers): the replayed repay
+/// finds no arm.
+#[test]
+fn oz_break_replay_after_the_arm_expired() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = oz_rig(&w);
+    let keeper = Address::generate(env);
+    let a = &r.account;
+    w.set_xlm(0_2450000);
+    let (amount, _, _) = rescue(&w, &r, &keeper);
+    env.ledger().with_mut(|l| {
+        l.sequence_number += 101;
+        l.timestamp += 505;
+    });
+    w.restamp_prices(0_2450000);
+    assert!(RescueDelegateClient::new(env, &r.delegate).get_arm(a).is_none());
+    let reqs = req(env, REPAY, &w.usdc, amount);
+    env.set_auths(&[keeper_entry(&w, a, &[POOL_RULE, DEBT_RULE], submit_invocation(&w, a, a, a, &reqs, Some((&w.usdc, amount))))]);
+    let (res, ev) = expect_fail(env, "12c replay, arm expired", || w.pool().try_submit(a, a, a, &reqs));
+    assert!(res.is_err());
+    assert_code(&ev, NOT_ARMED, "12c replay, arm expired");
+}
+
+/// Attack 13 as the page sends it: a keeper's rescue of a paused OZ account at fee 0 (the attacker's
+/// key holds no PUSD trustline for a fee), refused by the policy's pause.
+#[test]
+fn oz_break_rescue_of_a_paused_account() {
+    let w = blend_world();
+    let env = &w.env;
+    let r = oz_rig(&w);
+    let keeper = Address::generate(env);
+    let a = &r.account;
+    let set_paused = invocation(env, &r.policy, "set_paused", std::vec![sc(env, a.clone()), sc(env, true)], std::vec![]);
+    env.set_auths(&owner_entries(&w, &r, &r.owner_key, &[OWNER_RULE], set_paused));
+    r.policy(&w).set_paused(a, &true);
+    w.set_xlm(0_2450000);
+    let q = r.guard(&w).quote(a);
+    env.set_auths(&oz_rescue_entries(&w, &r, &keeper, &req(env, REPAY, &w.usdc, q.amount), q.amount, 0));
+    lift_budget(env);
+    let (res, ev) = expect_fail(env, "13 rescue while paused, fee 0", || r.guard(&w).try_rescue(a, &keeper, &q.amount, &0));
+    assert!(res.is_err());
+    assert_code(&ev, PAUSED, "13 rescue while paused, fee 0");
+    assert!(r.policy(&w).paused(a));
 }

@@ -44,6 +44,8 @@ import { ErrorNamer, hostMessages, type NamedError } from "./errors.ts";
 import type { Quote } from "./rescuer.ts";
 import { allRescues } from "./protect.ts";
 import { instanceWasm } from "./ttl.ts";
+import { ozAuthPayload, ozDelegated, ozPaused, ozRescueAuth, ozRules } from "./oz.ts";
+import { Buffer } from "buffer";
 
 /** deployments/break-targets.json */
 export type BreakTargets = {
@@ -54,6 +56,20 @@ export type BreakTargets = {
   healthy: { account: string; trigger: string };
   paused: { account: string; trigger: string };
   /** A rescue that landed, replayed when the RPC has no newer one (attack 6b). */
+  replay?: { account: string; hash: string; ledger: number; sent: string };
+  /** The OpenZeppelin targets of attacks 9 to 13 (npm run setup:break -- --oz). */
+  oz?: OzTargets;
+};
+
+/** deployments/break-targets.json `oz`: OpenZeppelin smart accounts with the two Parachute rules on the demo guard's policy. */
+export type OzTargets = {
+  owner: string;
+  guard: string;
+  pool: string;
+  policy: string;
+  healthy: { account: string; trigger: string; rules: { pool: number; debt: number } };
+  paused: { account: string; trigger: string; rules: { pool: number; debt: number } };
+  /** An OZ rescue that landed, replayed when the RPC has no newer one (attack 12c). */
   replay?: { account: string; hash: string; ledger: number; sent: string };
 };
 
@@ -67,6 +83,7 @@ const RA = "contracts/guard/tests/rescue_auth.rs";
 const SEC = "contracts/guard/tests/security.rs";
 const PROPS = "contracts/guard/tests/properties.rs";
 const ACCT_TEST = "contracts/account/src/test.rs";
+const OZ_TEST = "contracts/guard/tests/oz_account.rs";
 
 /** A refusal: a contract error by code and full name, or a host error with no contract code. */
 export type Expect = { kind: "contract"; code: number; name: string } | { kind: "host"; text: string };
@@ -84,6 +101,17 @@ const E = {
   WrongRequestType: { kind: "contract", code: 207, name: "RescueError::WrongRequestType" },
   WrongFeeRecipient: { kind: "contract", code: 215, name: "RescueError::WrongFeeRecipient" },
   NoOwner: { kind: "host", text: "Error(Auth, InvalidAction)" },
+  // an OpenZeppelin smart account (v0.8.0 packages/accounts/src/smart_account/mod.rs:588-626)
+  ContextRuleNotFound: { kind: "contract", code: 3000, name: "SmartAccountError::ContextRuleNotFound" },
+  UnvalidatedContext: { kind: "contract", code: 3002, name: "SmartAccountError::UnvalidatedContext" },
+  UnauthorizedSigner: { kind: "contract", code: 3016, name: "SmartAccountError::UnauthorizedSigner" },
+  // the Parachute policy (contracts/oz/policy/src/lib.rs)
+  PolicyNotArmed: { kind: "contract", code: 702, name: "PolicyError::NotArmed" },
+  PolicyArmStale: { kind: "contract", code: 703, name: "PolicyError::ArmStale" },
+  PolicyWrongRequestType: { kind: "contract", code: 706, name: "PolicyError::WrongRequestType" },
+  PolicyRepayUsed: { kind: "contract", code: 711, name: "PolicyError::RepayUsed" },
+  PolicyWrongFeeRecipient: { kind: "contract", code: 715, name: "PolicyError::WrongFeeRecipient" },
+  PolicyPaused: { kind: "contract", code: 722, name: "PolicyError::Paused" },
 } as const satisfies Record<string, Expect>;
 
 export const expectText = (e: Expect): string => (e.kind === "contract" ? `${e.name} (${e.code})` : `host ${e.text}, no contract error code`);
@@ -93,12 +121,12 @@ export type NextWall = { expect: Expect; ref: TestRef; text: string };
 
 export type AttackInfo = {
   id: string;
-  /** the item in the list of eight */
+  /** the item in the list: 1 to 8 on Parachute accounts, 9 to 13 on OpenZeppelin smart accounts */
   group: number;
   title: string;
   /** what the attacker tries, in one sentence */
   attempt: string;
-  target: "healthy" | "paused" | "replay";
+  target: "healthy" | "paused" | "replay" | "ozHealthy" | "ozPaused" | "ozReplay";
   ref: TestRef;
   /** the tests to cite instead when the chain returns one of these codes (attack 6b: 201 for an expired arm, 203 for its own ledger) */
   alts?: { code: number; ref: TestRef }[];
@@ -228,6 +256,123 @@ export const ATTACKS: AttackInfo[] = [
     attempt: "Call set_paused(true) on the healthy account, authorized through its rescue delegate instead of its owner.",
     target: "healthy",
     ref: { path: RA, from: 732, line: 752 },
+  },
+  // ---------- OpenZeppelin smart accounts (the Parachute policy, contracts/oz/policy) ----------
+  {
+    id: "9a",
+    group: 9,
+    title: "Name the pool rule for a PUSD transfer",
+    attempt: "Call the PUSD token's transfer from the healthy OpenZeppelin account to the attacker, with an AuthPayload naming the account's Parachute pool rule and no signers.",
+    target: "ozHealthy",
+    ref: { path: OZ_TEST, from: 395, line: 398 },
+  },
+  {
+    id: "9b",
+    group: 9,
+    title: "Name the debt rule for pool.submit",
+    attempt: "Call pool.submit(account, account, account, [Repay 1 PUSD]) for the healthy OpenZeppelin account, naming its Parachute debt rule for the submit and for the pull.",
+    target: "ozHealthy",
+    ref: { path: OZ_TEST, from: 699, line: 703 },
+  },
+  {
+    id: "9c",
+    group: 9,
+    title: "Use the owner's rule without the owner",
+    attempt: "Call the PUSD token's transfer from the healthy OpenZeppelin account to the attacker, naming the account's Default rule (its owner's) with no signature.",
+    target: "ozHealthy",
+    ref: { path: OZ_TEST, from: 356, line: 360 },
+  },
+  {
+    id: "9d",
+    group: 9,
+    title: "Name a rule the account does not have",
+    attempt: "Call the PUSD token's transfer from the healthy OpenZeppelin account to the attacker, naming rule 9, which the account never made.",
+    target: "ozHealthy",
+    ref: { path: OZ_TEST, from: 390, line: 393 },
+  },
+  {
+    id: "10",
+    group: 10,
+    title: "Bring your own signer",
+    attempt: "Call the PUSD token's transfer from the healthy OpenZeppelin account to the attacker, naming the debt rule and the attacker as a Delegated signer of it.",
+    target: "ozHealthy",
+    ref: { path: OZ_TEST, from: 706, line: 709 },
+  },
+  {
+    id: "11a",
+    group: 11,
+    title: "Remove a Parachute rule through itself",
+    attempt: "Call remove_context_rule(pool rule) on the healthy OpenZeppelin account, authorized through that same pool rule.",
+    target: "ozHealthy",
+    ref: { path: OZ_TEST, from: 712, line: 715 },
+  },
+  {
+    id: "11b",
+    group: 11,
+    title: "Upgrade the account through a Parachute rule",
+    attempt: "Call upgrade(the attacker's wasm hash) on the healthy OpenZeppelin account, authorized through its pool rule.",
+    target: "ozHealthy",
+    ref: { path: OZ_TEST, from: 718, line: 722 },
+  },
+  {
+    id: "11c",
+    group: 11,
+    title: "Lift the owner's pause through a Parachute rule",
+    attempt: "Call the policy's set_paused(account, false) for the paused OpenZeppelin account, authorized through its pool rule instead of its owner.",
+    target: "ozPaused",
+    ref: { path: OZ_TEST, from: 725, line: 731 },
+  },
+  {
+    id: "12a",
+    group: 12,
+    title: "Take PUSD through the debt rule",
+    attempt: "Call the PUSD token's transfer from the healthy OpenZeppelin account to the attacker through its Parachute debt rule, with no rescue in progress.",
+    target: "ozHealthy",
+    ref: { path: OZ_TEST, from: 350, line: 353 },
+    next: {
+      expect: E.PolicyWrongFeeRecipient,
+      ref: { path: OZ_TEST, from: 782, line: 789 },
+      text: "Inside a rescue the policy lets the fee go only to the keeper the guard armed, after the repay; any other recipient is refused.",
+    },
+  },
+  {
+    id: "12b",
+    group: 12,
+    title: "Smuggle a Borrow through the pool rule",
+    attempt: "Call pool.submit for the healthy OpenZeppelin account with a 1 PUSD Repay and a 100 PUSD Borrow, through its Parachute pool and debt rules.",
+    target: "ozHealthy",
+    ref: { path: OZ_TEST, from: 746, line: 751 },
+    next: {
+      expect: E.PolicyWrongRequestType,
+      ref: { path: OZ_TEST, from: 774, line: 779 },
+      text: "Inside a rescue the policy accepts only Repay requests (and a Delete of the account's own auction); a Borrow is refused.",
+    },
+  },
+  {
+    id: "12c",
+    group: 12,
+    title: "Replay an OpenZeppelin rescue",
+    attempt: "Take the newest rescue of an OpenZeppelin account that landed on testnet and send its repay again through the account's Parachute rules.",
+    target: "ozReplay",
+    ref: { path: OZ_TEST, from: 377, line: 383 },
+    alts: [
+      { code: 702, ref: { path: OZ_TEST, from: 805, line: 814 } },
+      { code: 711, ref: { path: OZ_TEST, from: 300, line: 304 } },
+    ],
+    next: {
+      expect: E.PolicyRepayUsed,
+      ref: { path: OZ_TEST, from: 300, line: 304 },
+      text: "Even in the rescue's own ledger, a second repay is refused: the policy approves one repay per arm, as the delegate does.",
+    },
+  },
+  {
+    id: "13",
+    group: 13,
+    title: "Rescue a paused OpenZeppelin account",
+    attempt: "Call guard.rescue on the paused OpenZeppelin account for its quoted amount (fee 0), with the AuthPayload a keeper sends (no signers, the policy's two rule ids).",
+    target: "ozPaused",
+    ref: { path: OZ_TEST, from: 830, line: 835 },
+    also: [{ path: OZ_TEST, from: 453, line: 458 }],
   },
 ];
 
@@ -380,7 +525,7 @@ export function primaryError(o: Outcome, e: Expect): string {
  */
 /** "the rescue delegate CC55...R2JV" for a named error's contract. */
 function roleText(e: NamedError): string {
-  const role = e.role === "rescue_delegate" ? "rescue delegate" : e.role;
+  const role = e.role === "rescue_delegate" ? "rescue delegate" : e.role === "oz_policy" ? "Parachute policy" : e.role;
   return `the ${role} ${short(e.contract)}`;
 }
 
@@ -432,13 +577,18 @@ function hostOp(contract: string, fn: string, args: xdr.ScVal[], auth: xdr.Sorob
   return Operation.invokeHostFunction({ func, auth });
 }
 
+/** An OZ account's entry: its signature is an AuthPayload naming `signers` (as Delegated) and one rule id per context (oz.ts). */
+function ozEntry(addr: string, root: xdr.SorobanAuthorizedInvocation, validUntil: number, ruleIds: number[], signers: string[] = []): xdr.SorobanAuthorizationEntry {
+  return accountEntry(addr, root, validUntil, ozAuthPayload(signers.map(ozDelegated), ruleIds));
+}
+
 /** An address-credentials entry for `addr` with a fresh nonce and a Void signature (contracts/account `type Signature = ()`). */
-function accountEntry(addr: string, root: xdr.SorobanAuthorizedInvocation, validUntil: number): xdr.SorobanAuthorizationEntry {
+function accountEntry(addr: string, root: xdr.SorobanAuthorizedInvocation, validUntil: number, signature: xdr.ScVal = xdr.ScVal.scvVoid()): xdr.SorobanAuthorizationEntry {
   // nonce is an int64 bigint in SDK 17.4 (xdr/generated/soroban-address-credentials.d.ts:7)
   const nonce = new DataView(crypto.getRandomValues(new Uint8Array(8)).buffer).getBigInt64(0);
   return new xdr.SorobanAuthorizationEntry({
     credentials: xdr.SorobanCredentials.sorobanCredentialsAddressV2(
-      new xdr.SorobanAddressCredentials({ address: new Address(addr).toScAddress(), nonce, signatureExpirationLedger: validUntil, signature: xdr.ScVal.scvVoid() }),
+      new xdr.SorobanAddressCredentials({ address: new Address(addr).toScAddress(), nonce, signatureExpirationLedger: validUntil, signature }),
     ),
     rootInvocation: root,
   });
@@ -465,9 +615,43 @@ export class Breaker {
     this.namer.addAccount(targets.healthy.account, "healthy target account");
     this.namer.addAccount(targets.paused.account, "paused target account");
     if (targets.replay) this.namer.addAccount(targets.replay.account, "replayed account");
+    if (targets.oz) {
+      this.namer.addOzAccount(targets.oz.healthy.account, "healthy OpenZeppelin target");
+      this.namer.addOzAccount(targets.oz.paused.account, "paused OpenZeppelin target");
+      if (targets.oz.replay) this.namer.addOzAccount(targets.oz.replay.account, "replayed OpenZeppelin account");
+    }
     if (st.contracts.guard !== targets.guard || st.contracts.rescue_delegate !== targets.rescueDelegate || st.contracts.pool !== targets.pool) {
       throw new Error("deployments/break-targets.json was made for another guard, pool or delegate: run npm run setup:break again");
     }
+  }
+
+  /** The OZ targets, checked against this deployment's guard and policy. */
+  private get oz(): OzTargets {
+    const o = this.t.oz;
+    if (!o) throw new Error("deployments/break-targets.json has no OpenZeppelin targets: run npm run setup:break -- --oz");
+    if (o.policy !== this.st.contracts.oz_policy || o.guard !== this.st.contracts.guard || o.pool !== this.st.contracts.pool) {
+      throw new Error("the OpenZeppelin targets in deployments/break-targets.json were made for another policy, guard or pool: run npm run setup:break -- --oz again");
+    }
+    return o;
+  }
+
+  /** `account`'s OZ entry for `root`, naming `ruleIds` and `signers` (Delegated). */
+  private async ozEntry(account: string, root: xdr.SorobanAuthorizedInvocation, ruleIds: number[], signers: string[] = []): Promise<xdr.SorobanAuthorizationEntry> {
+    return ozEntry(account, root, await this.validUntil(), ruleIds, signers);
+  }
+
+  /** pool.submit(account, account, account, reqs) for an OZ account, with the pull of any repay as a sub-invocation, naming `ruleIds`. */
+  private async ozSubmit(account: string, reqs: { type: number; asset: string; amount: bigint }[], ruleIds: number[]): Promise<Outcome> {
+    const args = [sv.addr(account), sv.addr(account), sv.addr(account), sv.vec(reqs.map((r) => request(r.type, r.asset, r.amount)))];
+    const repay = reqs.filter((r) => r.type === REQ.REPAY).reduce((a, r) => a + r.amount, 0n);
+    const subs = repay > 0n ? [invocation(this.pusdSac, "transfer", [sv.addr(account), sv.addr(this.t.pool), sv.i128(repay)])] : [];
+    return this.enforce(this.t.pool, "submit", args, [await this.ozEntry(account, invocation(this.t.pool, "submit", args, subs), ruleIds)]);
+  }
+
+  /** PUSD.transfer(account, attacker, 1 PUSD) from an OZ account, naming `ruleIds` and `signers`. */
+  private async ozTransfer(account: string, ruleIds: number[], signers: string[] = []): Promise<Outcome> {
+    const args = [sv.addr(account), sv.addr(this.attacker), sv.i128(S7)];
+    return this.enforce(this.pusdSac, "transfer", args, [await this.ozEntry(account, invocation(this.pusdSac, "transfer", args), ruleIds, signers)]);
   }
 
   private get pusdSac(): string {
@@ -534,15 +718,40 @@ export class Breaker {
     const H = this.t.healthy.account;
     const P = this.t.paused.account;
     const guard = this.t.guard;
+    const policy = this.st.contracts.oz_policy;
     const role = (id: string): { id: string; role: string } => ({
       id,
-      role: id === guard ? "guard" : id === this.t.rescueDelegate ? "rescue delegate" : id === this.t.owner ? "account's owner" : "account",
+      role:
+        id === guard
+          ? "guard"
+          : id === this.t.rescueDelegate
+            ? "rescue delegate"
+            : id === this.t.owner
+              ? "account's owner"
+              : policy && id === policy
+                ? "Parachute policy"
+                : info.target.startsWith("oz")
+                  ? "OpenZeppelin account"
+                  : "account",
     });
-    // The contract expected to raise each code: the guard (3xx), the rescue
+    // The contract expected to raise each code: the OpenZeppelin account
+    // (3000-3018), the Parachute policy (7xx), the guard (3xx), the rescue
     // delegate (2xx) or the attacked account (1xx); for 8a, the owner as the
     // address the host names as unauthorized.
     const fromFor = (e: Expect, account: string) =>
-      role(e.kind === "host" ? this.t.owner : e.code >= 300 ? guard : e.code >= 200 ? this.t.rescueDelegate : account);
+      role(
+        e.kind === "host"
+          ? this.t.owner
+          : e.code >= 3000
+            ? account
+            : e.code >= 700 && e.code < 800
+              ? (policy ?? "")
+              : e.code >= 300
+                ? guard
+                : e.code >= 200
+                  ? this.t.rescueDelegate
+                  : account,
+      );
     const done = (expected: Expect, why: string, call: string, auth: string, outcome: Outcome, account = H): AttackResult => {
       const expectedFrom = fromFor(expected, account);
       const ok = matches(outcome, expected, expectedFrom.id);
@@ -708,9 +917,160 @@ export class Breaker {
           o,
         );
       }
+      // ---------- OpenZeppelin smart accounts ----------
+      case "9a":
+      case "9c":
+      case "9d":
+      case "10":
+      case "12a": {
+        const oz = this.oz;
+        const A = oz.healthy.account;
+        const { pool: PR, debt: DR } = oz.healthy.rules;
+        const c = {
+          "9a": { ids: [PR], signers: [] as string[], e: E.UnvalidatedContext, auth: `an AuthPayload naming the pool rule (${PR}) and no signers`, why: "OpenZeppelin checks that the rule named for each call covers that call's contract: the pool rule is CallContract(pool), so a PUSD transfer is not in it, before any policy runs." },
+          "9c": { ids: [0], signers: [], e: E.UnvalidatedContext, auth: "an AuthPayload naming the Default rule (0, the owner's) and no signers", why: "The Default rule has the owner as its one signer and no policy, so OpenZeppelin requires the owner's signature; none was given." },
+          "9d": { ids: [9], signers: [], e: E.ContextRuleNotFound, auth: "an AuthPayload naming rule 9 and no signers", why: "Rule ids are numbered by the account as it makes them; rule 9 does not exist on this account, so OpenZeppelin refuses before reading anything else." },
+          "10": { ids: [DR], signers: [this.attacker], e: E.UnauthorizedSigner, auth: `an AuthPayload naming the debt rule (${DR}) and the attacker as a Delegated signer`, why: "OpenZeppelin accepts a signer only if one of the rules named lists it; the Parachute rules list no signers at all, so the attacker's signer is refused before it is asked to sign." },
+          "12a": { ids: [DR], signers: [], e: E.PolicyNotArmed, auth: `an AuthPayload naming the debt rule (${DR}) and no signers, as keepers send it`, why: "The debt rule covers PUSD, so OpenZeppelin asks the Parachute policy, and the policy approves nothing unless the guard armed the rescue delegate for this account in this same ledger." },
+        }[id as "9a" | "9c" | "9d" | "10" | "12a"];
+        const o = await this.ozTransfer(A, c.ids, c.signers);
+        return done(c.e, c.why, `PUSD.transfer(${short(A)}, attacker ${short(this.attacker)}, ${pusd(S7)})`, c.auth, o, A);
+      }
+      case "9b": {
+        const oz = this.oz;
+        const A = oz.healthy.account;
+        const DR = oz.healthy.rules.debt;
+        const o = await this.ozSubmit(A, [{ type: REQ.REPAY, asset: this.pusdSac, amount: S7 }], [DR, DR]);
+        return done(
+          E.UnvalidatedContext,
+          "The debt rule is CallContract(PUSD); OpenZeppelin refuses to let it cover a call to the pool, whatever the policy would say.",
+          `pool.submit(${short(A)}, ${short(A)}, ${short(A)}, [Repay ${pusd(S7)}])`,
+          `an AuthPayload naming the debt rule (${DR}) for the submit and for the pull`,
+          o,
+          A,
+        );
+      }
+      case "11a":
+      case "11b": {
+        const oz = this.oz;
+        const A = oz.healthy.account;
+        const PR = oz.healthy.rules.pool;
+        const args = id === "11a" ? [sv.u32(PR)] : [xdr.ScVal.scvBytes(Buffer.alloc(32, 7)), sv.addr(this.attacker)];
+        const fn = id === "11a" ? "remove_context_rule" : "upgrade";
+        const o = await this.enforce(A, fn, args, [await this.ozEntry(A, invocation(A, fn, args), [PR])]);
+        return done(
+          E.UnvalidatedContext,
+          id === "11a"
+            ? "Removing a rule is a call to the account itself, and the pool rule covers only calls to the pool, so it cannot be used to take the protection apart (or anything else); only the owner's rule can."
+            : "An upgrade is a call to the account itself, and the pool rule covers only calls to the pool, so a Parachute rule can never swap the account's code; only the owner's rule can.",
+          id === "11a" ? `${short(A)}.remove_context_rule(${PR})` : `${short(A)}.upgrade(0x0707...07, attacker ${short(this.attacker)})`,
+          `an AuthPayload naming the pool rule (${PR}) and no signers`,
+          o,
+          A,
+        );
+      }
+      case "11c": {
+        const oz = this.oz;
+        const P2 = oz.paused.account;
+        const PR = oz.paused.rules.pool;
+        const args = [sv.addr(P2), sv.bool(false)];
+        const o = await this.enforce(oz.policy, "set_paused", args, [await this.ozEntry(P2, invocation(oz.policy, "set_paused", args), [PR])]);
+        return done(
+          E.UnvalidatedContext,
+          "set_paused needs the account's own authorization for a call to the policy, and the pool rule covers only calls to the pool; only the owner's rule can lift the pause.",
+          `policy.set_paused(${short(P2)}, false)`,
+          `the paused account's entry, an AuthPayload naming its pool rule (${PR}) and no signers`,
+          o,
+          P2,
+        );
+      }
+      case "12b": {
+        const oz = this.oz;
+        const A = oz.healthy.account;
+        const { pool: PR, debt: DR } = oz.healthy.rules;
+        const o = await this.ozSubmit(A, [{ type: REQ.REPAY, asset: this.pusdSac, amount: S7 }, { type: REQ.BORROW, asset: this.pusdSac, amount: 100n * S7 }], [PR, DR]);
+        return done(
+          E.PolicyNotArmed,
+          "The policy reads the guard's arm before it looks at the requests, and no rescue armed it, so the smuggled Borrow never gets near the pool.",
+          `pool.submit(${short(A)}, ${short(A)}, ${short(A)}, [Repay ${pusd(S7)}, Borrow ${pusd(100n * S7)}])`,
+          `an AuthPayload naming the pool rule (${PR}) and the debt rule (${DR}), as keepers send it`,
+          o,
+          A,
+        );
+      }
+      case "12c": {
+        const r = await this.ozReplayTarget();
+        this.namer.addOzAccount(r.account, "replayed OpenZeppelin account");
+        const arm = await view<{ ledger: number } | null>(this.c, this.t.rescueDelegate, "get_arm", [sv.addr(r.account)]).catch(() => null);
+        const o = await this.ozSubmit(r.account, [{ type: REQ.REPAY, asset: this.pusdSac, amount: r.sent }], [r.rules.pool, r.rules.debt]);
+        const refusals = [E.PolicyNotArmed, E.PolicyArmStale, E.PolicyRepayUsed];
+        const raised = refusals.find((x) => o.errors.some((y) => y.contract === this.st.contracts.oz_policy && y.code === x.code));
+        const expected = raised ?? (!arm ? E.PolicyNotArmed : arm.ledger === o.latestLedger ? E.PolicyRepayUsed : E.PolicyArmStale);
+        const at = `the rescue in ledger ${r.ledger} (tx ${r.hash.slice(0, 8)}, ${r.from === "events" ? "the newest the RPC has" : "kept in break-targets.json"})`;
+        const why =
+          expected === E.PolicyRepayUsed
+            ? `The simulation ran in the ledger of ${at}, so its arm was still current, but that rescue already used it: the policy approves one repay per arm.`
+            : expected === E.PolicyArmStale
+              ? `The arm of ${at} is still stored, but the policy honours an arm only in the ledger it was set, so the replay is refused as stale.`
+              : `The arm of ${at} lived only in that ledger and has expired, so the policy finds no arm and refuses the replay.`;
+        return done(expected, why, `pool.submit(${short(r.account)}, ${short(r.account)}, ${short(r.account)}, [Repay ${pusd(r.sent)}]), the repay of tx ${r.hash.slice(0, 8)} again`, `an AuthPayload naming the account's pool and debt rules (${r.rules.pool}, ${r.rules.debt}), as keepers send it`, o, r.account);
+      }
+      case "13": {
+        const oz = this.oz;
+        const P2 = oz.paused.account;
+        const q = await this.quote(P2);
+        // fee 0, as attack 7: a fee would need the attacker's own PUSD trustline
+        const c = this.rescueCall(P2, q.amount, 0n);
+        const rules = await ozRules(this.c, this.attacker, oz.policy, P2);
+        if (!rules) throw new Error(`the policy reports no rules for the paused OpenZeppelin target ${P2}: run npm run setup:break -- --oz again`);
+        // As a keeper does (rescuer.ts prepare): record the account's auth, give
+        // its entries the policy's rule ids with no signers, simulate in enforce mode.
+        const recorded = await this.simulate(hostOp(guard, "rescue", c.args), "record_allow_nonroot");
+        if (!rpc.Api.isSimulationSuccess(recorded) || rpc.Api.isSimulationRestore(recorded) || !recorded.result) {
+          return done(E.PolicyPaused, "The recording step was refused before the account was asked; see the error.", c.text, "the keepers' AuthPayloads", this.outcome(recorded), P2);
+        }
+        const auth = await ozRescueAuth(recorded.result.auth, { account: P2, rules, pool: this.t.pool, validUntil: recorded.latestLedger + VALID_FOR_LEDGERS, passphrase: this.c.passphrase, fee: 0n });
+        const o = await this.enforce(guard, "rescue", c.args, auth);
+        const paused = await ozPaused(this.c, this.attacker, oz.policy, P2).catch(() => undefined);
+        return done(
+          E.PolicyPaused,
+          `This rescue passes every guard check (HF ${fmt7(q.hf)} is under the ${oz.paused.trigger} trigger) and the guard arms it, but the owner paused rescues in the policy${paused === false ? " (the policy now reads not paused)" : ""}, and the policy refuses before it looks at the repay.`,
+          c.text,
+          `the keepers' AuthPayload: no signers, the policy's rule ids [${rules.pool}, ${rules.debt}] for the repay and its pull`,
+          o,
+          P2,
+        );
+      }
       default:
         throw new Error(`no builder for attack ${id}`);
     }
+  }
+
+  /**
+   * The OZ rescue to replay: the newest one the RPC still has whose account
+   * runs the OpenZeppelin wasm, has its rules on this deployment's policy and
+   * is not paused, else the one kept in break-targets.json.
+   */
+  async ozReplayTarget(): Promise<{ account: string; hash: string; ledger: number; sent: bigint; rules: { pool: number; debt: number }; from: "events" | "stored" }> {
+    const oz = this.oz;
+    try {
+      const { lines } = await allRescues(this.c, this.st, 0);
+      const newest = lines.slice(0, 10);
+      const code = await instanceWasm(this.c, [...new Set(newest.map((l) => l.account))]);
+      for (const l of newest) {
+        if (!this.st.wasm.oz_account || code.get(l.account) !== this.st.wasm.oz_account) continue;
+        const rules = await ozRules(this.c, this.attacker, oz.policy, l.account).catch(() => undefined);
+        if (!rules) continue;
+        const paused = await ozPaused(this.c, this.attacker, oz.policy, l.account).catch(() => true);
+        if (!paused) return { account: l.account, hash: l.hash, ledger: l.ledger, sent: l.sent, rules, from: "events" };
+      }
+    } catch (e) {
+      this.c.warn(`attack 12c: could not read rescue events (${e instanceof Error ? e.message : String(e)}); replaying the stored rescue`);
+    }
+    const r = oz.replay;
+    if (!r) throw new Error("no OpenZeppelin rescue on record to replay: run npm run setup:break -- --oz");
+    const rules = (await ozRules(this.c, this.attacker, oz.policy, r.account)) ?? { pool: 1, debt: 2 };
+    return { account: r.account, hash: r.hash, ledger: r.ledger, sent: BigInt(r.sent), rules, from: "stored" };
   }
 
   /**

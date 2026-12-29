@@ -22,6 +22,15 @@
 // to pause or resume the paused account again.
 //
 // --only healthy|paused remakes one account and keeps the other's entry.
+// --oz makes the OpenZeppelin targets the OZ attacks (9 to 13) need and keeps every other entry:
+// three OZ smart accounts (contracts/oz/account, the v0.8.0 multisig example) owned by the same
+// key as their one Delegated signer, each with the two Parachute rules on the demo guard's policy
+// (contracts.oz_policy):
+//   oz.healthy  as healthy above, not paused;
+//   oz.paused   as paused above, paused through the policy (set_paused) before it registers;
+//   oz.replay   as paused above but not paused: it is under its trigger at once, so it is rescued
+//               (by a public keeper, or by this script after 30 s), and that rescue is the one
+//               attack 12c replays when the RPC has no newer rescue of an OZ account.
 // --replay <account> keeps that account's newest rescue as the one attack 6b
 // replays when the RPC has no newer rescue of an unpaused account. When the
 // account is one of this owner's and paused, it resumes it, so the replay
@@ -30,7 +39,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as core from "../packages/core/src/index.ts";
-import { chain, createKey, deployContract, invoke, loadKey, loadState, log, read, REQ, request, ROOT, S7, saltFor, sv, txLink } from "./lib/net.ts";
+import { type Keypair, Operation, xdr } from "@stellar/stellar-sdk";
+import { chain, createKey, deployContract, type Deployment, invoke, loadKey, loadState, log, read, REQ, request, ROOT, S7, saltFor, sv, txLink } from "./lib/net.ts";
+import { sendAsOwner } from "./lib/oz-owner.ts";
 
 type Spec = { name: "healthy" | "paused"; borrow: bigint; trigger: bigint; target: bigint; cap: bigint; pause: boolean };
 const ALL_SPECS: Spec[] = [
@@ -55,6 +66,10 @@ async function main(): Promise<void> {
   if (sent.length) log(`re-stamped ${sent.length} stale oracle price(s)`);
 
   const file = join(ROOT, "deployments", "break-targets.json");
+  if (process.argv.includes("--oz")) {
+    await ozTargets(st, owner, file);
+    return;
+  }
   if (replay) {
     const out = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     const { lines } = await core.allRescues(chain, st, 0);
@@ -106,6 +121,100 @@ async function main(): Promise<void> {
   }
   writeFileSync(file, JSON.stringify(out, null, 2) + "\n");
   log(`wrote deployments/break-targets.json`);
+}
+
+type OzSpec = { name: "healthy" | "paused" | "replay"; borrow: bigint; trigger: bigint; target: bigint; cap: bigint; pause: boolean };
+const OZ_SPECS: OzSpec[] = [
+  { name: "healthy", borrow: 500n * S7, trigger: 10_500_000n, target: 11_500_000n, cap: 500n * S7, pause: false },
+  { name: "paused", borrow: 1_500n * S7, trigger: 15_000_000n, target: 20_000_000n, cap: 1_000n * S7, pause: true },
+  { name: "replay", borrow: 1_500n * S7, trigger: 15_000_000n, target: 20_000_000n, cap: 1_000n * S7, pause: false },
+];
+/** Seconds the replay account waits for a public keeper before this script rescues it itself. */
+const OZ_SELF_AFTER_S = 30;
+
+/** --oz: the OpenZeppelin targets (see the header). Keeps every other entry of the file. */
+async function ozTargets(st: Deployment, owner: Keypair, file: string): Promise<void> {
+  const policy = st.contracts.oz_policy;
+  const ozWasm = st.wasm.oz_account;
+  if (!policy || !ozWasm) throw new Error("no contracts.oz_policy or wasm.oz_account in deployments/testnet.json: run npm run deploy:oz-policy");
+  const me = owner.publicKey();
+  const XLM = st.assets.xlm!.sac;
+  const PUSD = st.assets.pusd!.sac;
+  const pool = st.contracts.pool!;
+  const guard = st.contracts.guard!;
+  const call = (contract: string, fn: string, args: xdr.ScVal[]) => Operation.invokeContractFunction({ contract, function: fn, args });
+  const policies = xdr.ScVal.scvMap([new xdr.ScMapEntry({ key: sv.addr(policy), val: xdr.ScVal.scvVoid() })]);
+  const busy = { readWrite: core.blendEmissionKeys(pool), cpuMarginPct: 25 };
+  const out = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  const oz: Record<string, unknown> = { note: "OpenZeppelin smart accounts (v0.8.0 multisig example) with the two Parachute rules; made by npm run setup:break -- --oz.", owner: me, guard, pool, policy, createdAt: new Date().toISOString() };
+  for (const s of OZ_SPECS) {
+    const txs: Record<string, string> = {};
+    const step = async (label: string, op: xdr.Operation, acct: string, o: Parameters<typeof sendAsOwner>[4] = {}) => {
+      const r = await sendAsOwner(owner, op, label, acct, o);
+      log(`  ${label}: ${txLink(r.hash)}`);
+      txs[label] = r.hash;
+      return r;
+    };
+    const dep = await deployContract(owner, ozWasm, saltFor(st.runId, `break:oz-${s.name}:${Date.now().toString(36)}`), [sv.vec([core.ozDelegated(me)]), xdr.ScVal.scvMap([])], `deploy OZ ${s.name} account`);
+    const acct = dep.id;
+    if (dep.hash) txs.deploy = dep.hash;
+    log(`oz ${s.name}: account ${acct}${dep.hash ? ` ${txLink(dep.hash)}` : ""}`);
+    for (const [name, target] of [[core.OZ_RULE_NAMES.pool, pool], [core.OZ_RULE_NAMES.debt, PUSD]] as const) {
+      await step(`add_context_rule ${name}`, call(acct, "add_context_rule", [core.ozCallContract(target), sv.str(name), sv.void(), sv.vec([]), policies]), acct);
+    }
+    const rules = await core.ozRules(chain, me, policy, acct);
+    if (!rules) throw new Error(`policy.rules(${acct}) reports no rules after both add_context_rule calls`);
+    log(`  policy.rules: pool ${rules.pool}, debt ${rules.debt}`);
+    await chain.server.fundAddress(acct);
+    const self3 = [sv.addr(acct), sv.addr(acct), sv.addr(acct)];
+    await step("supply 10,000 XLM", call(pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, 10_000n * S7)])]), acct, busy);
+    await step(`borrow ${core.fmt7(s.borrow)} PUSD, kept in the account`, call(pool, "submit", [...self3, sv.vec([request(REQ.BORROW, PUSD, s.borrow)])]), acct, busy);
+    if (s.pause) await step("pause rescues through the policy (before registering)", call(policy, "set_paused", [sv.addr(acct), sv.bool(true)]), acct);
+    const from = (await chain.server.getLatestLedger()).sequence;
+    await step(`register (trigger ${core.fmt7(s.trigger)}, target ${core.fmt7(s.target)}, cap ${core.fmt7(s.cap)})`, call(guard, "register", [sv.addr(acct), sv.i128(s.trigger), sv.i128(s.target), sv.i128(s.cap)]), acct);
+    log(`  HF now ${core.fmt7(await read<bigint>(me, guard, "health", [sv.addr(acct)]))}, paused ${await core.ozPaused(chain, me, policy, acct)}`);
+    const entry: Record<string, unknown> = { account: acct, rules, trigger: core.fmt7(s.trigger), target: core.fmt7(s.target), cap: core.fmt7(s.cap), borrowed: core.fmt7(s.borrow), paused: s.pause, txs };
+    if (s.name === "replay") {
+      const rescue = await ozReplayRescue(st, owner, acct, policy, from);
+      entry.rescue = rescue;
+      oz.replay = { account: acct, hash: rescue.hash, ledger: rescue.ledger, sent: rescue.sent };
+      oz.replayAccount = entry;
+    } else oz[s.name] = entry;
+  }
+  out.oz = oz;
+  writeFileSync(file, JSON.stringify(out, null, 2) + "\n");
+  log("wrote oz to deployments/break-targets.json");
+}
+
+/** The rescue of the replay account: a public keeper's within OZ_SELF_AFTER_S, else this script's own (the keeper path, core rescuer.ts). */
+async function ozReplayRescue(st: Deployment, owner: Keypair, acct: string, policy: string, from: number): Promise<{ hash: string; ledger: number; sent: string; keeper: string }> {
+  const find = async () => (await core.allRescues(chain, st, from)).lines.find((l) => l.account === acct);
+  const t0 = Date.now();
+  while (Date.now() - t0 < OZ_SELF_AFTER_S * 1000) {
+    const hit = await find();
+    if (hit) {
+      log(`  rescued by ${hit.keeper} in ledger ${hit.ledger}: ${txLink(hit.hash)}`);
+      return { hash: hit.hash, ledger: hit.ledger, sent: hit.sent.toString(), keeper: hit.keeper };
+    }
+    await new Promise((r) => setTimeout(r, 5_000));
+  }
+  log(`  no public keeper rescue in ${OZ_SELF_AFTER_S} s: rescuing it with this key, the keeper path every keeper uses`);
+  const keeper = new core.Keeper(chain, st, owner);
+  await keeper.ensureTrustline();
+  try {
+    await keeper.rescue("oz replay", acct, { type: "oz", policy });
+  } catch (e) {
+    log(`  own rescue did not go through (${core.describeError(e)}); looking for anyone's`);
+  }
+  for (let i = 0; i < 12; i++) {
+    const hit = await find();
+    if (hit) {
+      log(`  rescued by ${hit.keeper} in ledger ${hit.ledger}: ${txLink(hit.hash)}`);
+      return { hash: hit.hash, ledger: hit.ledger, sent: hit.sent.toString(), keeper: hit.keeper };
+    }
+    await new Promise((r) => setTimeout(r, 5_000));
+  }
+  throw new Error(`no rescue of ${acct} in the RPC's events`);
 }
 
 main().catch((e) => {

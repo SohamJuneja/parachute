@@ -31,6 +31,19 @@ const SAME_CALL: Record<string, string[]> = {
   "7": ["set_paused(&w, &r, true)", "rescue_entries(&w, &r, &keeper,", "guard.try_rescue(&r.account, &keeper,", "assert_code(&ev, 103,"],
   "8a": ["account_entry(&w, &w.account, pause_root(&w, true))", "w.env.set_auths(&[a])", "try_set_paused(&true)", "Error(Auth, InvalidAction)", "Unauthorized function call for address"],
   "8b": ['"set_paused", std::vec![sc(env, true)]', "delegated_entry(&w, &r.account, &[&r.delegate], root)", "try_set_paused(&true)", "assert_code(&ev, 205,"],
+  // OpenZeppelin smart accounts (contracts/guard/tests/oz_account.rs)
+  "9a": ["keeper_entry(&w, a, &[POOL_RULE], transfer_invocation(&w, a, &attacker, S7))", "try_transfer(a, &attacker, &S7)", "assert_code(&ev, OZ_UNVALIDATED_CONTEXT,"],
+  "9b": ["req(env, REPAY, &w.usdc, S7)", "keeper_entry(&w, a, &[DEBT_RULE, DEBT_RULE], submit_invocation(&w, a, a, a, &reqs, Some((&w.usdc, S7))))", "w.pool().try_submit(a, a, a, &reqs)", "assert_code(&ev, OZ_UNVALIDATED_CONTEXT,"],
+  "9c": ["keeper_entry(&w, a, &[OWNER_RULE], transfer_invocation(&w, a, &attacker, S7))", "try_transfer(a, &attacker, &S7)", "assert_code(&ev, OZ_UNVALIDATED_CONTEXT,"],
+  "9d": ["keeper_entry(&w, a, &[9], transfer_invocation(&w, a, &attacker, S7))", "try_transfer(a, &attacker, &S7)", "assert_code(&ev, OZ_CONTEXT_RULE_NOT_FOUND,"],
+  "10": ["stranger_entry(&w, a, &attacker, &[DEBT_RULE], transfer_invocation(&w, a, &attacker, S7))", "try_transfer(a, &attacker, &S7)", "assert_code(&ev, OZ_UNAUTHORIZED_SIGNER,"],
+  "11a": ['keeper_entry(&w, a, &[POOL_RULE], invocation(env, a, "remove_context_rule", std::vec![sc(env, POOL_RULE)]', "try_remove_context_rule(&POOL_RULE)", "assert_code(&ev, OZ_UNVALIDATED_CONTEXT,"],
+  "11b": ["BytesN::from_array(env, &[7u8; 32])", 'invocation(env, a, "upgrade", std::vec![sc(env, hash.clone()), sc(env, attacker.clone())]', "try_upgrade(&hash, &attacker)", "assert_code(&ev, OZ_UNVALIDATED_CONTEXT,"],
+  "11c": ["r.policy(&w).set_paused(a, &true)", "keeper_entry(&w, a, &[POOL_RULE], set_paused(false))", "try_set_paused(a, &false)", "assert_code(&ev, OZ_UNVALIDATED_CONTEXT,"],
+  "12a": ["keeper_entry(&w, a, &[DEBT_RULE], transfer_invocation(&w, a, &attacker, S7))", "try_transfer(a, &attacker, &S7)", "assert_code(&ev, NOT_ARMED,"],
+  "12b": ["req(env, REPAY, &w.usdc, S7)", "request_type: BORROW", "amount: 100 * S7", "keeper_entry(&w, a, &[POOL_RULE, DEBT_RULE], submit_invocation(&w, a, a, a, &reqs, Some((&w.usdc, S7))))", "w.pool().try_submit(a, a, a, &reqs)", "assert_code(&ev, NOT_ARMED,"],
+  "12c": ["rescue(&w, &r, &keeper)", "next_ledger(&w)", "keeper_entry(&w, a, &[POOL_RULE, DEBT_RULE], repay_root())", "w.pool().try_submit(a, a, a, &reqs)", "assert_code(&ev, ARM_STALE,"],
+  "13": ["oz_rescue_entries(&w, &r, &keeper, &req(env, REPAY, &w.usdc, q.amount), q.amount, 0)", "try_rescue(a, &keeper, &q.amount, &0)", "assert_code(&ev, PAUSED,"],
 };
 /** By attack and code: the same call in each test cited instead for that code. */
 const SAME_CALL_ALT: Record<string, Record<number, string[]>> = {
@@ -38,16 +51,23 @@ const SAME_CALL_ALT: Record<string, Record<number, string[]>> = {
     203: ["req(env, REPAY, &w.usdc, S7)", "w.pool().try_submit(&account, &account, &account, &small)", "assert_code(&ev, 203,"],
     201: ["l.sequence_number += 101;", "get_arm(&r.account).is_none()", "submit_invocation(&w, &r.account, &r.account, &r.account, &reqs,", "w.pool().try_submit(&r.account, &r.account, &r.account, &reqs)", "assert_code(&ev, 201,"],
   },
+  "12c": {
+    702: ["l.sequence_number += 101;", "get_arm(a).is_none()", "keeper_entry(&w, a, &[POOL_RULE, DEBT_RULE], submit_invocation(&w, a, a, a, &reqs, Some((&w.usdc, amount))))", "w.pool().try_submit(a, a, a, &reqs)", "assert_code(&ev, NOT_ARMED,"],
+    711: ["keeper_entry(&w, a, &[POOL_RULE, DEBT_RULE], submit_invocation(&w, a, a, a, &reqs, Some((&w.usdc, 10 * S7))))", "w.pool().try_submit(a, a, a, &reqs)", "assert_code(&ev, REPAY_USED,"],
+  },
 };
 const SAME_CALL_NEXT: Record<string, string[]> = {
   "4b": ["fee_invocation(&w, &account, &other, armed_fee)", "usdc.try_transfer(&account, &other, &armed_fee)", "assert_code(&ev, 215,"],
   "5a": ["req(env, BORROW, &w.usdc, 10 * S7)", "w.pool().try_submit(&account, &account, &account, &borrow)", "assert_code(&ev, 207,"],
   "5b": ["req(env, WITHDRAW_COLLATERAL, &w.xlm, 10 * S7)", "w.pool().try_submit(&account, &account, &account, &wd)", "assert_code(&ev, 207,"],
   "6b": ["req(env, REPAY, &w.usdc, S7)", "w.pool().try_submit(&account, &account, &account, &small)", "assert_code(&ev, 203,"],
+  "12a": ["w.pool().submit(a, a, a, &repay)", "keeper_entry(&w, a, &[DEBT_RULE], transfer_invocation(&w, a, &attacker, armed_fee))", "usdc.try_transfer(a, &attacker, &armed_fee)", "assert_code(&ev, WRONG_FEE_RECIPIENT,"],
+  "12b": ["request_type: BORROW", "keeper_entry(&w, a, &[POOL_RULE, DEBT_RULE], submit_invocation(&w, a, a, a, &borrow, Some((&w.usdc, S7))))", "w.pool().try_submit(a, a, a, &borrow)", "assert_code(&ev, WRONG_REQUEST_TYPE,"],
+  "12c": ["keeper_entry(&w, a, &[POOL_RULE, DEBT_RULE], submit_invocation(&w, a, a, a, &reqs, Some((&w.usdc, 10 * S7))))", "w.pool().try_submit(a, a, a, &reqs)", "assert_code(&ev, REPAY_USED,"],
 };
 
 test("every cited test makes the same call as the attack and asserts the same refusal", () => {
-  assert.deepEqual(ATTACKS.map((a) => a.id), ["1", "2", "3", "4a", "4b", "5a", "5b", "6a", "6b", "7", "8a", "8b"]);
+  assert.deepEqual(ATTACKS.map((a) => a.id), ["1", "2", "3", "4a", "4b", "5a", "5b", "6a", "6b", "7", "8a", "8b", "9a", "9b", "9c", "9d", "10", "11a", "11b", "11c", "12a", "12b", "12c", "13"]);
   const check = (what: string, r: TestRef, needles: string[] | undefined) => {
     assert.ok(needles, `${what}: no needles`);
     const text = rangeOf(r);
@@ -66,7 +86,11 @@ test("every cited test makes the same call as the attack and asserts the same re
   // the "also" refs
   check("2 also", { path: "contracts/guard/tests/security.rs", from: 268, line: 272 }, ["guard.try_rescue(&r.account, &keeper, &amount, &fee_on_amount)", "GuardError::FeeAboveBound"]);
   check("4a also", { path: "contracts/guard/tests/rescue_auth.rs", from: 294, line: 300 }, ["&keeper_spender", "assert_code(&ev, 206,"]);
-  assert.deepEqual([...new Set(ATTACKS.map((a) => a.group))], [1, 2, 3, 4, 5, 6, 7, 8]);
+  check("13 also", { path: "contracts/guard/tests/oz_account.rs", from: 453, line: 458 }, ["oz_rescue_entries(&w, &r, &keeper, &req(env, REPAY, &w.usdc, q.amount), q.amount, q.suggested_fee)", "try_rescue(a, &keeper, &q.amount, &q.suggested_fee)", "assert_code(&ev, PAUSED,"]);
+  for (const a of ATTACKS) if (a.also) assert.ok(["2", "4a", "13"].includes(a.id), `${a.id} has an also ref with no check`);
+  assert.deepEqual([...new Set(ATTACKS.map((a) => a.group))], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+  // Every OZ attack's code comes from the OZ account (3000+) or the policy (7xx), and its test is the OZ suite.
+  for (const a of ATTACKS.filter((x) => x.target.startsWith("oz"))) assert.equal(a.ref.path, "contracts/guard/tests/oz_account.rs", a.id);
   assert.ok(lineOf("contracts/guard/tests/rescue_auth.rs", 911).includes("assert_code(&ev, 201"));
 });
 
@@ -173,4 +197,43 @@ test("a replay meets the pause, a stale arm, its own ledger's used arm, or no ar
   assert.deepEqual(replayExpect(true, null), { kind: "contract", code: 103, name: "AccountError::Paused" });
   assert.deepEqual(replayExpect(false, { ledger: 5 }), { kind: "contract", code: 202, name: "RescueError::ArmStale" });
   assert.deepEqual(replayExpect(false, null), { kind: "contract", code: 201, name: "RescueError::NotArmed" });
+});
+
+// Diagnostic events of attacks 9a and 12a as testnet returned them on
+// 2026-12-30 (the `error` events only, base64 XDR; 12a's "contract call
+// failed" event, which repeats the enforce arguments, is left out).
+const OZ_H = "CCTIPKWRX5L775GPTSVNVURT5YOUJ7BPKJSFYX5RABK3ZP3VIJX7THIS";
+const EV_9A = [
+  "AAAAAAAAAAAAAAABpoeq0b9X//TPnKra0jPuHUT8L1JkXF+xAFW8v3VCb/kAAAACAAAAAAAAAAIAAAAPAAAABWVycm9yAAAAAAAAAgAAAAAAAAu6AAAAEAAAAAEAAAACAAAADgAAABtmYWlsaW5nIHdpdGggY29udHJhY3QgZXJyb3IAAAAAAwAAC7o=",
+  "AAAAAAAAAAAAAAABpoeq0b9X//TPnKra0jPuHUT8L1JkXF+xAFW8v3VCb/kAAAACAAAAAAAAAAIAAAAPAAAABWVycm9yAAAAAAAAAgAAAAAAAAu6AAAADgAAAEtlc2NhbGF0aW5nIGVycm9yIHRvIFZNIHRyYXAgZnJvbSBmYWlsZWQgaG9zdCBmdW5jdGlvbiBjYWxsOiBmYWlsX3dpdGhfZXJyb3IA",
+  "AAAAAAAAAAAAAAABZUYkHqbJEm4h6upu+ycIGZU/wMj8ItRt6MgGj93AmooAAAACAAAAAAAAAAIAAAAPAAAABWVycm9yAAAAAAAAAgAAAAkAAAAGAAAAEAAAAAEAAAADAAAADgAAAChmYWlsZWQgYWNjb3VudCBhdXRoZW50aWNhdGlvbiB3aXRoIGVycm9yAAAAEgAAAAGmh6rRv1f/9M+cqtrSM+4dRPwvUmRcX7EAVby/dUJv+QAAAAIAAAAAAAALug=="
+];
+const EV_12A = [
+  "AAAAAAAAAAAAAAABQfhYCFGCi3NB2gI1gkBPexxyst0kAWkQhjg3PyGj6XYAAAACAAAAAAAAAAIAAAAPAAAABWVycm9yAAAAAAAAAgAAAAAAAAK+AAAAEAAAAAEAAAACAAAADgAAABtmYWlsaW5nIHdpdGggY29udHJhY3QgZXJyb3IAAAAAAwAAAr4=",
+  "AAAAAAAAAAAAAAABQfhYCFGCi3NB2gI1gkBPexxyst0kAWkQhjg3PyGj6XYAAAACAAAAAAAAAAIAAAAPAAAABWVycm9yAAAAAAAAAgAAAAAAAAK+AAAADgAAAEtlc2NhbGF0aW5nIGVycm9yIHRvIFZNIHRyYXAgZnJvbSBmYWlsZWQgaG9zdCBmdW5jdGlvbiBjYWxsOiBmYWlsX3dpdGhfZXJyb3IA",
+  "AAAAAAAAAAAAAAABpoeq0b9X//TPnKra0jPuHUT8L1JkXF+xAFW8v3VCb/kAAAACAAAAAAAAAAIAAAAPAAAABWVycm9yAAAAAAAAAgAAAAAAAAK+AAAADgAAAEBlc2NhbGF0aW5nIGVycm9yIHRvIFZNIHRyYXAgZnJvbSBmYWlsZWQgaG9zdCBmdW5jdGlvbiBjYWxsOiBjYWxs",
+  "AAAAAAAAAAAAAAABZUYkHqbJEm4h6upu+ycIGZU/wMj8ItRt6MgGj93AmooAAAACAAAAAAAAAAIAAAAPAAAABWVycm9yAAAAAAAAAgAAAAkAAAAGAAAAEAAAAAEAAAADAAAADgAAAChmYWlsZWQgYWNjb3VudCBhdXRoZW50aWNhdGlvbiB3aXRoIGVycm9yAAAAEgAAAAGmh6rRv1f/9M+cqtrSM+4dRPwvUmRcX7EAVby/dUJv+QAAAAIAAAAAAAACvg=="
+];
+
+test("9a and 12a: an OpenZeppelin account's own refusal, and the policy's passed up through the account", () => {
+  const n = new ErrorNamer(st);
+  n.addOzAccount(OZ_H, "healthy OpenZeppelin target");
+  const unvalidated: Expect = { kind: "contract", code: 3002, name: "SmartAccountError::UnvalidatedContext" };
+  const notArmed: Expect = { kind: "contract", code: 702, name: "PolicyError::NotArmed" };
+
+  const a = diagnose(decode(EV_9A), n);
+  assert.deepEqual(a.errors.map((e) => [e.contract, e.code, e.name]), [[OZ_H, 3002, "SmartAccountError::UnvalidatedContext"]]);
+  assert.deepEqual(a.authFailure, { account: OZ_H, code: 3002, error: "Error(Contract, #3002)" });
+  const oa = refused({ ...a, host: AUTH });
+  assert.ok(matches(oa, unvalidated, OZ_H));
+  assert.ok(!matches(oa, unvalidated, st.contracts.oz_policy), "OZ's own code, not the policy's");
+
+  const b = diagnose(decode(EV_12A), n);
+  // The account re-raises the policy's 702 as its own (SmartAccountError has no 702): that copy is dropped.
+  assert.deepEqual(b.errors.map((e) => [e.contract, e.code, e.name]), [[st.contracts.oz_policy, 702, "PolicyError::NotArmed"]]);
+  assert.deepEqual(b.authFailure, { account: OZ_H, code: 702, error: "Error(Contract, #702)" });
+  const ob = refused({ ...b, host: AUTH });
+  assert.ok(matches(ob, notArmed, st.contracts.oz_policy));
+  assert.ok(!matches(ob, notArmed, OZ_H), "raised by the policy, not the account");
+  assert.match(eventsLine(ob, notArmed), /^Diagnostic events: PolicyError::NotArmed \(702\) raised by the Parachute policy CBA7\.\.\.N3MT inside __check_auth; the host then failed authentication for CCTI\.\.\.THIS with Error\(Contract, #702\)\.$/);
 });

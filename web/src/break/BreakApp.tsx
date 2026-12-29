@@ -1,4 +1,6 @@
-// /break/: "Try to break it". Twelve attacks on the live testnet contracts.
+// /break/: "Try to break it". Attacks on the live testnet contracts: twelve on
+// Parachute accounts (1 to 8) and twelve on OpenZeppelin smart accounts protected
+// through the Parachute policy (9 to 13).
 // Each button builds the attacker's transaction (packages/core/src/attacks.ts),
 // simulates it, and shows the refusal with its decoded error, one sentence on
 // why, and the contract test that proves it. Nothing is signed or submitted;
@@ -21,7 +23,7 @@ import {
   type TestRef,
 } from "@parachute/core";
 import { Keypair, Networks } from "@stellar/stellar-sdk";
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import deploymentJson from "../../../deployments/testnet.json";
 import targetsJson from "../../../deployments/break-targets.json";
 
@@ -121,7 +123,8 @@ export function BreakApp() {
         <section className="brk-intro">
           <h1>Try to break it</h1>
           <p className="lead">
-            Twelve ways an attacker would try to misuse a protected loan, each one built as a real transaction against the deployed testnet contracts.
+            {ATTACKS.length} ways an attacker would try to misuse a protected loan, each one built as a real transaction against the deployed testnet contracts: twelve on
+            Parachute accounts and twelve on OpenZeppelin smart accounts protected through the Parachute policy.
           </p>
           <p className="honest" data-testid="honest">
             These are simulations against the live contracts, so nothing is spent and every refusal is what the chain would return.
@@ -155,6 +158,37 @@ export function BreakApp() {
                   </td>
                   <td>HF about 1.43, under its {targets.paused.trigger.replace(/0+$/, "")} trigger, rescues paused by its owner</td>
                 </tr>
+                {targets.oz && (
+                  <>
+                    <tr>
+                      <th scope="row">OpenZeppelin target</th>
+                      <td>
+                        <a className="mono" href={`${EXPLORER}/contract/${targets.oz.healthy.account}`} target="_blank" rel="noreferrer">
+                          {short(targets.oz.healthy.account)}
+                        </a>
+                      </td>
+                      <td>An OpenZeppelin smart account with the two Parachute rules, HF about 4.3, not paused</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Paused OpenZeppelin target</th>
+                      <td>
+                        <a className="mono" href={`${EXPLORER}/contract/${targets.oz.paused.account}`} target="_blank" rel="noreferrer">
+                          {short(targets.oz.paused.account)}
+                        </a>
+                      </td>
+                      <td>HF about 1.43, under its {targets.oz.paused.trigger.replace(/0+$/, "")} trigger, rescues paused by its owner in the policy</td>
+                    </tr>
+                    <tr>
+                      <th scope="row">Parachute policy</th>
+                      <td>
+                        <a className="mono" href={`${EXPLORER}/contract/${targets.oz.policy}`} target="_blank" rel="noreferrer">
+                          {short(targets.oz.policy)}
+                        </a>
+                      </td>
+                      <td>Approves for an OpenZeppelin account what the rescue delegate approves for ours</td>
+                    </tr>
+                  </>
+                )}
                 <tr>
                   <th scope="row">Guard</th>
                   <td>
@@ -232,14 +266,19 @@ export function BreakApp() {
                   </th>
                 </tr>
               </thead>
-              {ATTACKS.map((a) => (
-                <Attack
-                  key={a.id}
-                  a={a}
-                  e={entries[a.id]}
-                  canRun={attacker !== null && !runningAll && entries[a.id]?.state !== "running"}
-                  onRun={() => void runOne(a.id)}
-                />
+              {ATTACKS.map((a, i) => (
+                <Fragment key={a.id}>
+                  {a.target.startsWith("oz") && !ATTACKS[i - 1]?.target.startsWith("oz") && (
+                    <tbody className="brk-section">
+                      <tr>
+                        <th scope="rowgroup" colSpan={4}>
+                          OpenZeppelin smart accounts, through the Parachute policy
+                        </th>
+                      </tr>
+                    </tbody>
+                  )}
+                  <Attack a={a} e={entries[a.id]} canRun={attacker !== null && !runningAll && entries[a.id]?.state !== "running"} onRun={() => void runOne(a.id)} />
+                </Fragment>
               ))}
             </table>
           </div>
@@ -258,6 +297,12 @@ export function BreakApp() {
             arm, so a submit that pays out to someone else (4a) or a call that is neither pool.submit nor the fee transfer (8b) is refused first. Every other call through the delegate
             meets the arm check: NotArmed (201) with no arm, ArmStale (202) for an arm from an earlier ledger, and for the replay (6b) in the rescue&apos;s own ledger ArmConsumed (203),
             because that rescue already used the arm. Where a test proves a further wall behind that one, it is shown as the next wall.
+          </p>
+          <p>
+            An OpenZeppelin smart account checks its own rules first: each call must name a rule that covers that call&apos;s contract, and every signer named must be one of
+            that rule&apos;s. Those refusals (SmartAccountError) come from the account itself, before the Parachute policy is asked (9 to 11). A call the Parachute rules do cover
+            goes to the policy, which reads the guard&apos;s arm before anything else, as the rescue delegate does: NotArmed (702), ArmStale (703) or, in the rescue&apos;s own ledger,
+            RepayUsed (711). The owner&apos;s pause is checked even before the arm, so a rescue of the paused account, which the guard does arm, meets Paused (722).
           </p>
         </section>
       </main>

@@ -39,5 +39,86 @@
     "hash": "bc492af6d5e77e4a905f9b828430a96677f035ae4949ed26d04c7c0a394c5c5f",
     "ledger": 6455237,
     "sent": "4312500020"
+  },
+  "oz": {
+    "note": "OpenZeppelin smart accounts (v0.8.0 multisig example) with the two Parachute rules; made by npm run setup:break -- --oz.",
+    "owner": "GBXSQZLFK6NKHR4D3V6HOZEB3QVSOT7B754XGDK532WHKJSBL2QLIQJ4",
+    "guard": "CA6PJV54ER3EERAHDHTHTM73XEGNVQ5XVOWY3DRTRC34BNA53Y5A3KDK",
+    "pool": "CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA",
+    "policy": "CBA7QWAIKGBIW42B3IBDLASAJ55RY4VS3USAC2IQQY4DOPZBUPUXN3MT",
+    "createdAt": "2026-12-29T19:41:30.795Z",
+    "healthy": {
+      "account": "CCTIPKWRX5L775GPTSVNVURT5YOUJ7BPKJSFYX5RABK3ZP3VIJX7THIS",
+      "rules": {
+        "pool": 1,
+        "debt": 2
+      },
+      "trigger": "1.0500000",
+      "target": "1.1500000",
+      "cap": "500.0000000",
+      "borrowed": "500.0000000",
+      "paused": false,
+      "txs": {
+        "deploy": "03429b8806dbd8cebe349c86e488665401d44b571de7a21ddbc8d8ccab443dbb",
+        "add_context_rule parachute pool": "92205ecd875b2e15d8133ac263d4c2468b7de1a2e160dce419065517a14bec22",
+        "add_context_rule parachute debt": "659282de94a842bdc61c0190404279c5d9bc14de2de3114e8329ca681f0517cb",
+        "supply 10,000 XLM": "cc88c2c5a8f3786a7670aa1ce68c55cdbe9e69b0785fbc624cbb2a3baae75cf7",
+        "borrow 500.0000000 PUSD, kept in the account": "bfbc8b33393ac4a57b6e98b7b08987ab9c56dd45beb950e7d5a4e81a3e3e64e4",
+        "register (trigger 1.0500000, target 1.1500000, cap 500.0000000)": "80e2d3945e3d888255b14da2d5cb9ee5c3b762d3f3ab7bed0bf80ae4664d0c7d"
+      }
+    },
+    "paused": {
+      "account": "CC7XKMVPJICJM2GNZZK5YMH6MOGZTMZGGF2CXJC6GZC4R53UUI4N7R4F",
+      "rules": {
+        "pool": 1,
+        "debt": 2
+      },
+      "trigger": "1.5000000",
+      "target": "2.0000000",
+      "cap": "1000.0000000",
+      "borrowed": "1500.0000000",
+      "paused": true,
+      "txs": {
+        "deploy": "8db82b4aede9eb66961cb5e5e970d2089bd3e8faeffef79222d06c4cddfcc3d3",
+        "add_context_rule parachute pool": "67dbce8d2ee249510f182e4d2b23c4c533957623f6c64966ed8a9a11f7a5a832",
+        "add_context_rule parachute debt": "5cef45df546cca95c0d12dfe222be8a5f43d5c48dc6e0a018e7314bdeaed1c54",
+        "supply 10,000 XLM": "0c78b19254f82a3cc87b04b079b497f3099b1602a04467ceedf569e8feab5454",
+        "borrow 1500.0000000 PUSD, kept in the account": "279253e6b299d9f36c4063124d4459c0df325a5268f4e39cb0fc849dc1c75a1e",
+        "pause rescues through the policy (before registering)": "5491620a9d49776b41efbbe8bfa317ead5434168c20491dc99b48d947c991397",
+        "register (trigger 1.5000000, target 2.0000000, cap 1000.0000000)": "84f1f8cf1d01957239f0ed6eb00894edf1535191d7415f426e99a3a331e52d48"
+      }
+    },
+    "replay": {
+      "account": "CDODB3WUAB4U7NM5T3VBQYQANERNZDHONPWPVF4WR45WSFVGNTXY4K27",
+      "hash": "55d747e665aaaec159763cf24b357d04445b91e388d9ab0825d5af0fcd797a9a",
+      "ledger": 6509958,
+      "sent": "4312500060"
+    },
+    "replayAccount": {
+      "account": "CDODB3WUAB4U7NM5T3VBQYQANERNZDHONPWPVF4WR45WSFVGNTXY4K27",
+      "rules": {
+        "pool": 1,
+        "debt": 2
+      },
+      "trigger": "1.5000000",
+      "target": "2.0000000",
+      "cap": "1000.0000000",
+      "borrowed": "1500.0000000",
+      "paused": false,
+      "txs": {
+        "deploy": "1f7e17fae743746e455e1db21f98687512f2cb7b03a95cb460f342aed09bbb1d",
+        "add_context_rule parachute pool": "a984ab25e81f1cf25d300a24c4caa46d1f462a3ea6f11f84f1a7947ddb7a67a9",
+        "add_context_rule parachute debt": "d8cb3b07d7ea7231ddef7b599234130d8772c852026bc2a773b868c43328225f",
+        "supply 10,000 XLM": "7ec9aabe135e1aa8b841dc3f405f418b3aa42e43dc5ac781c6d06bb4d4b262bd",
+        "borrow 1500.0000000 PUSD, kept in the account": "16688158fe2e6cf1426d0b4dfad9d2642d26e1c3be5608c504ccd25be5248b36",
+        "register (trigger 1.5000000, target 2.0000000, cap 1000.0000000)": "056b7d863b73b61e51a2144384222a65197f6fc6718d042ce7f9dfb65132ff99"
+      },
+      "rescue": {
+        "hash": "55d747e665aaaec159763cf24b357d04445b91e388d9ab0825d5af0fcd797a9a",
+        "ledger": 6509958,
+        "sent": "4312500060",
+        "keeper": "GBXSQZLFK6NKHR4D3V6HOZEB3QVSOT7B754XGDK532WHKJSBL2QLIQJ4"
+      }
+    }
   }
 }

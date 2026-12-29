@@ -119,13 +119,24 @@
   text-decoration: underline;
 }
 .brk-toggle .id {
-  min-width: 1.8rem;
+  /* three characters at most ("11a") */
+  min-width: 2.4rem;
   font-weight: 750;
   font-variant-numeric: tabular-nums lining-nums;
   color: var(--ink-2);
 }
 .brk-row .said {
   overflow-wrap: anywhere;
+}
+/* the heading row before the OpenZeppelin attacks */
+.brk-section th {
+  padding: var(--s5) 0 var(--s2);
+  border-bottom: 2px solid var(--ink);
+  font-size: var(--t-small);
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+  text-align: left;
 }
 .brk-row .verdict {
   white-space: nowrap;
@@ -230,13 +241,13 @@
   .brk-row .said {
     grid-column: 1 / -1;
     grid-row: 2;
-    padding-left: 4.2rem;
+    padding-left: 4.8rem;
     overflow-wrap: break-word;
   }
   .brk-row .verdict {
     grid-column: 1;
     grid-row: 3;
-    padding-left: 4.2rem;
+    padding-left: 4.8rem;
     align-self: center;
     /* a long tag ("Refused, reason not shown") wraps in its column instead of running under the button */
     white-space: normal;
