@@ -82,6 +82,7 @@ import {
   readOzLoan,
   readOzMove,
   readOzStatus,
+  ozRemoveRulePlan,
   OZ_MOVE_KEEP,
 } from "@parachute/core";
 import { Keypair, Networks, StrKey, type Transaction } from "@stellar/stellar-sdk";
@@ -170,8 +171,9 @@ export function stageOf(s: ProtectState): Stage {
   if (!s.account) return "deploy";
   const l = s.loan;
   if (!l) return "deploy";
-  // An OZ account gets Parachute's two policy rules before anything else.
-  if (s.kind === "oz" && !s.oz?.rules && !l.config) return "rules";
+  // An OZ account gets Parachute's two policy rules before anything else, and
+  // comes back here if a replaced policy's rules are still on it.
+  if (s.kind === "oz" && (!s.oz?.rules || (s.oz.staleRules.length > 0 && !l.config))) return "rules";
   const walletLoan = (s.walletLoan !== null || s.ozMove !== null) && !s.ignoreWalletLoan;
   if (l.collateralXlm === 0n && l.debtPusd === 0n && !l.config) {
     if (walletLoan) return "migrate";
@@ -655,9 +657,10 @@ export class ProtectSession {
       this.set({ account: id, accounts: [...this.state.accounts, { index: this.state.slot, id }], historyState: "ready", history: [] });
     }
     await this.refreshLoan();
-    if (plan.id === "oz-rule-pool" && !this.state.oz?.rules) {
-      // The second rule's id follows the first's, so it is prepared now that the first landed.
-      this.set({ busy: "Preparing the second rule..." });
+    const o = this.state.oz;
+    if (plan.id.startsWith("oz-rule-") && o && (!o.rules || o.staleRules.length > 0)) {
+      // Each rule change is read back once the one before it lands: a new rule's id follows the last one's.
+      this.set({ busy: "Preparing the next rule change..." });
       return this.prepare(this.nextRulePlan());
     }
     if (plan.id.startsWith("oz-move-")) {
@@ -698,7 +701,9 @@ export class ProtectSession {
   addRule = (): Promise<void> => this.guarded("Preparing the transaction...", () => this.prepare(this.nextRulePlan()));
   private nextRulePlan(): Plan {
     const o = this.state.oz;
-    // Neither: pool, 1 of 2. The pool's in: the debt asset's, 2 of 2.
+    // A replaced policy's rules go first, then the pool's (1 of 2) and the debt asset's (2 of 2).
+    const stale = o?.staleRules[0];
+    if (stale) return ozRemoveRulePlan(this.owner(), this.acct(), this.ownerRule(), stale.id, stale.policies, this.chain.passphrase);
     if (o?.poolRule == null) return ozRulePlan(st, ozOf(), this.owner(), this.acct(), this.ownerRule(), "pool", 1, o?.debtRule == null ? 2 : 1, this.chain.passphrase);
     return ozRulePlan(st, ozOf(), this.owner(), this.acct(), this.ownerRule(), "debt", 2, 2, this.chain.passphrase);
   }

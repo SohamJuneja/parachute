@@ -459,6 +459,7 @@ function OzRules({ s, session }: { s: ProtectState; session: ProtectSession }) {
   const o = s.oz;
   const busy = s.busy !== null;
   const first = o?.poolRule == null;
+  const stale = o?.staleRules ?? [];
   return (
     <Panel title="Add Parachute's policy rules" testid="step-oz-rules">
       <p>
@@ -470,6 +471,11 @@ function OzRules({ s, session }: { s: ProtectState; session: ProtectSession }) {
         reserve, the pool pulling that repay, and the keeper's fee, each at most once, only in the ledger the guard armed it, for at most the amounts the guard armed.
       </p>
       <ul className="pr-list">
+        {stale.map((r) => (
+          <li key={r.id} data-testid="oz-rule-stale">
+            Old rule {r.id}: points at a replaced Parachute policy ({r.policies.map(short).join(", ")}), removed first
+          </li>
+        ))}
         <li className={o?.poolRule != null ? "done" : ""} data-testid="oz-rule-pool">
           Blend pool rule: {o?.poolRule != null ? `in (rule ${o.poolRule})` : "not yet"}
         </li>
@@ -478,10 +484,10 @@ function OzRules({ s, session }: { s: ProtectState; session: ProtectSession }) {
         </li>
       </ul>
       <p className="muted">
-        A transaction holds one call, so this is two transactions, one signature each. The second is read back for you as soon as the first lands: its rule id follows the first one's.
+        A transaction holds one call, so this is two transactions, one signature each{stale.length > 0 ? `, after ${stale.length === 1 ? "one" : stale.length} to remove the old ${stale.length === 1 ? "rule" : "rules"}` : ""}. Each is read back for you as soon as the one before it lands: a new rule's id follows the last one's.
       </p>
       <button className="primary" disabled={busy || !o || o.ownerRule === null} onClick={() => void session.addRule()} data-testid="oz-add-rules">
-        {first ? "Review: add the rules (1 of 2)" : "Review: add the second rule (2 of 2)"}
+        {stale.length > 0 ? `Review: remove old rule ${stale[0].id}` : first ? "Review: add the rules (1 of 2)" : "Review: add the second rule (2 of 2)"}
       </button>
     </Panel>
   );

@@ -5,7 +5,8 @@
 //
 // Drives it the way a visitor would, reading back every transaction before signing it:
 //   "I use an OpenZeppelin smart account" -> test key -> a smart account it does not own is
-//   refused -> deploy the OZ account -> friendbot funds it -> add Parachute's two policy rules
+//   refused -> deploy the OZ account -> friendbot funds it -> a rule for the replaced policy is
+//   planted from node and the page removes it first -> add Parachute's two policy rules
 //   (two transactions, the second read back once the first lands) -> supply + borrow (through the
 //   wallet's rule) -> set protection -> pause through the policy -> crash drill (the rescue must be
 //   refused with PolicyError::Paused 722) -> resume -> crash drill (a rescue must land, approved by
@@ -39,6 +40,30 @@ const FOREIGN_OZ = "CB4RKVXOKDJWTNVOR2SYCP24X7NNSBLQHJ4T5FM33VYX6SUWTYQ5VG6J";
 const deployment = JSON.parse(readFileSync(join(ROOT, "deployments", "testnet.json"), "utf8"));
 const POLICY = deployment.contracts.oz_policy;
 if (!POLICY) throw new Error("deployments/testnet.json has no contracts.oz_policy (npm run deploy:oz-policy)");
+/** The demo guard pair's policy before the redeploy in c3b1ea9: accounts made on it carry its rules, which the page must remove. */
+const OLD_POLICY = "CCGHG5XBXUMRRSNSC3R5B3HHQBVL4LPU2CWRLSYP4IJZH23FVZIBZQ5S";
+const core = await import("../../packages/core/src/index.ts");
+const { Keypair, Networks } = await import("@stellar/stellar-sdk");
+
+/**
+ * Adds a "parachute pool" rule that names the replaced policy to the test key's
+ * account, from node, as an account made before the redeploy would have it.
+ * Returns false when the old policy is gone from the chain (then the step is skipped).
+ */
+async function plantStaleRule(secret) {
+  const st = core.mergeDeployment(deployment);
+  const chain = core.makeChain({ rpcUrl: "https://soroban-testnet.stellar.org", passphrase: Networks.TESTNET, explorer: "https://stellar.expert/explorer/testnet", print: () => undefined, log: () => undefined });
+  if (!(await core.contractExists(chain, OLD_POLICY))) return false;
+  const kp = Keypair.fromSecret(secret);
+  // The page deploys a fresh key's first account at slot 0.
+  const account = core.ozAccountId(chain, kp.publicKey(), 0);
+  const old = { ...core.ozPolicy(st), policy: OLD_POLICY };
+  const plan = core.ozRulePlan(st, old, kp.publicKey(), account, 0, "pool", 1, 2, chain.passphrase);
+  const tx = await core.prepareOp(chain, kp.publicKey(), plan.build.op, plan.title, core.planOpts(plan.build));
+  tx.sign(kp);
+  const sent = await core.sendAndPoll(chain, tx, plan.title);
+  return core.txLink(chain, sent.hash);
+}
 
 const server = process.env.E2E_URL ? null : await preview({ root: WEB, preview: { port: PORT, strictPort: true } });
 const base = (process.env.E2E_URL ?? server.resolvedUrls.local[0]).replace(/\/$/, "");
@@ -167,8 +192,30 @@ try {
   await signed("deploy OZ account", "oz-deploy", ["deploy an OpenZeppelin smart account", "Default rule signed by Delegated(your test key", "no policies"]);
   await until("friendbot funds the account, rules step", () => document.body.dataset.stage === "rules");
 
-  // ---------- Parachute's two rules: the second is read back once the first lands ----------
+  // ---------- a rule left from the replaced policy is removed first ----------
+  const secret = await page.evaluate(() => localStorage.getItem("parachute.protect.testkey"));
+  if (!secret) throw new Error("stale rule: no test key in the page's storage");
+  const planted = await plantStaleRule(secret);
+  if (planted) {
+    report.steps.push({ step: "plant a rule for the replaced policy (node)", tx: planted });
+    console.log(`[${secs()}] plant a rule for the replaced policy (node): ${planted}`);
+    await page.reload({ waitUntil: "networkidle0" });
+    if (await page.$('[data-testid="use-test-key"]')) {
+      await page.click('[data-testid="kind-oz"]');
+      await page.click('[data-testid="use-test-key"]');
+    }
+    await until("rules step with the old rule", () => document.body.dataset.stage === "rules" && document.querySelectorAll('[data-testid="oz-rule-stale"]').length === 1);
+    await checkWidth("old rule listed");
+    const s1 = Date.now();
+    await page.click('[data-testid="oz-add-rules"]');
+    await signOpen("remove the old rule", ["remove_context_rule(rule 1)", "__check_auth", "under rule 0"], s1);
+  } else {
+    console.log(`[${secs()}] the replaced policy ${OLD_POLICY} is gone from testnet: old-rule step skipped`);
+  }
+
+  // ---------- Parachute's two rules: each is read back once the one before it lands ----------
   const s0 = Date.now();
+  if (!planted) await page.click('[data-testid="oz-add-rules"]');
   await page.click('[data-testid="oz-add-rules"]');
   await signOpen("add rule 1 of 2 (pool)", ['add_context_rule "parachute pool": calls to Blend pool, no signers, checked by Parachute policy', "__check_auth", "under rule 0", "covered by this transaction's signature"], s0);
   await signOpen("add rule 2 of 2 (PUSD)", ['add_context_rule "parachute debt": calls to PUSD token, no signers, checked by Parachute policy', "(2 of 2)"]);

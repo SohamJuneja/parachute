@@ -76,14 +76,8 @@ export function ozNamer(st: Deployment, oz: OzPolicy, account?: string): ErrorNa
 
 // ---------- accounts ----------
 
-export type OzRule = { id: number; context_type: [string, string?]; policies: string[]; signers: unknown[] };
+export type OzRule = { id: number; name?: string; context_type: [string, string?]; policies: string[]; signers: unknown[] };
 
-/**
- * The account's Parachute rules: the policy's rules(account) view, or, for a
- * policy without it (the spike's), the account's own rules read one by one:
- * a CallContract rule for the pool and one for the debt asset, each with no
- * signers and this policy. Undefined until both are there.
- */
 /**
  * Every context rule of an OZ account. Rule ids are never reused and removed
  * rules leave gaps (storage.rs NextId, Count), so read ids up from 0 until
@@ -130,6 +124,12 @@ export type OzStatus = {
   debtRule: number | null;
   /** the owner paused rescues in the policy */
   policyPaused: boolean;
+  /**
+   * Parachute rules left from a policy that was replaced: named like ours,
+   * CallContract(pool or debt asset), no signers, a policy that is not the
+   * current one. Removed before the new rules are added.
+   */
+  staleRules: { id: number; policies: string[] }[];
 };
 
 export async function readOzStatus(c: Chain, st: Deployment, oz: OzPolicy, source: string, account: string, owner: string): Promise<OzStatus> {
@@ -141,7 +141,12 @@ export async function readOzStatus(c: Chain, st: Deployment, oz: OzPolicy, sourc
     all.find((r) => r.context_type[0] === "CallContract" && r.context_type[1] === target && r.signers.length === 0 && r.policies.includes(oz.policy))?.id ?? null;
   const poolRule = ruleFor(st.contracts.pool!);
   const debtRule = ruleFor(st.assets.pusd!.sac);
-  return { ownerRule, rules: poolRule !== null && debtRule !== null ? { pool: poolRule, debt: debtRule } : undefined, poolRule, debtRule, policyPaused };
+  const names: string[] = Object.values(OZ_RULE_NAMES);
+  const targets = [st.contracts.pool!, st.assets.pusd!.sac];
+  const staleRules = all
+    .filter((r) => names.includes(r.name ?? "") && r.context_type[0] === "CallContract" && targets.includes(r.context_type[1] ?? "") && r.signers.length === 0 && r.policies.length > 0 && !r.policies.includes(oz.policy))
+    .map((r) => ({ id: r.id, policies: r.policies }));
+  return { ownerRule, rules: poolRule !== null && debtRule !== null ? { pool: poolRule, debt: debtRule } : undefined, poolRule, debtRule, policyPaused, staleRules };
 }
 
 /** A rule's signer as read back (["Delegated", "G..."]) to the XDR of the same ScVal. */
@@ -245,6 +250,19 @@ export function ozRulePlan(st: Deployment, oz: OzPolicy, owner: string, account:
       ]),
       custom: ozOwnerSigner(account, owner, ownerRule, passphrase),
     },
+  };
+}
+
+/** Remove a Parachute rule left from a replaced policy: account.remove_context_rule(id), which uninstalls that policy from the rule. */
+export function ozRemoveRulePlan(owner: string, account: string, ownerRule: number, ruleId: number, oldPolicies: string[], passphrase: string): Plan {
+  return {
+    id: "oz-rule-remove",
+    title: `Remove an old Parachute rule (rule ${ruleId})`,
+    summary: [
+      `Rule ${ruleId} points at a Parachute policy that has been replaced (${oldPolicies.map(short).join(", ")}). Removing it takes that policy off your account; the new rules are added next.`,
+      "A pause you set in the new policy stays set when its rules are removed and added again: only resume lifts it.",
+    ],
+    build: { kind: "soroban", op: call(account, "remove_context_rule", [sv.u32(ruleId)]), custom: ozOwnerSigner(account, owner, ownerRule, passphrase) },
   };
 }
 

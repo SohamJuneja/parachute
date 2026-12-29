@@ -38,7 +38,7 @@ Everything runs on Stellar testnet unless it says otherwise. Times were measured
 | `npm run setup:testnet -- --fresh` | Deploys the whole stack yourself and rewrites `deployments/testnet.json` | about 7 min on a fresh clone, about 4 of them on-chain |
 | `npm run web:dev` | The web app locally | runs until stopped |
 | `npm run web:e2e:mobile` | Checks the demo page and /protect at 390 px for anything that overflows (after `npm run web:build`) | 20 s |
-| `npm run web:e2e:oz` | /protect's OpenZeppelin path in a browser with a test key: deploy the account, the two policy rules, a loan, register, pause (a drill must fail with `Paused`), resume and a rescue (after `npm run web:build`; `E2E_WIDTH=390` for mobile) | 228 to 423 s, depending on how long other runs hold the demo oracle |
+| `npm run web:e2e:oz` | /protect's OpenZeppelin path in a browser with a test key: deploy the account, a rule for the replaced policy planted from node and removed by the page, the two policy rules, a loan, register, pause (a drill must fail with `Paused`), resume and a rescue (after `npm run web:build`; `E2E_WIDTH=390` for mobile) | 237 to 423 s, depending on how long other runs hold the demo oracle |
 | `npm run web:gif` | Records `docs/demo.gif` from a live run (needs ffmpeg) | not timed here |
 | `npm run mainnet:rescue -- --dry-run` | Mainnet, simulated only: one rescue on Blend's "Fixed v2.1" pool; nothing is sent ([scripts/mainnet/](scripts/mainnet/README.md)) | not timed here |
 
