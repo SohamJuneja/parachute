@@ -36,6 +36,10 @@ The guard, rescue delegate and account wasm have not changed since round 1 (`303
 - For rescues the keeper submitted, its stats use what Blend repaid (`RescueReport.repaid`); a rescue known only from its event shows the amount sent.
 - **Old deployments expire and are not watched.** Only the contracts in [deployments/testnet.json](deployments/testnet.json) are watched and kept alive. Earlier testnet deployments are not: the guard and delegate replaced on 2026-12-24 (`CAXVJ5UR...`, `CCUGRKXO...`) live until about 30 December 2026 and the run before them (`CCZCQITG...`) until about 29 December, after which they are archived. Accounts registered with those guards get no rescues from the public keepers.
 
+### What a stranger can cost a public keeper
+
+Anyone can register a loan on the guard and point it at the public keepers, so we limit what a stranger can cost them. Rent for registered accounts is capped at 5 XLM per keeper per day (TTL_RENT_BUDGET_XLM). The keeper only starts paying rent for an OpenZeppelin smart account once its owner has extended the Parachute rule entries past 30 days. Those rules must be exactly ours: no signers, and no policy but the Parachute policy. A stranger can make a keeper do bounded free work: at most 8 policy reads per pool each run, inside a fixed request budget per run, and those reads happen after that run's rescues. A stranger can also cost a keeper the network fee of a rescue that passes simulation and then fails on chain, which needs a real loan under its trigger. After each such failure that account waits 1 hour, doubling up to a day. A stranger cannot use a keeper to move a borrower's funds, raise a fee above the guard's curve, delay a due rescue with accounts that carry no rules, or get a rescue sent to an account that has gained a signer, a second policy or different code, because the keeper reads all of that again before every rescue.
+
 ## The demo oracle (testnet only)
 
 None of this applies to a pool with a real oracle. Parachute's own contracts have no lock and read whatever oracle the pool uses.
