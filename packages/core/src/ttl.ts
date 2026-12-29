@@ -31,7 +31,7 @@
 //   (lib/axios/cjs/rpc/api.js:38-45), so a restore response also passes
 //   isSimulationSuccess: check isSimulationRestore first.
 
-import { Account, Address, BASE_FEE, type Keypair, Operation, rpc, SorobanDataBuilder, type Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { Account, Address, BASE_FEE, type Keypair, Operation, rpc, scValToNative, SorobanDataBuilder, type Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
 import { type Chain, fmt7, NeedsRestore, parse7, sendAndPoll, SimFailed, withFeeMargin } from "./chain.ts";
 
@@ -124,7 +124,84 @@ export type Dependencies = {
    * this check a keeper would pay rent for strangers' instances and code.
    */
   accountWasm: string;
+  /** OpenZeppelin smart-account wasm hashes the keepers accept (deployments/testnet.json wasm.oz_account) */
+  ozWasm?: string[];
+  /**
+   * The OZ accounts discovery accepted (the Parachute policy reported their
+   * rules, keeper-run.ts ourRegistrations), with that policy and the rule ids.
+   * An account running an OZ wasm that is not in this list is left out, like a
+   * stranger's contract.
+   */
+  ozAccounts?: { account: string; policy: string; rules: { pool: number; debt: number } }[];
 };
+
+/**
+ * A persistent entry of an OZ smart account: SmartAccountStorageKey::<variant>(id),
+ * a #[contracttype] enum, so the key is vec [symbol variant, u32 id]
+ * (OZ v0.8.0 packages/accounts/src/smart_account/storage.rs).
+ */
+export const ozAccountKey = (account: string, variant: "ContextRuleData" | "SignerData" | "PolicyData", id: number): xdr.LedgerKey =>
+  xdr.LedgerKey.contractData(
+    new xdr.LedgerKeyContractData({
+      contract: new Address(account).toScAddress(),
+      key: xdr.ScVal.scvVec([xdr.ScVal.scvSymbol(variant), xdr.ScVal.scvU32(id)]),
+      durability: xdr.ContractDataDurability.persistent,
+    }),
+  );
+
+/** signer_ids and policy_ids of a ContextRuleEntry ledger entry's value (storage.rs ContextRuleEntry); undefined when it is not one. */
+export function ruleEntryIds(val: unknown): { signers: number[]; policies: number[] } | undefined {
+  const v = (val as { contractData?: { val: xdr.ScVal } } | undefined)?.contractData?.val;
+  if (!v) return undefined;
+  try {
+    const o = scValToNative(v) as { signer_ids?: unknown; policy_ids?: unknown };
+    const ids = (x: unknown) => (Array.isArray(x) ? x.map(Number).filter((n) => Number.isInteger(n) && n >= 0) : undefined);
+    const signers = ids(o?.signer_ids);
+    const policies = ids(o?.policy_ids);
+    return signers && policies ? { signers, policies } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What an OZ account's rescue reads of its own storage that nobody else keeps
+ * alive: the two rules' ContextRuleData, and the SignerData and PolicyData
+ * each rule refers to (do_check_auth reads them through get_context_rule,
+ * storage.rs:229-244 and 1571-1600). OZ extends them only when they are read,
+ * to 30 days (get_persistent_entry, storage.rs:1604-1615;
+ * SMART_ACCOUNT_EXTEND_AMOUNT, mod.rs:570), so an account untouched for a
+ * month would have its rescue wait on a restore. The account's instance and
+ * code and the policy's Key::Account entry are listed by the caller. A rule
+ * entry the RPC does not return (archived past the RPC, or removed) is still
+ * listed, so it shows as missing.
+ */
+export async function ozAccountEntries(c: Chain, oz: NonNullable<Dependencies["ozAccounts"]>): Promise<TtlEntry[]> {
+  const rules = oz.flatMap(({ account, rules: r }) =>
+    [...new Set([r.pool, r.debt])].map((id) => ({ account, id, key: ozAccountKey(account, "ContextRuleData", id) })),
+  );
+  const vals = new Map<string, unknown>();
+  for (let i = 0; i < rules.length; i += 200) {
+    const r = await c.server.getLedgerEntries(...rules.slice(i, i + 200).map((x) => x.key));
+    for (const e of r.entries) vals.set(keyId(e.key), e.val);
+  }
+  const out: TtlEntry[] = [];
+  const seen = new Set<string>();
+  const push = (label: string, key: xdr.LedgerKey) => {
+    const id = keyId(key);
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({ label, key, group: "watched" });
+  };
+  for (const r of rules) {
+    const who = r.account.slice(0, 8);
+    push(`OZ account ${who} rule ${r.id}`, r.key);
+    const ids = ruleEntryIds(vals.get(keyId(r.key)));
+    for (const id of ids?.signers ?? []) push(`OZ account ${who} signer ${id}`, ozAccountKey(r.account, "SignerData", id));
+    for (const id of ids?.policies ?? []) push(`OZ account ${who} policy ${id}`, ozAccountKey(r.account, "PolicyData", id));
+  }
+  return out;
+}
 
 /** The Wasm hash (hex) a contract instance entry runs, null for a built-in executable such as a SAC, undefined when the entry is not an instance. */
 export function executableWasmHash(val: unknown): string | null | undefined {
@@ -160,8 +237,12 @@ export type DependencyOptions = {
  *   1. "infra": each contract's instance, the code entry of each Wasm
  *      executable among them (read from the instances, so a new upload is
  *      followed) and our account code (accountWasm);
- *   2. "watched": each registered account whose instance runs accountWasm,
- *      its instance and its Key::Account entry with the guard.
+ *   2. "watched": each registered account whose instance runs accountWasm, or
+ *      an OZ wasm (ozWasm) when discovery accepted it (ozAccounts), its
+ *      instance and its Key::Account entry with the guard; the code of each
+ *      OZ wasm an accepted account runs goes with the infra, and an accepted
+ *      OZ account also has its Key::Account entry with the policy and its own
+ *      rule entries watched (ozAccountEntries).
  * A registered account running any other executable, or whose instance the
  * RPC does not return (so it cannot be checked), is left out and logged once.
  */
@@ -185,18 +266,30 @@ export async function dependencyEntries(c: Chain, d: Dependencies, o: Dependency
     if (hash) use(hash, label);
   }
   use(d.accountWasm, "account");
+  const ozWasm = new Set(d.ozWasm ?? []);
+  const ozAccepted = new Set((d.ozAccounts ?? []).map((x) => x.account));
+  for (const a of accounts) {
+    const hash = wasm.get(a);
+    if (hash && ozWasm.has(hash) && ozAccepted.has(a)) use(hash, "OpenZeppelin account");
+  }
   for (const [hash, users] of codeUsers) out.push({ label: `code ${hash.slice(0, 8)} (${users.join(", ")})`, key: codeKey(hash), group: "infra" });
 
   const ours = new Set<string>();
   for (const a of accounts) {
     const hash = wasm.get(a);
-    if (hash === d.accountWasm) {
+    const oz = !!hash && ozWasm.has(hash);
+    if (hash === d.accountWasm || (oz && ozAccepted.has(a))) {
       ours.add(a);
       continue;
     }
     if (logged.has(a)) continue;
     logged.add(a);
-    const why = hash === undefined ? "its instance was not found, so its code cannot be checked" : `it runs ${hash ? `wasm ${hash.slice(0, 8)}` : "a built-in executable"}, not our account wasm ${d.accountWasm.slice(0, 8)}`;
+    const why =
+      hash === undefined
+        ? "its instance was not found, so its code cannot be checked"
+        : oz
+          ? `it runs the OpenZeppelin smart-account wasm ${hash.slice(0, 8)}, but discovery has not seen the Parachute policy's rules for it`
+          : `it runs ${hash ? `wasm ${hash.slice(0, 8)}` : "a built-in executable"}, not our account wasm ${d.accountWasm.slice(0, 8)}`;
     log(`ttl: ignoring registered account ${a}: ${why}`);
   }
   const instanceDone = new Set<string>();
@@ -208,6 +301,12 @@ export async function dependencyEntries(c: Chain, d: Dependencies, o: Dependency
     }
     out.push({ label: `registration ${r.account.slice(0, 8)} @ guard ${r.guard.slice(0, 8)}`, key: registrationKey(r.guard, r.account), group: "watched" });
   }
+  const oz = (d.ozAccounts ?? []).filter((x) => ours.has(x.account));
+  for (const x of oz) {
+    // The policy's per-account state is Key::Account(account) too (contracts/oz/policy, save), the guard's key shape.
+    out.push({ label: `policy state ${x.account.slice(0, 8)} @ policy ${x.policy.slice(0, 8)}`, key: registrationKey(x.policy, x.account), group: "watched" });
+  }
+  out.push(...(await ozAccountEntries(c, oz)));
   return out;
 }
 

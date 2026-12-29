@@ -19,6 +19,7 @@
 import { Address, authorizeEntry, xdr } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
 import { authAddress, type Chain, read, sv } from "./chain.ts";
+import type { Deployment } from "./deployment.ts";
 
 export const OZ_RELEASE = "OpenZeppelin/stellar-contracts v0.8.0 (ddc327eb92d63709436da3a8455f641c2d5476c5)";
 /** The names the drill and /protect give the two Parachute rules. The policy and keepers ignore names. */
@@ -135,4 +136,43 @@ export async function ozRules(c: Chain, source: string, policy: string, account:
 /** True while the account's owner has paused rescues on the policy. */
 export function ozPaused(c: Chain, source: string, policy: string, account: string): Promise<boolean> {
   return read<boolean>(c, source, policy, "paused", [sv.addr(account)]);
+}
+
+// ---------- keepers: which accounts, and how to authorize them ----------
+
+/**
+ * The account cannot be rescued by this keeper as it stands: an OZ account
+ * whose policy reports no rules, or an address of an unknown type. The keeper
+ * skips it and logs it once; it does not fail the run.
+ */
+export class NotProtected extends Error {}
+
+/** The two rule ids an OZ account gave the Parachute policy (`rules(account)`). */
+export type OzRules = { pool: number; debt: number };
+
+/**
+ * How a keeper authorizes an account's side of guard.rescue: a Parachute
+ * account through the rescue delegate (the CAP-71 wrap), an OZ account through
+ * the policy's rule ids (ozRescueAuth).
+ */
+export type AccountAuth = { type: "parachute"; delegate: string } | { type: "oz"; policy: string };
+
+/** The OZ smart-account wasm the keepers accept: `wasm.oz_account` (the v0.8.0 multisig example, contracts/oz/account). */
+export function ozWasms(st: Pick<Deployment, "wasm">): Set<string> {
+  return new Set([st.wasm.oz_account].filter((h): h is string => !!h));
+}
+
+/** The guard pair's Parachute policy (`contracts.oz_policy`), when one is deployed. */
+export function policyOf(st: Pick<Deployment, "contracts">): string | undefined {
+  return st.contracts.oz_policy || undefined;
+}
+
+/** What an address's code makes it for a keeper. */
+export type AccountType = "parachute" | "oz" | "unknown";
+
+/** "parachute" for our account wasm, "oz" for a known OZ smart-account wasm, "unknown" for anything else (null: a built-in executable). */
+export function accountType(hash: string | null | undefined, accountWasm: string, oz: ReadonlySet<string>): AccountType {
+  if (hash && hash === accountWasm) return "parachute";
+  if (hash && oz.has(hash)) return "oz";
+  return "unknown";
 }

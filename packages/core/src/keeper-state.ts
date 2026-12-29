@@ -88,6 +88,14 @@ export type State = {
   rescues: Record<string, RescueRec>;
   /** address -> the Wasm hash its instance runs (null: a built-in executable), read once for each registered address (keeper-run.ts ourRegistrations) */
   wasm?: Record<string, string | null>;
+  /** OpenZeppelin smart account -> the two rule ids the Parachute policy reported when the keeper accepted it (keeper-run.ts ourRegistrations, oz.ts) */
+  ozRules?: Record<string, { pool: number; debt: number }>;
+  /** OZ account that runs a known wasm but was not accepted (no policy rules) -> ms of its last policy read; read again after OZ_RECHECK_MS */
+  ozChecked?: Record<string, number>;
+  /** set once reviveOzCandidates (keeper-run.ts) has run on this state */
+  ozRevived?: boolean;
+  /** account -> the skip reason last logged for it (logOnce): an account that cannot be rescued is logged once per reason, not every run */
+  skipLogged?: Record<string, string>;
   /** account -> ms when the keeper first deferred it to the demo oracle's lock holder */
   deferred?: Record<string, number>;
   /** paused account -> ms when the keeper last logged its "owner paused" skip (pausedSkipDue) */
@@ -328,4 +336,14 @@ export function pausedSkipClear(s: Pick<State, "pausedLogged">, account: string)
 
 export function pushRecent<T>(list: T[], item: T): T[] {
   return [...list, item].slice(-RECENT);
+}
+
+/** How often an OZ account that runs a known wasm but has no Parachute policy rules is read again: a day. */
+export const OZ_RECHECK_MS = 24 * 60 * 60 * 1000;
+
+/** True the first time `reason` is given for `account` (and after a different one): log it then, not on every run. */
+export function logOnce(s: Pick<State, "skipLogged">, account: string, reason: string): boolean {
+  if (s.skipLogged?.[account] === reason) return false;
+  s.skipLogged = { ...s.skipLogged, [account]: reason };
+  return true;
 }

@@ -43,6 +43,7 @@ import type { Deployment } from "./deployment.ts";
 import { ErrorNamer, hostMessages, type NamedError } from "./errors.ts";
 import type { Quote } from "./rescuer.ts";
 import { allRescues } from "./protect.ts";
+import { instanceWasm } from "./ttl.ts";
 
 /** deployments/break-targets.json */
 export type BreakTargets = {
@@ -713,13 +714,18 @@ export class Breaker {
   }
 
   /**
-   * The rescue to replay: the newest one the RPC still has whose account is
-   * not paused, else the one kept in break-targets.json.
+   * The rescue to replay: the newest one the RPC still has whose account runs
+   * our account wasm (an OpenZeppelin smart account on the same guard has no
+   * rescue delegate to refuse it) and is not paused, else the one kept in
+   * break-targets.json.
    */
   async replayTarget(): Promise<{ account: string; hash: string; ledger: number; sent: bigint; from: "events" | "stored" }> {
     try {
       const { lines } = await allRescues(this.c, this.st, 0);
-      for (const l of lines.slice(0, 5)) {
+      const newest = lines.slice(0, 10);
+      const code = await instanceWasm(this.c, [...new Set(newest.map((l) => l.account))]);
+      for (const l of newest) {
+        if (code.get(l.account) !== this.st.wasm.account) continue;
         const paused = await view<boolean>(this.c, l.account, "paused", []).catch(() => false);
         if (!paused) return { account: l.account, hash: l.hash, ledger: l.ledger, sent: l.sent, from: "events" };
       }

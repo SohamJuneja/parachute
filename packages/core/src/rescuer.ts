@@ -9,7 +9,9 @@
 // (contracts/guard/src/lib.rs, rescue; a smaller partial is RescueTooSmall 317).
 //   a) simulate in a recording auth mode with the keeper as source
 //   b) wrap the account's recorded entries with buildWithDelegatesEntry
-//      (rescue_delegate attached, Void signatures, validUntil = latest + 60)
+//      (rescue_delegate attached, Void signatures, validUntil = latest + 60);
+//      for an OpenZeppelin smart account protected by the Parachute policy,
+//      sign them instead with the policy's two rule ids and no signers (oz.ts)
 //   c) re-simulate in enforce mode, assemble, sign as the keeper, submit, poll
 // Before c)'s submit the keeper checks the economics (economics.ts): when the
 // PUSD fee is worth less than 1.5x the simulated network fee in XLM, at the
@@ -40,6 +42,11 @@ import { describeError, ErrorNamer, fmtErrors, hostMessages } from "./errors.ts"
 import { NotWorthIt, rescueWorth, type Worth } from "./economics.ts";
 import { pausedSkipClear, pausedSkipDue } from "./keeper-state.ts";
 import { lastPrice } from "./prices.ts";
+import { type AccountAuth, NotProtected, ozKeeperEntry, ozPaused, ozRescueRuleIds, ozRules, type OzRules } from "./oz.ts";
+
+/** A delegate (a Parachute account, as callers before OZ support pass it) or an AccountAuth. */
+export type AuthArg = string | AccountAuth;
+const asAuth = (a: AuthArg): AccountAuth => (typeof a === "string" ? { type: "parachute", delegate: a } : a);
 
 const VALID_FOR_LEDGERS = 60;
 /**
@@ -63,7 +70,7 @@ export type Quote = {
 };
 export type Report = { hf_before: bigint; hf_after: bigint; repaid: bigint; fee_bps: bigint; fee: bigint };
 
-export type Watched = { name: string; account: string; delegate: string | null };
+export type Watched = { name: string; account: string; delegate: string | null; auth?: AccountAuth };
 
 /**
  * The enforce-mode simulation of a rescue, assembled for sending. The guard's
@@ -156,16 +163,29 @@ export class Keeper {
   }
 
   /**
-   * True when the owner paused rescues (contracts/account `paused`). The rescue
-   * would be refused with AccountError::Paused (103). Accounts built before
-   * the pause switch have no `paused` function and count as not paused.
+   * True when the owner paused rescues. A Parachute account answers itself
+   * (contracts/account `paused`; the rescue would be refused with
+   * AccountError::Paused, 103); accounts built before the pause switch have no
+   * `paused` function and count as not paused. An OZ account has no pause of its
+   * own: the Parachute policy keeps it (`paused(account)`, oz.ts). A read that
+   * fails counts as not paused: the rescue is then simulated, and a paused
+   * account refuses it there, before anything is sent.
    */
-  async paused(account: string): Promise<boolean> {
+  async paused(account: string, auth?: AuthArg): Promise<boolean> {
+    const a = auth === undefined ? undefined : asAuth(auth);
     try {
+      if (a?.type === "oz") return (await ozPaused(this.chain, this.me, a.policy, account)) === true;
       return await this.read<boolean>(account, "paused", []);
     } catch {
       return false;
     }
+  }
+
+  /** The OZ account's two rule ids from the policy; NotProtected when it reports none. */
+  async ozRules(account: string, policy: string): Promise<OzRules> {
+    const rules = await ozRules(this.chain, this.me, policy, account);
+    if (!rules) throw new NotProtected(`the Parachute policy ${policy.slice(0, 6)} reports no rules for this OpenZeppelin account (removed, or never installed)`);
+    return rules;
   }
 
   /** One pass over `accounts`; returns the rescues that landed. */
@@ -174,7 +194,8 @@ export class Keeper {
     const done: RescueResult[] = [];
     for (const u of accounts) {
       const name = u.name;
-      if (!u.delegate) continue;
+      const auth: AccountAuth | undefined = u.auth ?? (u.delegate ? { type: "parachute", delegate: u.delegate } : undefined);
+      if (!auth) continue;
       const s = await this.status(u.account);
       if (!s) {
         log(`${name}: not registered with the guard, skipped`);
@@ -185,7 +206,7 @@ export class Keeper {
         log(`${name}: HF ${fmt7(hf)} >= trigger ${fmt7(cfg.trigger)}, healthy, nothing to do`);
         continue;
       }
-      if (await this.paused(u.account)) {
+      if (await this.paused(u.account, auth)) {
         if (pausedSkipDue(this.pausedLog, u.account, Date.now())) {
           log(`${name}: HF ${fmt7(hf)} < trigger ${fmt7(cfg.trigger)}, but its owner paused rescues: skipped (logged at most once an hour)`);
         }
@@ -194,9 +215,9 @@ export class Keeper {
       pausedSkipClear(this.pausedLog, u.account);
       log(`${name}: HF ${fmt7(hf)} < trigger ${fmt7(cfg.trigger)}, rescuing`);
       try {
-        done.push(await this.rescue(name, u.account, u.delegate));
+        done.push(await this.rescue(name, u.account, auth));
       } catch (e) {
-        if (e instanceof NotWorthIt) log(`${name}: ${e.message}`);
+        if (e instanceof NotWorthIt || e instanceof NotProtected) log(`${name}: skipped: ${e.message}`);
         else log(`${name}: rescue FAILED: ${describeError(e, this.namer)}`);
       }
     }
@@ -206,10 +227,14 @@ export class Keeper {
   /** Quote, choose the amount, record auth, wrap it for the delegate,
    *  re-simulate in enforce mode, assemble and sign. Nothing is sent but at
    *  most MAX_PREPARE_RESTORES restores; after that it throws NeedsRestore.
-   *  `restores`: restores already sent for this rescue (internal). */
-  async prepare(account: string, delegate: string, restores = 0): Promise<Prepared> {
+   *  `restores`: restores already sent for this rescue (internal).
+   *  `auth`: the account's rescue delegate, or an AccountAuth (oz.ts). */
+  async prepare(account: string, auth: AuthArg, restores = 0): Promise<Prepared> {
     const { log, server, passphrase } = this.chain;
     const guard = this.st.contracts.guard!;
+    const a = asAuth(auth);
+    // An OZ account's rule ids are read fresh: its owner may have removed or replaced the rules since discovery.
+    const rules = a.type === "oz" ? await this.ozRules(account, a.policy) : undefined;
     const q = await this.read<Quote>(guard, "quote", [sv.addr(account)]);
     log(
       `  quote: hf ${fmt7(q.hf)} needed ${fmt7(q.needed_amount)} amount ${fmt7(q.amount)} ` +
@@ -259,11 +284,12 @@ export class Keeper {
         throw new NeedsRestore(`rescue: the simulation still asks for a restore after ${restores} restores; giving up on this run`);
       }
       await restoreFromPreamble(this.chain, this.kp, sim.restorePreamble, `rescue: archived entries (restore ${restores + 1} of at most ${MAX_PREPARE_RESTORES})`);
-      return this.prepare(account, delegate, restores + 1);
+      return this.prepare(account, auth, restores + 1);
     }
     if (!rpc.Api.isSimulationSuccess(sim) || !sim.result) throw new Error(`${mode} simulation: no result`);
 
-    // b) wrap the account's entries with the rescue delegate attached.
+    // b) wrap the account's entries with the rescue delegate attached, or sign
+    // an OZ account's with the policy's rule ids.
     const entries = sim.result.auth;
     const validUntil = sim.latestLedger + VALID_FOR_LEDGERS;
     const isAccount = (e: xdr.SorobanAuthorizationEntry) =>
@@ -276,14 +302,18 @@ export class Keeper {
     if (other.length) throw new Error(`unexpected auth entries for other addresses: ${other.length}`);
     const expected = fee > 0n ? 2 : 1;
     if (mine.length !== expected) throw new Error(`expected ${expected} account entries, got ${mine.length}`);
-    const wrapped = mine.map((entry) =>
-      buildWithDelegatesEntry({ entry, validUntilLedgerSeq: validUntil, delegates: [{ address: delegate }] }),
+    const wrapped = await Promise.all(
+      mine.map((entry) =>
+        a.type === "parachute"
+          ? buildWithDelegatesEntry({ entry, validUntilLedgerSeq: validUntil, delegates: [{ address: a.delegate }] })
+          : ozKeeperEntry(entry, ozRescueRuleIds(entry, rules!, this.st.contracts.pool!), validUntil, passphrase),
+      ),
     );
-    const auth = entries.map((e) => (isAccount(e) ? wrapped[mine.indexOf(e)]! : e));
+    const signedAuth = entries.map((e) => (isAccount(e) ? wrapped[mine.indexOf(e)]! : e));
 
     // c) enforce-mode simulation with the delegated entries, then assemble and sign.
     const func = (tx.operations[0] as unknown as { func: xdr.HostFunction }).func;
-    const tx2 = build(Operation.invokeHostFunction({ func, auth }));
+    const tx2 = build(Operation.invokeHostFunction({ func, auth: signedAuth }));
     const sim2 = await server.simulateTransaction(tx2, undefined, "enforce");
     if (rpc.Api.isSimulationError(sim2)) throw this.simFailure("enforce simulation", sim2);
     if (rpc.Api.isSimulationRestore(sim2)) throw new NeedsRestore("enforce simulation: needs a restore of archived entries");
@@ -314,12 +344,12 @@ export class Keeper {
 
   /** Quote, build the delegated-auth rescue, check it pays, submit. Throws
    *  NotWorthIt when it does not pay, otherwise with named errors. */
-  async rescue(name: string, account: string, delegate: string): Promise<RescueResult> {
+  async rescue(name: string, account: string, auth: AuthArg): Promise<RescueResult> {
     const { print } = this.chain;
     const guard = this.st.contracts.guard!;
     const keeperBefore = await this.pusdBalance(this.me);
     const xlmBefore = await this.read<bigint>(this.st.assets.xlm!.sac, "balance", [sv.addr(this.me)]);
-    const prepared = await this.prepare(account, delegate);
+    const prepared = await this.prepare(account, auth);
     const est = Keeper.estimatedNetworkFee(prepared);
     const w = await this.worth(prepared.fee, est);
     const econ = `fee ${fmt7(prepared.fee)} PUSD ($${fmt7(w.feeUsd)}) vs 1.5 x network fee ${fmt7(est)} XLM ($${fmt7(w.costUsd)} each)`;
