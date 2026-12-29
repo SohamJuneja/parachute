@@ -1,0 +1,157 @@
+{
+ "ozRelease": "OpenZeppelin/stellar-contracts v0.8.0 (ddc327eb)",
+ "runId": "0f91963e89ae",
+ "txs": {
+  "add_context_rule parachute pool (rule 1)": "f0792426cda61124efa2988cf600724da2d837b1d5dc11f24c3f1cc71ca45148",
+  "add_context_rule parachute pusd (rule 2)": "53af5d15f05a4d96e9dc5c35ea7459165a9eb434226c94d7c1576644cc14c1a4",
+  "open loan (owner rule)": "74451ceb893830fc43137e52f689c359e487a41f503aeed824918bba7c3f64ea",
+  "guard.register (owner rule)": "c86f47b1728b84029773b5908e5267b04cb09f8e64d3ccdfcedbe0a5d6635eef",
+  "keeper trustline": "430d26fec860ca39a9329203b1b26f2d015a607c2a5b0d9bea96ac529442109d",
+  "rescue": "b477063dd879d72cb375b81fef04a00ebdb47285e5384bb1ab1ca6f211b63baf",
+  "borrow back under the trigger": "0f1a6f4b5f5a61ed7c7035802c7912a3b0935675777df98129006c8fe03bd4f9"
+ },
+ "owner": "GBOO5INORJ5JRYP2ZH525RWBKUI6T2OGX6H3XYT2DRWNQFZPWU2TJX4C",
+ "keeper": "GAI6FZKLOPJQHGSHUPX3KUCJPXG5OP3VWZUNVTKCH3N33EFJODDBN27K",
+ "wasm": {
+  "oz_account": "223a4d56afb6c75f251e559d973e6f0b7893b300d3a67337714c4ee06cf71c2c",
+  "parachute_policy": "308814ace44f1e22f2a3011fa88e79d8003262b2af03ad9d0c0e0eecb4eff634",
+  "guard": "3036a3485566776b0be5be43d7382e5901f44a01ff52abcb67c36daca0f364cd",
+  "rescue_delegate": "066e34ce67a71b96bc4451970f9835801f3c2ab676bf6026a4525889d36d038d"
+ },
+ "contracts": {
+  "guard": "CDIP74Q3ZAW6FZT2VJD7KITTRI6BIQ6NMUKEW2Z7TYMY5BVXNUAQZAZS",
+  "rescue_delegate": "CBHYQW4IEZ7OH7JOFHOJCAITUEZ4EIWIKM3JIIMLQNMK7YBAUGCACK7U",
+  "parachute_policy": "CAP6ZZLOBMOQOZMSW74MLZBIBM7FAJLDQ2U62SPHCWA4VYUTT37RKCVN",
+  "oz_account": "CB4RKVXOKDJWTNVOR2SYCP24X7NNSBLQHJ4T5FM33VYX6SUWTYQ5VG6J",
+  "pool": "CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA",
+  "pusd": "CBSUMJA6U3ERE3RB5LVG56ZHBAMZKP6AZD6CFVDN5DEAND65YCNIVEI2"
+ },
+ "ruleIds": {
+  "pool": 1,
+  "pusd": 2
+ },
+ "refusals": [
+  "a. repay through the Parachute rule, no arm: refused Error(Auth, InvalidAction) [\"failing with contract error\",702]",
+  "b. PUSD to the attacker through the Parachute rule, no arm: refused Error(Contract, 13) ",
+  "c. PUSD to the attacker through the owner rule, no signature: refused Error(Contract, 13) ",
+  "d. guard.rescue with the rescue delegate attached (the keepers' path for Parachute accounts): refused Error(Contract, 13) "
+ ],
+ "rescueAuth": [
+  {
+   "credentials": "sorobanCredentialsAddressV2",
+   "address": "CB4RKVXOKDJWTNVOR2SYCP24X7NNSBLQHJ4T5FM33VYX6SUWTYQ5VG6J",
+   "contexts": [
+    "CBPOY6LCH7UZSBBD7GFCDY2TZ2BI2GQ6AG6UO6YO32JVNIQNWGYMKHJA",
+    "CBSUMJA6U3ERE3RB5LVG56ZHBAMZKP6AZD6CFVDN5DEAND65YCNIVEI2"
+   ],
+   "signature": "{\"context_rule_ids\":[1,2],\"signers\":{}}"
+  },
+  {
+   "credentials": "sorobanCredentialsAddressV2",
+   "address": "CB4RKVXOKDJWTNVOR2SYCP24X7NNSBLQHJ4T5FM33VYX6SUWTYQ5VG6J",
+   "contexts": [
+    "CBSUMJA6U3ERE3RB5LVG56ZHBAMZKP6AZD6CFVDN5DEAND65YCNIVEI2"
+   ],
+   "signature": "{\"context_rule_ids\":[2],\"signers\":{}}"
+  }
+ ],
+ "result": {
+  "before": {
+   "hf": "10301204",
+   "reserve": "4150000000"
+  },
+  "report": {
+   "fee": "3659868",
+   "fee_bps": "94",
+   "hf_after": "11499999",
+   "hf_before": "10301204",
+   "repaid": "432608712"
+  },
+  "after": {
+   "hf": "11499999",
+   "reserve": "3713731420"
+  },
+  "policyUse": {
+   "fee_used": true,
+   "ledger": 6504929,
+   "pull_pending": "0",
+   "repay_used": true
+  },
+  "delegateArm": {
+   "amount": "432608712",
+   "fee": "3659868",
+   "fee_used": false,
+   "keeper": "GAI6FZKLOPJQHGSHUPX3KUCJPXG5OP3VWZUNVTKCH3N33EFJODDBN27K",
+   "ledger": 6504929,
+   "repay_used": false
+  }
+ },
+ "resources": {
+  "ozRescue": {
+   "ledger": 6504929,
+   "instructions": 20520256,
+   "diskReadBytes": 116,
+   "writeBytes": 2484,
+   "readOnly": 24,
+   "readWrite": 10,
+   "resourceFee": "624228"
+  },
+  "ozRescueSimulated": {
+   "instructions": 20520256,
+   "diskReadBytes": 116,
+   "writeBytes": 2484,
+   "readOnly": 24,
+   "readWrite": 10,
+   "resourceFee": "624228"
+  },
+  "parachuteRescue4674a120": {
+   "ledger": 6493891,
+   "instructions": 16863237,
+   "diskReadBytes": 116,
+   "writeBytes": 2236,
+   "readOnly": 17,
+   "readWrite": 9,
+   "resourceFee": "49312"
+  },
+  "limits": {
+   "instructions": "400000000",
+   "diskReadBytes": 200000,
+   "writeBytes": 132096,
+   "writeEntries": 200,
+   "footprintEntries": 400
+  }
+ },
+ "replays": [
+  "e. the same repay again, later ledger: refused Error(Auth, InvalidAction) {\"amount\":\"432608712\",\"fee\":\"3659868\",\"fee_used\":false,\"keeper\":\"GAI6FZKLOPJQHGSHUPX3KUCJPXG5OP3VWZUNVTKCH3N33EFJODDBN27K\",\"ledger\":6504929,\"repay_used\":false}",
+  "f. the fee transfer again, later ledger: refused Error(Auth, InvalidAction) {\"amount\":\"432608712\",\"fee\":\"3659868\",\"fee_used\":false,\"keeper\":\"GAI6FZKLOPJQHGSHUPX3KUCJPXG5OP3VWZUNVTKCH3N33EFJODDBN27K\",\"ledger\":6504929,\"repay_used\":false}"
+ ],
+ "followUp": {
+  "hf": "10282890",
+  "quote": {
+   "amount": "440000027",
+   "fee_bps": "101",
+   "hf": "10282890",
+   "hf_after": "11500000",
+   "max_fee": "4444000",
+   "needed_amount": "440000027",
+   "suggested_fee": "3999600"
+  },
+  "probes": [
+   "b. PUSD out to another contract through the Parachute rule, no arm: refused Error(Auth, InvalidAction) [\"failing with contract error\",703] [\"failed account authentication with error\",\"CB4RKVXOKDJWTNVOR2SYCP24X7NNSBLQHJ4T5FM33VYX6SUWTYQ5VG6J\",{\"type\":\"contract\",\"code\":703}]",
+   "b2. PUSD to the keeper through the Parachute rule, outside a rescue: refused Error(Auth, InvalidAction) [\"failing with contract error\",703] [\"failed account authentication with error\",\"CB4RKVXOKDJWTNVOR2SYCP24X7NNSBLQHJ4T5FM33VYX6SUWTYQ5VG6J\",{\"type\":\"contract\",\"code\":703}]",
+   "c. PUSD out through the owner rule, no signature: refused Error(Auth, InvalidAction) [\"failing with contract error\",3002] [\"failed account authentication with error\",\"CB4RKVXOKDJWTNVOR2SYCP24X7NNSBLQHJ4T5FM33VYX6SUWTYQ5VG6J\",{\"type\":\"contract\",\"code\":3002}]",
+   "d. guard.rescue with the rescue delegate attached (the keepers' path for Parachute accounts): refused Error(Auth, InvalidAction) [\"failed account authentication with error\",\"CB4RKVXOKDJWTNVOR2SYCP24X7NNSBLQHJ4T5FM33VYX6SUWTYQ5VG6J\",{\"type\":\"system\",\"code\":6,\"value\":\"scecInvalidAction\"}]",
+   "e. the first rescue's repay again (pool.submit, Parachute rule), arm from ledger 6504929: refused Error(Auth, InvalidAction) [\"failing with contract error\",703] [\"failed account authentication with error\",\"CB4RKVXOKDJWTNVOR2SYCP24X7NNSBLQHJ4T5FM33VYX6SUWTYQ5VG6J\",{\"type\":\"contract\",\"code\":703}]",
+   "g. guard.rescue with a larger fee than quoted: refused Error(Contract, 316) "
+  ],
+  "secondRescueSimulated": {
+   "instructions": 20573170,
+   "diskReadBytes": 116,
+   "writeBytes": 2484,
+   "readOnly": 24,
+   "readWrite": 10,
+   "resourceFee": "52504"
+  }
+ },
+ "note": "Setup hashes printed by the first run (it stopped on core.readLoan, which needs a Parachute account's owner(); the uploads and deploys are on chain at the contract ids above)."
+}
