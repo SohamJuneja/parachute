@@ -105,28 +105,26 @@
     },
     "drill": {
       "demo": {
-        "at": "2026-12-29T17:44:28.631Z",
-        "account": "CBPTSCVXANJ3BJJRSP7YU7THWZTEBUZUOUHY5RYX245XNQNFHZCF63GO",
-        "owner": "GD2TBU45E26NK7BK266OPGVYAWRCZYSR35Y6XOHXUMMOI6I6AF7JTTV6",
+        "at": "2026-12-29T18:44:02.754Z",
+        "account": "CBZKMOMDXL6VOQTVTKPABPVBFNLL47MUGQIHGG4GQKHYNKPBNADVJMW3",
+        "owner": "GBSFWWD7MQG6ZOSMAEDOSANY3YAGGI3TQM5GB2ZVZAINLQ5E4ITXRFUP",
         "rules": {
           "pool": 1,
           "debt": 2
         },
         "txs": {
-          "deploy OZ account": "bf5924fe3f1232379adaaf8c04498c769342beb0ff60fe53f45a7b787cbb3341",
-          "add_context_rule parachute pool": "1294c04146be9b9315d9dddcab4f5c3ac70248972b4eb03a5dd33db97bb87289",
-          "add_context_rule parachute debt": "a5367d390ba8b0e32a0d067f214aefc14d72473e62bd966a3ab7072638a4d4b1",
-          "supply 10000.0000000 XLM": "bcc35d6e0c07e80662e6b45f55a0246688ff61fc8bc773b038b35653fc8b8c84",
-          "borrow 1710.0000000 PUSD": "c4b8bcdca7373fc65f66fa25af68e88b27347d5c82da165c7e5816580473a2a5",
-          "guard.register": "eaeb714c2b48ee380edca2097f88d255d2b61b79b7e93bf928bb50c05001f5fb",
-          "drill keeper trustline": "64882b76c20259e6aab585499734d5329a701076df85d14ddd2327818acadcf4",
-          "guard.rescue (drill key, --self)": "1b02be95ffcca382c316aa5310bc3c19a27d69ccd04aef9bed3740b80d239439"
+          "deploy OZ account": "db56cab74c294530cf616402cef69bb25616204db699471a171735e77123d678",
+          "add_context_rule parachute pool": "4e0ca918a22e6ff789730c9177ee133b7d88d99f7b1da4c29cb9e0e4f6449f1a",
+          "add_context_rule parachute debt": "bf47fd7432ef89dcaee01294fa034635a090abd6987109e5862ab9c771772039",
+          "supply 10000.0000000 XLM": "9e0bcee1162a4bc3806972700a53021f973e02155f27d29b74cd712dab1e3ffb",
+          "borrow 1710.0000000 PUSD": "34acea7bd2d4d5c3df6795079f00fb741e3a074297ba6c70d16a43e0123406c0",
+          "guard.register": "84ed63ebf6dbeab63c2950c17abe4c75929644b2982f7b489eaf927ba04e74a0"
         },
-        "rescue": "1b02be95ffcca382c316aa5310bc3c19a27d69ccd04aef9bed3740b80d239439",
-        "keeper": "GD2TBU45E26NK7BK266OPGVYAWRCZYSR35Y6XOHXUMMOI6I6AF7JTTV6",
+        "rescue": "9c87f5f1f499005ed41e42220223cf30d76fb1893b8908c59ea20ac84e40396f",
+        "keeper": "GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD",
         "hfBefore": "1.0208333",
         "hfAfter": "1.1499999",
-        "repaid": "192.0652267",
+        "repaid": "192.0652228",
         "fee": "2.1953054"
       }
     }
