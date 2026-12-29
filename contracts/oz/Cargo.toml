@@ -1,0 +1,32 @@
+# OpenZeppelin smart-account support, in its own workspace: OpenZeppelin Contracts for Stellar
+# v0.8.0 pins soroban-sdk 28.0.0, while the main workspace (../../Cargo.toml) is on 30.0.0.
+#
+# - policy: parachute_policy.wasm, the adapter that lets the frozen guard rescue an OZ smart account
+# - account: oz_account.wasm, OZ's examples/multisig-smart-account/account, unchanged
+#
+# Build with `stellar contract build` from this directory (plain cargo refuses soroban-sdk 28 without
+# the Stellar CLI). The built wasm is committed in wasm/ so the main workspace's tests can import it;
+# `npm run verify:wasm` rebuilds and checks both against wasm/SHA256SUMS and those copies.
+[workspace]
+resolver = "2"
+members = ["account", "policy"]
+
+[workspace.package]
+edition = "2021"
+publish = false
+
+[workspace.dependencies]
+soroban-sdk = "=28.0.0"
+# Tag v0.8.0 is commit ddc327eb92d63709436da3a8455f641c2d5476c5 (2026-10-20); the rev pins it.
+stellar-accounts = { git = "https://github.com/OpenZeppelin/stellar-contracts", rev = "ddc327eb92d63709436da3a8455f641c2d5476c5" }
+stellar-contract-utils = { git = "https://github.com/OpenZeppelin/stellar-contracts", rev = "ddc327eb92d63709436da3a8455f641c2d5476c5" }
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true

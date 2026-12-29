@@ -3,6 +3,9 @@
 //
 // Sources:
 // - our contracts: contracts/{account,rescue_delegate,guard,migrator,mocks/*}/src/lib.rs
+//   and the OpenZeppelin policy contracts/oz/policy/src/lib.rs
+// - OpenZeppelin smart accounts: SmartAccountError in OpenZeppelin Contracts for
+//   Stellar v0.8.0 packages/accounts/src/smart_account/mod.rs:588-626
 // - Blend pool: PoolError in the spec of vendor/blend/v2.0.0/pool_v2.0.0.wasm
 //   (`stellar contract info interface --wasm ...`)
 // - Stellar Asset Contract: ContractError in soroban-env-host 30.0.1
@@ -41,6 +44,28 @@ const ORACLE: Table = { name: "OracleError", codes: { 401: "NonPositivePrice", 4
 const MIGRATOR: Table = {
   name: "MigrateError",
   codes: { 601: "NotOwner", 602: "BadAmount", 603: "WalletNotEmpty", 604: "BalanceChanged", 605: "TooManySteps", 606: "EndHfTooLow", 607: "SameAddress", 608: "NotWalletsAccount" },
+};
+const OZ_POLICY: Table = {
+  name: "PolicyError",
+  codes: {
+    701: "NotInstalled", 702: "NotArmed", 703: "ArmStale", 704: "WrongContext", 705: "WrongParties",
+    706: "WrongRequestType", 707: "WrongAsset", 708: "OverArmed", 709: "NonPositive", 710: "BadArgs",
+    711: "RepayUsed", 712: "WrongPull", 713: "PullPending", 714: "FeeBeforeRepay", 715: "WrongFeeRecipient",
+    716: "FeeMismatch", 717: "FeeUsed", 718: "DeleteWithoutRepay", 719: "WrongAuctionUser",
+    720: "DuplicateDelete", 721: "WrongRuleType", 722: "Paused", 723: "AlreadyInstalled", 724: "WrongRule",
+  },
+};
+/** Raised by any OpenZeppelin smart account; its codes (3000, 3002-3018; there is no 3001) are no other contract's here. */
+const OZ_ACCOUNT: Table = {
+  name: "SmartAccountError",
+  codes: {
+    3000: "ContextRuleNotFound", 3002: "UnvalidatedContext",
+    3003: "ExternalVerificationFailed", 3004: "NoSignersAndPolicies", 3005: "PastValidUntil",
+    3006: "SignerNotFound", 3007: "DuplicateSigner", 3008: "PolicyNotFound", 3009: "DuplicatePolicy",
+    3010: "TooManySigners", 3011: "TooManyPolicies", 3012: "MathOverflow", 3013: "KeyDataTooLarge",
+    3014: "ContextRuleIdsLengthMismatch", 3015: "NameTooLong", 3016: "UnauthorizedSigner",
+    3017: "DelegatedSignerIsContextContract", 3018: "SelfDelegatedSigner",
+  },
 };
 const COMET: Table = { name: "CometError", codes: { 501: "BadAmount", 502: "InsufficientBalance" } };
 const POOL: Table = {
@@ -81,8 +106,10 @@ export class ErrorNamer {
     add(c.demo_oracle, "demo_oracle", ORACLE);
     add(c.mock_comet, "mock_comet", COMET);
     add(c.migrator, "migrator", MIGRATOR);
+    add(c.oz_policy, "oz_policy", OZ_POLICY);
     const bp = st.blendTestnetPool;
     add(bp?.migrator, "migrator (Blend TestnetV2)", MIGRATOR);
+    add(bp?.oz_policy, "oz_policy (Blend TestnetV2)", OZ_POLICY);
     add(bp?.guard, "guard (Blend TestnetV2)", GUARD);
     add(bp?.rescue_delegate, "rescue_delegate (Blend TestnetV2)", RESCUE);
     add(bp?.pool, "pool (Blend TestnetV2)", POOL);
@@ -96,8 +123,14 @@ export class ErrorNamer {
     this.byContract.set(id, { role, table: ACCOUNT });
   }
 
+  /** Registers an OpenZeppelin smart account (drill:oz, /protect). */
+  addOzAccount(id: string, role: string): void {
+    this.byContract.set(id, { role, table: OZ_ACCOUNT });
+  }
+
   name(contract: string, code: number): NamedError {
     const hit = this.byContract.get(contract);
+    if (!hit && OZ_ACCOUNT.codes[code]) return { contract, role: "OpenZeppelin smart account", code, name: `${OZ_ACCOUNT.name}::${OZ_ACCOUNT.codes[code]}` };
     if (!hit) return { contract, role: "unknown contract", code, name: `#${code}` };
     return { contract, role: hit.role, code, name: `${hit.table.name}::${hit.table.codes[code] ?? `unknown #${code}`}` };
   }
