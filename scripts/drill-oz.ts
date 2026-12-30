@@ -1,4 +1,4 @@
-// npm run drill:oz -- [--pool blend] [--keeper G...] [--self]
+// npm run drill:oz -- [--pool blend] [--keeper G...] [--self] [--out <file>]
 //
 // An OpenZeppelin smart account, protected by the LIVE guard through the Parachute policy, rescued by
 // a public keeper. The account is OZ Contracts for Stellar v0.8.0's multisig example
@@ -18,20 +18,25 @@
 //   4. set XLM to $0.245 (HF about 1.02) and release the lock, as drill:keeper does, so the public
 //      keeper acts alone (keeper-state.ts lockDeferral);
 //   5. wait for the guard's rescue event for the account and check its keeper is --keeper or one of
-//      deployments/public-keeper.json.
+//      deployments/public-keeper.json;
+//   6. run the TTL admission keeper:service runs in each TTL pass (ttl.ts dependencyEntries on
+//      keeper-run.ts ttlDependencies, with a fresh ozUpkeep set and the rule ids read again) and check
+//      it takes the account into upkeep, its two rules and their policy entry among the watched entries.
 // Then it restores XLM $0.30 under a fresh lock unless another run holds the lock.
 // --pool blend: Blend's TestnetV2 pool. Fixed-price oracle, so no lock and no drop: 1,200 XLM and a
 // USDC borrow to just under HF 1.04 (as drill:keeper --pool blend), repaid after the rescue.
 // --self: the drill's own key rescues after DRILL_SELF_AFTER_S (default 30) if no public keeper has,
 // with the keeper path every keeper would use (core oz.ts ozRescueAuth). It proves the live guard,
 // delegate and policy rescue an OZ account; it is not the public-keeper proof, and it says so.
-// The run is recorded in deployments/testnet.json oz.drill.<demo|blend>.
+// The run is recorded in deployments/testnet.json oz.drill.<demo|blend>, which the README cites;
+// --out <file> writes the record to that file instead and leaves deployments/testnet.json alone.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Account, Asset, BASE_FEE, Keypair, Operation, rpc, scValToNative, type Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import * as core from "../packages/core/src/index.ts";
-import { poolViews } from "../packages/core/src/keeper-run.ts";
+import { poolViews, ttlDependencies } from "../packages/core/src/keeper-run.ts";
+import type { State } from "../packages/core/src/keeper-state.ts";
 import { blendFaucet } from "./lib/blend-faucet.ts";
 import { extendRules } from "./lib/oz-owner.ts";
 import { chain, explain, loadState, log, read, REQ, request, ROOT, S7, saltFor, saveState, sv, txLink } from "./lib/net.ts";
@@ -42,6 +47,7 @@ const arg = (n: string): string | undefined => {
 };
 const blend = arg("--pool") === "blend";
 const self = process.argv.includes("--self");
+const out = arg("--out");
 const listed = core.publicKeepers(JSON.parse(readFileSync(join(ROOT, "deployments", "public-keeper.json"), "utf8")));
 const who = (g: string): string => (core.keeperLabel(listed, g) ? `${core.keeperLabel(listed, g)} (${g})` : g);
 const WAIT_S = Number(process.env.DRILL_WAIT_S ?? 300);
@@ -167,6 +173,7 @@ async function main(): Promise<void> {
     // The rules' rent: past the 30 days a public keeper needs before it keeps them alive.
     const rent = await extendRules(owner, acct, rules);
     sent("extend the rules' rent", rent);
+    record.ruleDays = Number(rent.days.toFixed(1));
     log(`  the rules and their policy entry live ${rent.days.toFixed(1)} more days`);
 
     // 3. the loan and the registration
@@ -248,6 +255,18 @@ async function main(): Promise<void> {
     if (wanted && rescue.keeper !== wanted) throw new Error(`rescued by ${who(rescue.keeper)}, not by ${who(wanted)}`);
     if (!publicKeeper && rescue.keeper !== me) throw new Error(`rescued by ${who(rescue.keeper)}, which is not a public keeper`);
     log(publicKeeper ? `a public keeper made the rescue: ${who(rescue.keeper)}` : "the drill key made the rescue (--self): NOT the public-keeper proof");
+
+    // 6. TTL upkeep: the admission a keeper's TTL pass makes (keeper/src/service.ts ttl()), for this account.
+    const upkeep = new Set<string>();
+    const deps = ttlDependencies([{ view, state: { accounts: { [acct]: {} }, ozRules: { [acct]: rules } } as unknown as State }]);
+    const entries = await core.dependencyEntries(chain, deps, { log: (m) => log(`  ${m}`), ozUpkeep: upkeep, ozRules: (p, a) => core.ozRules(chain, me, p, a) });
+    const watched = new Set(entries.filter((e) => e.group === "watched").map((e) => e.key.toXDR("base64")));
+    const live = await core.ozRuleTtlEntries(chain, acct, rules);
+    const missing = live.keys.filter((k) => !watched.has(k.toXDR("base64"))).length;
+    if (!upkeep.has(acct) || missing) throw new Error(`a keeper's TTL pass does not take ${acct} into upkeep (${missing} of its rule and policy entries not watched)`);
+    const days = (live.liveUntil - live.latestLedger) / core.LEDGERS_PER_DAY;
+    record.upkeep = { admitted: true, watched: entries.filter((e) => e.group === "watched").length, ruleDays: Number(days.toFixed(1)) };
+    log(`TTL upkeep: a keeper's TTL pass takes ${acct} in: ${record.upkeep.watched} watched entries, its rules and their policy entry among them, live ${days.toFixed(1)} more days`);
   } catch (e) {
     throw new Error(core.describeError(e, namer));
   } finally {
@@ -266,7 +285,10 @@ async function main(): Promise<void> {
         log(`could not restore XLM $0.30 (a held lock expires by itself within 60 ledgers): ${explain(e)}`);
       }
     }
-    if (record.account) {
+    if (record.account && out) {
+      writeFileSync(out, JSON.stringify({ pool: blend ? "blend" : "demo", ...record }, null, 2) + "\n");
+      log(`recorded in ${out} (deployments/testnet.json left alone)`);
+    } else if (record.account) {
       const s = loadState()!;
       s.oz ??= { release: core.OZ_RELEASE, deployer: "", txs: {} };
       (s.oz.drill ??= {})[blend ? "blend" : "demo"] = record;

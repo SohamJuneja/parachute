@@ -77,6 +77,10 @@ export type OzDrill = {
   hfAfter?: string;
   repaid?: string;
   fee?: string;
+  /** days the rules and their policy entry live after the owner paid their rent (drill:oz step 2) */
+  ruleDays?: number;
+  /** step 6: a keeper's TTL pass took the account into upkeep, with this many watched entries */
+  upkeep?: { admitted: boolean; watched: number; ruleDays: number };
   txs: Record<string, string>;
 };
 
