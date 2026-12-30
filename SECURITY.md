@@ -48,6 +48,96 @@ None of this applies to a pool with a real oracle. Parachute's own contracts hav
 - <a id="b3-the-lock-and-key-rotation"></a>**A stuck demo lock can be cleared, but not kept from a determined attacker.** The demo oracle's admin can call `force_release`, which frees the lock at once and puts its holder in the 12-ledger cooldown, so that one key cannot take it straight back (`npm run oracle:force-release`, admin key only). The cooldown is stored as its end ledger, so it holds at any ledger sequence (an earlier version computed it as `ledger - 120`, which floored at 0 below ledger 120). Plainly: the lock is permissionless, so an attacker who rotates keys can hold it, since the cap and the cooldown are per key. `force_release` only helps if an honest run takes the lock in the next ledger; otherwise the attacker's next key takes it first. This affects only the demo pool and its demo oracle, never Parachute's contracts: the guard, delegate and account have no lock and read whatever oracle the pool uses.
 - **The demo oracle is upgraded in place.** The pool fixes its oracle address at creation, so the admin swaps the oracle's code with `upgrade` (`npm run oracle:upgrade`, which also sets the asset list). Current code `d8ff3e74` (asset list and the cooldown fix): upgrade [96fda87a](https://stellar.expert/explorer/testnet/tx/96fda87ae3ade636212fa57d678b0c5e643b39d95d43011f56e698f6640b8700), upload [bff8349b](https://stellar.expert/explorer/testnet/tx/bff8349b5db698a0b1953bb6bc2591dd14c392c6438e56b780c945dab674a132), asset list [8f32a482](https://stellar.expert/explorer/testnet/tx/8f32a48289e682b085f00040b843d937bb79f07a9e00702be776b260d6145e6d). Before that, `c37c5468` added `force_release` ([154c23d1](https://stellar.expert/explorer/testnet/tx/154c23d1125b4e1bbe07c2806e3b23b37f1545c07f873c359919eeea6452ae2d)). The pool, guard, delegate and accounts are unchanged.
 
+## Against SDF's DeFi security standards
+
+SDF's [Stellar DeFi Security Standards and Best Practices](https://stellar.org/blog/ecosystem/stellar-defi-security-standards-and-best-practices) (Justin Rice) sets out what a DeFi protocol on Stellar that touches user funds should have. Here is where Parachute stands on each item, in the post's order. "Not done" means not done; "does not apply" says why. Most of the post is about protocols that hold pooled funds; Parachute holds none (each reserve sits in the borrower's own account), and it runs on testnet with test money.
+
+**Audits**
+
+| SDF item | Status | Parachute |
+|---|---|---|
+| A completed audit before material user funds | Not done | No audit. We take no real funds: testnet only. |
+| Audit-to-deployment parity | Partly | No audit to match, but the deployed code is checked against this repository: `npm run verify:wasm` rebuilds every contract and compares it with [wasm/SHA256SUMS](wasm/SHA256SUMS) and with what is deployed ([scripts/verify-wasm.ts](scripts/verify-wasm.ts)); CI rebuilds and compares on every push ([contracts.yml:79](.github/workflows/contracts.yml#L79)). |
+| Audit cadence tied to change | Not done | No audits. The guard, delegate and account wasm have not changed since review round 1 (above). |
+| Say so clearly when there is no audit | Done | The README's first lines and this file's first paragraph. |
+
+**Disclosure and bug bounties**
+
+| SDF item | Status | Parachute |
+|---|---|---|
+| A published vulnerability disclosure policy | Partly | Reports go to this repository's issues (top of this file). There is no written scope, response time or safe-harbour promise. |
+| A standing bug bounty | Not done | Nothing of value is at stake on testnet. [/break](https://sohamjuneja.github.io/parachute/break/) invites attacks in simulation instead. |
+| Triage with committed timelines | Not done | |
+
+**Risk posture**
+
+| SDF item | Status | Parachute |
+|---|---|---|
+| Written risk procedures, with a risk appetite | Partly | The rules a rescue cannot break, and the known limits, are written down here and in the README's [Limits](README.md#limits). There is no risk appetite statement. |
+| Vendor and partner risk | Partly | The dependencies are Blend's pool, the pool's oracle, Stellar RPC and Horizon, two Azure VMs and Telegram (alerts only). What a wrong oracle means is written above (a rescue prices with the pool's oracle, deliberately), and so is what happens if the keepers stop ([Keeping entries alive](#keeping-entries-alive)). There is no first-hour response plan per dependency. |
+| Security procedures for the team | Partly | Keys live in a gitignored `.keys/`, and CI greps every tracked file for secret seeds ([pages.yml:23](.github/workflows/pages.yml#L23), `npm run scan:secrets`). Each keeper key reaches its VM only through `az vm run-command`, into a root-only file, with no inbound ports ([deploy/azure/README.md](deploy/azure/README.md)). No multisig and no hardware wallets: every key is a single testnet key. |
+| Independent attestation (SOC 1 or 2) at scale | Does not apply | Not at scale. |
+
+**Economic risk**
+
+| SDF item | Status | Parachute |
+|---|---|---|
+| Stress testing and scenario modeling | Done, for the borrower | The stress model shows how many rescues a reserve covers in a long fall ([stress.test.ts](packages/core/src/stress.test.ts)), replayed against the guard and Blend's pool wasm (`stress_model_matches_guard_and_blend` in [rescue_auth.rs](contracts/guard/tests/rescue_auth.rs)). Property tests run random crashes, auctions and rescue inputs against Blend's real wasm ([properties.rs](contracts/guard/tests/properties.rs)). The backtest replays 243 mainnet liquidation fills ([research/backtest.md](research/backtest.md)). |
+| Concentration limits | Does not apply | Parachute pools nothing. Exposure limits on the pool are Blend's. |
+| Liquidation simulations | Partly | `npm run drill:auction` rescues a loan during a real Blend liquidation auction, and the research covers every user-liquidation fill on Blend's mainnet pools ([research/README.md](research/README.md)). We do not simulate liquidations at scale; they are Blend's. |
+| Oracle manipulation modeling | Partly | Argued, not modeled in numbers: moving the price to farm rescue fees earns at most 2% of a repay of the borrower's own debt, far below the cost of moving a real price (above). On the demo pool the oracle is ours and can be moved by design. |
+| A review process for parameter changes | Does not apply | The contracts have no protocol parameters to change. The only settings are each borrower's trigger, target and cap, set by the owner and bounded on-chain ([guard/src/lib.rs:303](contracts/guard/src/lib.rs#L303)). |
+
+**Financial resilience**
+
+| SDF item | Status | Parachute |
+|---|---|---|
+| A capital buffer of about 5% of user liabilities | Does not apply | Parachute holds no user liabilities. |
+| Insurance | Not done | |
+
+**Infrastructure**
+
+| SDF item | Status | Parachute |
+|---|---|---|
+| Oracle guards: deviation checks, time-weighted prices, several sources, circuit breakers | Not done, on purpose | The guard prices with the pool's own oracle, read from the pool on-chain ([guard/src/lib.rs:288](contracts/guard/src/lib.rs#L288)), so it rescues on the price Blend would liquidate on. A separate feed could disagree with the pool and rescue too late or too early. The pool's choice of oracle is the borrower's real risk. |
+| Bridges and cross-chain logic | Does not apply | No bridges. |
+| Admin keys: multisig, hardware storage, rehearsed procedures | Done by having none | The guard, rescue delegate, account, migrator and OpenZeppelin policy have no admin and no upgrade function; a change means a fresh deploy ([guard/src/lib.rs:287-364](contracts/guard/src/lib.rs#L287-L364) lists every guard entry point). The only admin key is the testnet demo oracle's, a single key that can set its asset list, free its lock and upgrade it ([demo_oracle/src/lib.rs:215-333](contracts/mocks/demo_oracle/src/lib.rs#L215-L333)). |
+| Circuit breakers and emergency pauses | Partly | Each owner can pause rescues on their own account ([account/src/lib.rs:103](contracts/account/src/lib.rs#L103), tested in [account/src/test.rs:285](contracts/account/src/test.rs#L285); OpenZeppelin accounts through the policy, [oz/policy/src/lib.rs:246](contracts/oz/policy/src/lib.rs#L246), tested in [oz_account.rs:424](contracts/guard/tests/oz_account.rs#L424)). There is no global pause: nobody can stop all rescues at once. |
+
+**Governance and upgrades**
+
+| SDF item | Status | Parachute |
+|---|---|---|
+| Public documentation of every privileged role | Done | The admin-keys row above: the demo oracle's admin is the only one, and each account's owner holds pause for that account alone. |
+| Multisig with distributed signers, and signer rotation | Not done | Applies only to the demo oracle's single key. |
+| Timelocks on non-urgent privileged changes | Does not apply | Nothing in Parachute's contracts can be changed. The demo oracle has no timelock. |
+| Clearly scoped emergency powers | Done | Pause stops rescues on one account, at its owner's request. The demo oracle's `force_release` only frees the lock. |
+| Quorum and governance-attack defences | Does not apply | No on-chain governance. |
+
+**Incident response**
+
+| SDF item | Status | Parachute |
+|---|---|---|
+| Real-time on-chain monitoring and alerting | Partly | Each keeper posts a heartbeat every 2 minutes and the site shows a status badge from it ([heartbeat.ts](packages/core/src/heartbeat.ts)). Borrowers can get Telegram alerts on a rescue, an HF near the trigger, a low reserve or a long pause ([README](README.md#alerts)). Nobody is on call, and nothing watches the contracts for anomalies. |
+| A named incident lead and escalation path | Not done | |
+| A preliminary report within about 48 hours | Not done | No commitment written; no incident so far. |
+| A full post-mortem | Not done as a policy | Each review finding and its fix is recorded in the table at the top of this file. |
+| Cooperation with analytics firms and law enforcement | Not done | |
+| A user restitution plan | Not done | Nothing of value is at stake on testnet. |
+
+**User transparency** (SDF asks for one public risk page; this file is ours)
+
+| SDF item | Status | Parachute |
+|---|---|---|
+| Audit history | Done | No audits; the review rounds are in the table at the top. |
+| Known risks and current limitations | Done | [Limits](README.md#limits), and the sections above. |
+| Privileged roles and upgrade paths | Done | The admin-keys row above. |
+| External dependencies, and what each being wrong means | Partly | The vendor row above. Not every dependency has a written failure case. |
+| Financial backstops | Done | None, as stated above. |
+| Incident history | Done | No incidents. |
+
+SDF also asks decentralized protocols for safeguards that do not depend on someone being on call. Parachute's rules are checked on-chain on every rescue, whoever sends it, and anyone may run a keeper. Liveness still depends on someone running one, and today that is our two.
+
 ## Resource use
 
 Measured on testnet by simulation (`npm run measure:rescue`, [scripts/measure-rescue.ts](scripts/measure-rescue.ts)): a normal rescue uses about 16 million CPU instructions (4.0% of the limit) and 26 footprint entries. A rescue during an auction uses about 18.7 million (4.7%).

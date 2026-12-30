@@ -36,6 +36,27 @@ npm run web:e2e:protect  # build first; runs /protect end to end with a test key
 
 GitHub Pages: `.github/workflows/pages.yml` builds `web/` on every push to `main` with `BASE_PATH=/<repo>/`. Pages on a free plan needs a public repository, and Settings > Pages > Source must be "GitHub Actions".
 
+### If GitHub Actions is down
+
+When Actions runners are not starting (GitHub's status page, https://www.githubstatus.com, shows an Actions incident), the site can be published from a local build to a `gh-pages` branch instead. From the repository root, on an up-to-date `main`, after `npm test`, `npm run typecheck` and `npm run scan:secrets` pass:
+
+```
+npm run web:build
+touch web/dist/.nojekyll
+GIT_INDEX_FILE=.git-pages-index git --work-tree=web/dist add -A -f
+tree=$(GIT_INDEX_FILE=.git-pages-index git write-tree); rm .git-pages-index
+commit=$(git commit-tree "$tree" -m "Pages from $(git rev-parse --short HEAD), built locally")
+git push -f origin "$commit:refs/heads/gh-pages"
+gh api -X PUT repos/<owner>/<repo>/pages -f build_type=legacy -f "source[branch]=gh-pages" -f "source[path]=/"
+```
+
+`web:build` uses `/parachute/` as the base path, the same as CI. `.nojekyll` stops Pages from running Jekyll on the build. The temporary index commits `web/dist` as the branch's whole tree without switching branches. Pages then serves the branch, and the Actions deploy job fails while it does, because `deploy-pages` needs the source set to "GitHub Actions". Once runners start again, switch back and run the workflow:
+
+```
+gh api -X PUT repos/<owner>/<repo>/pages -f build_type=workflow
+gh workflow run pages.yml
+```
+
 ## npm audit
 
 Root `package.json` overrides `axios` to ^1.23.0 (GHSA-6746-99mh-37fc, GHSA-26pv-57r2-4g6r) and `es-toolkit` to ^1.54.0 (GHSA-mc5p-3gj7-h877); both suites (`web:e2e`, `web:e2e:protect`) pass with them. That clears the Stellar Wallets Kit's own high finding and 7 others (15 high before, 8 after).

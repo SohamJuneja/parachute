@@ -18,7 +18,19 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 > - **Mocked:** the demo pool is our own deployment of Blend's contracts, its oracle is a demo oracle we can crash, PUSD stands in for USDC, and the web demo projects the unprotected loan's fill instead of waiting 15 minutes for one (a full run did wait, see [below](#what-it-looks-like)).
 > - **OpenZeppelin smart accounts:** a policy lets the same guard rescue an OpenZeppelin smart account, with no change to our contracts; /protect has an option for it. In `npm run drill:oz` a public keeper rescued one on the demo pool ([75c16d7e](https://stellar.expert/explorer/testnet/tx/75c16d7ed84a8512121dfe35ea278bcedbccc8469486766c976965fa8d35d55b)) and on Blend's TestnetV2 pool ([d1a4d99d](https://stellar.expert/explorer/testnet/tx/d1a4d99d298ac945d117aedca9e3a5f460a8a91099a5f50bd0df631c5d1c2c6c)), and the other keeper took over when the first was stopped ([4ed07fb0](https://stellar.expert/explorer/testnet/tx/4ed07fb0ee9deb9a76feb9bf14c411bba0a141c4b30e66f9cdd9e23f9f491422)); [how](#works-with-openzeppelin-smart-accounts).
 > - **Run it:** `npm ci`, then `npm run demo` (about 2.5 minutes on testnet), `npm test` (about 15 seconds) and `cargo test` (about 7 minutes from a cold build). No keys or accounts needed.
-> - **Read next:** [which Blend](#which-blend), [how this differs](#how-this-differs), [what is real and what is not](#what-is-real-and-what-is-not), [how a rescue works](#how-it-works), [add Parachute to your app](#add-parachute-to-your-app), [move a loan you already have](#already-have-a-blend-loan), [SECURITY.md](SECURITY.md).
+> - **Read next:** [which Blend](#which-blend), [how this differs](#how-this-differs), [limits](#limits), [related work](#related-work), [built on Stellar's 2026 toolbox](#built-on-stellars-2026-toolbox), [what is real and what is not](#what-is-real-and-what-is-not), [how a rescue works](#how-it-works), [add Parachute to your app](#add-parachute-to-your-app), [move a loan you already have](#already-have-a-blend-loan), [SECURITY.md](SECURITY.md).
+
+## Our figures
+
+| What | Figure | Evidence |
+|---|---|---|
+| Public keeper rescue | 11 s after the price drop, both keepers running | [21ed8571](https://stellar.expert/explorer/testnet/tx/21ed8571ac1ea954a918b261b3408e3c21d4e9e5d2c664b55b1a6b8628f76b2d), [deploy/azure/README.md](deploy/azure/README.md#L60) |
+| Rescue CPU | about 16 million instructions, 4.0% of the limit (18.7 million, 4.7%, during an auction) | [scripts/measure-rescue.ts](scripts/measure-rescue.ts), [SECURITY.md](SECURITY.md#resource-use) |
+| Demo | about 2.5 minutes, from `npm run demo` or the [live demo](https://sohamjuneja.github.io/parachute/) | [AGENTS.md](AGENTS.md#commands) |
+| Attacks refused | 24 of 24, each with the error we expected | [/break](https://sohamjuneja.github.io/parachute/break/), [screenshot](docs/screenshot-break.png) |
+| Tests | 112 Rust tests (`cargo test`, four of them property tests with 256 cases each) and 152 TypeScript tests (`npm test`), counted 2026-12-31 | [contracts/guard/tests/](contracts/guard/tests), [packages/core/src/](packages/core/src) |
+| Public keepers | 2, in two Azure regions (Italy North and Malaysia West) | [deploy/azure/README.md](deploy/azure/README.md) |
+| Alert delivery | Telegram had the alert 2 s after the rescue ledger closed | [03cf1b1f](https://stellar.expert/explorer/testnet/tx/03cf1b1fdb10fe994cf7b4f84a80d83b50a21d84158b2ded569d90562f31ae96), [Alerts](#alerts) |
 
 ## Which Blend
 
@@ -36,6 +48,19 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 - **PUSD stands in for USDC.** The backstop's LP token is a small mock.
 - **The unprotected loan's fill is projected** in the web demo and in `npm run demo`, from Blend's own auction math on the live auction. `npm run demo:full` waits for a real liquidator instead.
 - **Not audited.** Three review rounds, none of them a human audit ([SECURITY.md](SECURITY.md)). Do not use this on mainnet as it is.
+
+## Limits
+
+What is unfinished or mocked, in one place. [SECURITY.md](SECURITY.md) has the detail, including where we stand against SDF's DeFi security standards, item by item.
+
+- **Testnet only.** Nothing is deployed on mainnet, and we did not spend on it; the mainnet numbers come from a dry run ([Mainnet readiness](#mainnet-readiness)).
+- **Not audited.** Three review rounds, none of them a human audit, and no bug bounty ([SECURITY.md](SECURITY.md#what-was-reviewed-and-what-changed)).
+- **The demo oracle is ours and can be moved.** Anyone holding its lock can set the demo pool's prices, which is how the demo crashes XLM, and an attacker rotating keys can hold that lock ([SECURITY.md](SECURITY.md#the-demo-oracle-testnet-only)). Blend's own TestnetV2 pool uses its own oracle, and we rescued a loan there too.
+- **PUSD stands in for USDC** on the demo pool, and its backstop's LP token is a small mock.
+- **One operator's keepers today.** Anyone may run a keeper, but the two public ones are both ours. If both stop, loans are not rescued until someone runs one (`npm run keeper`), and the daily TTL upkeep waits too ([SECURITY.md](SECURITY.md#keeping-entries-alive)).
+- **Smart Account Kit is not audited.** The hackathon's [Resources tab](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/resources) notes that the smart-account client kits have not completed a public audit, so a Smart Account Kit path belongs on testnet or at small value.
+- **A rescue can only repay.** It needs a reserve set aside beforehand; it cannot add collateral or swap, and the cap is per rescue, so a long fall can use up the reserve ([SECURITY.md](SECURITY.md#the-rules-a-rescue-cannot-break)).
+- **The unprotected loan's fill is projected** in the web demo and `npm run demo`; `npm run demo:full` waits for a real liquidator.
 
 ## Words used here
 
@@ -84,6 +109,27 @@ There are three ways to protect a loan without watching it yourself, and each gi
 - **A bot with your key and a policy.** It can do whatever the policy allows, such as add collateral or swap, but you trust whoever runs it to keep a key that can do more than the policy and to keep the bot online.
 - **A vault that takes custody.** It runs the position for you, but the loan is no longer yours: you hold a share of the vault, take on its contract and operator risk, and pay its fees.
 - **Parachute: a paid keeper on your own account.** The loan stays in your account and nobody gets your key. Anyone can rescue it, but the contracts allow only a repay of your own debt from your reserve and one capped fee, and only when the guard reads your HF under your trigger on-chain. In exchange you keep a reserve next to the loan, a rescue can only repay (no new collateral, no swaps), and someone has to run a keeper; today that is our two.
+
+## Related work
+
+**On Ethereum**, automated loan protection has been around for years. What differs is who holds the position and who may act on it.
+
+- **DeFi Saver.** Its Liquidation Protection repays debt when a position falls to a ratio the user sets, back up to the user's target ([liquidation protection](https://help.defisaver.com/automations/liquidation-protection)). The position has to sit in a DeFi Saver Smart Wallet, except for some EOA strategies on Aave v3, Compound v3 and Spark ([requirements](https://help.defisaver.com/automations/requirements-for-using-automation)), and moving an Aave position there cannot be undone without closing it ([Aave automation](https://help.defisaver.com/protocols/aave-v3/how-does-aave-automation-work)). DeFi Saver's automation bots check every automated position once a minute ([when transactions are made](https://help.defisaver.com/automations/when-are-automation-transactions-made)). Its contracts check the trigger and the user's thresholds on-chain: a transaction fails if the trigger is not met, and it has to reach the target ratio by its end ([risks](https://help.defisaver.com/automations/are-there-risks-when-using-automation), [how it works](https://help.defisaver.com/features/automation/how-does-automation-work)). It charges 0.05% of each automated adjustment, plus swap fees when it swaps, and takes gas from the position ([fees](https://help.defisaver.com/automations/fees)).
+- **Instadapp.** Protection Automation works on an Instadapp DeFi Smart Account (DSA). Turning it on adds the automation as an authority on the DSA ([protection automation](https://guides.instadapp.io/features/protection-automation)), and an authority has full access to the account ([authority](https://guides.instadapp.io/managing-assets/authority)). It repays from any available collateral and charges 0.3% to 0.4% per automation event, paid from collateral. That page limits it to Aave v3 on Polygon and Avalanche, and does not say who runs the automation.
+- **Aave.** We found no Aave-run automatic protection for v3 borrowers in Aave's docs. Aave v4's position managers list automated liquidation protection as a use case, but a manager has to be registered with a spoke through governance ([position managers](https://aave.com/docs/aave-v4/positions/managers)). Repay with Supply lets borrowers repay debt from their own collateral with an order they place themselves ([repay with supply](https://aave.com/docs/aave-v4/positions/swaps/repay)). Umbrella covers bad debt in Aave v3 pools, not individual borrowers ([Umbrella](https://aave.com/docs/aave-v3/umbrella)).
+
+**What Parachute does differently.** Like DeFi Saver, it checks the trigger on-chain. Unlike all three, the loan stays in your own account and nothing gets broad authority over it: the rescue delegate approves only a repay of your own debt and one capped fee ([how it works](#how-it-works)). Any keeper may rescue, not only ours, and you can run your own (`npm run keeper`). The costs: a rescue can only repay from a reserve you set aside beforehand (it never sells collateral), its fee can reach 2% of the repay, well above DeFi Saver's 0.05%, and in practice today's keepers are our two.
+
+**On Stellar**, we searched every project file in the [Stellar Ecosystem DB](https://github.com/lumenloop/stellar-ecosystem-db) (commit [`a71114b`](https://github.com/lumenloop/stellar-ecosystem-db/tree/a71114b45f78a048ccf3108a00fb432a1a0647f1), 2026-12-30, 1,016 projects) for liquidat, health factor, deleverag, stop loss, keeper, auto-repay and self-repay. Nine entries match, and none describes protection for Blend borrowers. The closest is **Koul**: it automates DeFi positions from the user's own smart account, with rules stored in Soroban contracts and a keeper that triggers the checks, for lending on XOXNO; it is live on testnet ([koul.yaml](https://github.com/lumenloop/stellar-ecosystem-db/blob/a71114b45f78a048ccf3108a00fb432a1a0647f1/projects/koul.yaml)). Its entry does not say who runs the keeper or what the rules may do, so we cannot compare it further. The other eight:
+
+- Nectar Network funds keepers that fill liquidation auctions, the liquidator's side ([entry](https://github.com/lumenloop/stellar-ecosystem-db/blob/a71114b45f78a048ccf3108a00fb432a1a0647f1/projects/nectar-network.yaml)).
+- Pluto Loans made self-repaying loans and is listed as shut down ([entry](https://github.com/lumenloop/stellar-ecosystem-db/blob/a71114b45f78a048ccf3108a00fb432a1a0647f1/projects/pluto-loans.yaml)).
+- Turbolong shows liquidation risk while it opens leveraged positions on Blend ([entry](https://github.com/lumenloop/stellar-ecosystem-db/blob/a71114b45f78a048ccf3108a00fb432a1a0647f1/projects/turbolong.yaml)).
+- Stellar Oracle Shield scores an oracle's health before a protocol acts on it, liquidations included ([entry](https://github.com/lumenloop/stellar-ecosystem-db/blob/a71114b45f78a048ccf3108a00fb432a1a0647f1/projects/stellar-oracle-shield.yaml)).
+- Lucent's stability pool absorbs liquidations ([entry](https://github.com/lumenloop/stellar-ecosystem-db/blob/a71114b45f78a048ccf3108a00fb432a1a0647f1/projects/lucent.yaml)).
+- Octarine offers itself to lending markets as a fallback liquidator ([entry](https://github.com/lumenloop/stellar-ecosystem-db/blob/a71114b45f78a048ccf3108a00fb432a1a0647f1/projects/octarine.yaml)).
+- Noether has stop-loss orders on perpetual futures ([entry](https://github.com/lumenloop/stellar-ecosystem-db/blob/a71114b45f78a048ccf3108a00fb432a1a0647f1/projects/noether.yaml)).
+- Skeeper is a general keeper platform for Soroban ([entry](https://github.com/lumenloop/stellar-ecosystem-db/blob/a71114b45f78a048ccf3108a00fb432a1a0647f1/projects/skeeper.yaml)).
 
 ## What it looks like
 
@@ -279,6 +325,24 @@ We chose testnet for the hackathon, but we checked how far mainnet is. We test a
 We fetched those exact files into [vendor/blend-v2.1/](vendor/blend-v2.1/SOURCES.md), and the whole guard test suite passes against them, including the one-stroop HF boundary (`cargo test -p guard --features blend-mainnet`). Mainnet would use the same guard, delegate and account wasm as testnet (`3036a348`, `066e34ce`, `339a5547`).
 
 A dry run on mainnet simulates the three uploads at about 60.5 XLM and projects about 96 XLM in total. Almost all of that is rent for keeping the code on chain for 120 days and then extending it. Nothing was sent. Details and the script: [scripts/mainnet/README.md](scripts/mainnet/README.md).
+
+## Built on Stellar's 2026 toolbox
+
+The official tools Parachute uses, from the hackathon's [Resources tab](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/resources). Hubble and Horizon are not on that list, so their links go to Stellar's docs.
+
+| Tool | What we use it for | Code |
+|---|---|---|
+| Protocol 27 "Zipper", delegated authentication, CAP-71 ([upgrade guide](https://stellar.org/blog/foundation-news/stellar-zipper-protocol-27-upgrade-guide), [example](https://developers.stellar.org/docs/build/smart-contracts/example-contracts/delegate-auth)) | Your account hands a keeper's authorization check to the rescue delegate, so a rescue needs no key of yours | [account/src/lib.rs:139](contracts/account/src/lib.rs#L139), [rescue_delegate/src/lib.rs:162](contracts/rescue_delegate/src/lib.rs#L162) |
+| Protocol 30 "Bell": Stellar CLI 30.0.1, Soroban Rust SDK 30.0.0, JavaScript SDK 17.4.0 ([software versions](https://developers.stellar.org/docs/networks/software-versions)) | The CLI builds and deploys the contracts, the Rust SDK is what they are written in, and the JS SDK builds every transaction in the CLI, the keepers and the web app. We build against Protocol 30 but use none of the host functions it added | [Cargo.toml:21](Cargo.toml#L21), [contracts.yml:54](.github/workflows/contracts.yml#L54), [package.json:61](package.json#L61) |
+| OpenZeppelin Contracts for Stellar v0.8.0 ([docs](https://developers.stellar.org/docs/tools/openzeppelin-contracts)) | The Parachute policy lets the same guard rescue an OpenZeppelin smart account; OpenZeppelin's multisig example is the account we test it on | [oz/policy/src/lib.rs:277](contracts/oz/policy/src/lib.rs#L277), [oz/account/src/lib.rs](contracts/oz/account/src/lib.rs) |
+| Blend v2.1 ([deployments](https://docs.blend.capital/mainnet-deployments)) | The lending pool, unmodified. The guard reads the pool's own oracle and mirrors Blend's health math to the stroop | [vendor/blend/SOURCES.md](vendor/blend/SOURCES.md), [guard/src/lib.rs:288](contracts/guard/src/lib.rs#L288), [blend_spike.rs:294-316](contracts/guard/tests/blend_spike.rs#L294-L316) |
+| Stellar Wallets Kit 2.8.0 ([site](https://stellarwalletskit.dev)) | Connects Varial, xBull, Albedo, Lobstr and the other kit wallets on /protect | [web/src/protect/wallet.ts:56](web/src/protect/wallet.ts#L56) |
+| Varial ([announcement](https://stellar.org/blog/foundation-news/freighter-is-now-varial)) | The wallet we test /protect with. The account's owner check is shaped around it: the wallet signs an ordinary transaction and the account calls `owner.require_auth_for_args` | [web/README.md:30](web/README.md#L30) |
+| Property testing ([fuzzing and property testing](https://developers.stellar.org/docs/build/guides/testing/fuzzing)) | proptest 1.11.0: four properties, 256 cases each, against Blend's pool wasm with real delegated auth (a rescue never lowers HF, the fee stays under the curve, an arm is never used twice, the guard never panics) | [guard/tests/properties.rs:245](contracts/guard/tests/properties.rs#L245) |
+| Hubble ([docs](https://developers.stellar.org/docs/data/analytics/hubble)) | Every user-liquidation fill on Blend's mainnet pools, from `crypto-stellar.crypto_stellar.history_contract_events_v2` | [research/README.md:77-97](research/README.md#L77-L97), [research/hubble_decode.ts](research/hubble_decode.ts) |
+| Horizon ([docs](https://developers.stellar.org/docs/data/apis/horizon)) | The keeper status badge reads each keeper's heartbeat memo; the backtest prices assets with SDEX trade aggregations | [packages/core/src/heartbeat.ts](packages/core/src/heartbeat.ts), [research/backtest.ts:128](research/backtest.ts#L128) |
+| Stellar RPC ([docs](https://developers.stellar.org/docs/data/apis/rpc)) | Every simulation, send, ledger entry read and event read, in the keepers, the scripts and the web app | [packages/core/src/chain.ts:65](packages/core/src/chain.ts#L65), [packages/core/src/alerts.ts:549](packages/core/src/alerts.ts#L549) |
+| Stellar Lab ([lab.stellar.org](https://lab.stellar.org)) | Every deployed contract has a Lab link for its storage, spec and calls | [deployments/README.md](deployments/README.md) |
 
 ## What comes next
 
