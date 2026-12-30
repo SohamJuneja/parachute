@@ -1,4 +1,4 @@
-// npm run drill:oz -- [--pool blend] [--keeper G...] [--self] [--out <file>]
+// npm run drill:oz -- [--pool blend] [--passkey] [--keeper G...] [--self] [--out <file>]
 //
 // An OpenZeppelin smart account, protected by the LIVE guard through the Parachute policy, rescued by
 // a public keeper. The account is OZ Contracts for Stellar v0.8.0's multisig example
@@ -28,8 +28,17 @@
 // --self: the drill's own key rescues after DRILL_SELF_AFTER_S (default 30) if no public keeper has,
 // with the keeper path every keeper would use (core oz.ts ozRescueAuth). It proves the live guard,
 // delegate and policy rescue an OZ account; it is not the public-keeper proof, and it says so.
-// The run is recorded in deployments/testnet.json oz.drill.<demo|blend>, which the README cites;
-// --out <file> writes the record to that file instead and leaves deployments/testnet.json alone.
+// --passkey: the account's one owner is a passkey instead of the friendbot key. SDF's Smart Account
+// Kit (core oz-passkey.ts) deploys the same wasm with one signer, External(the kit's WebAuthn
+// verifier, P-256 public key ++ credential id), and the passkey signs every owner call in steps 2
+// and 3 (the rules through the kit's admin path, the rest through kit.signAuthEntry). The passkey
+// is scripts/lib/soft-passkey.ts, a P-256 key in this process that answers the kit's WebAuthn calls
+// as a browser does; the verifier checks its signatures as any passkey's. The friendbot key is then
+// only the fee key: every transaction's source and the kit's deployer, no signer on the account.
+// The keepers rescue it as any OZ account: the Parachute rules have no signers.
+// The run is recorded in deployments/testnet.json oz.drill.<demo|blend> (with --passkey,
+// oz.drill.<passkey|passkey-blend>), which the README cites; --out <file> writes the record to that
+// file instead and leaves deployments/testnet.json alone.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -37,7 +46,10 @@ import { Account, Asset, BASE_FEE, Keypair, Operation, rpc, scValToNative, type 
 import * as core from "../packages/core/src/index.ts";
 import { poolViews, ttlDependencies } from "../packages/core/src/keeper-run.ts";
 import type { State } from "../packages/core/src/keeper-state.ts";
+import { MemoryStorage } from "smart-account-kit";
+import { connectedSigner, ozPasskeySigner, PASSKEY_KIT, passkeyKit } from "../packages/core/src/oz-passkey.ts";
 import { blendFaucet } from "./lib/blend-faucet.ts";
+import { SoftPasskey } from "./lib/soft-passkey.ts";
 import { extendRules } from "./lib/oz-owner.ts";
 import { chain, explain, loadState, log, read, REQ, request, ROOT, S7, saltFor, saveState, sv, txLink } from "./lib/net.ts";
 
@@ -47,6 +59,7 @@ const arg = (n: string): string | undefined => {
 };
 const blend = arg("--pool") === "blend";
 const self = process.argv.includes("--self");
+const passkey = process.argv.includes("--passkey");
 const out = arg("--out");
 const listed = core.publicKeepers(JSON.parse(readFileSync(join(ROOT, "deployments", "public-keeper.json"), "utf8")));
 const who = (g: string): string => (core.keeperLabel(listed, g) ? `${core.keeperLabel(listed, g)} (${g})` : g);
@@ -68,12 +81,12 @@ async function prepareOz(
   op: xdr.Operation,
   label: string,
   account: string,
-  how: { owner: string } | { keeper: { rules: { pool: number; debt: number }; pool: string; fee: bigint } },
+  how: { owner: string } | { passkey: core.CustomSigner } | { keeper: { rules: { pool: number; debt: number }; pool: string; fee: bigint } },
   o: { readWrite?: core.ReadWriteRule[]; cpuMarginPct?: number } = {},
 ): Promise<{ tx: Transaction; sim: rpc.Api.SimulateTransactionSuccessResponse }> {
   const seq = (await chain.server.getAccount(source)).sequenceNumber();
   const build = (x: xdr.Operation) => new TransactionBuilder(new Account(source, seq), { fee: BASE_FEE, networkPassphrase: chain.passphrase }).addOperation(x).setTimeout(120).build();
-  const mode: rpc.Api.SimulationAuthMode = "owner" in how ? "record" : "record_allow_nonroot";
+  const mode: rpc.Api.SimulationAuthMode = "keeper" in how ? "record_allow_nonroot" : "record";
   const sim = await chain.server.simulateTransaction(build(op), undefined, mode);
   if (!rpc.Api.isSimulationSuccess(sim) || rpc.Api.isSimulationRestore(sim)) {
     const err = (sim as rpc.Api.SimulateTransactionErrorResponse).error ?? "needs a restore";
@@ -88,6 +101,9 @@ async function prepareOz(
       if ((e.credentials as X).type === "sorobanCredentialsSourceAccount") auth.push(e);
       else auth.push(...(await core.ozOwnerEntries(e, { account, owner: how.owner, ruleIds: core.ozContexts(e.rootInvocation).map(() => core.OZ_DEFAULT_RULE), validUntil, passphrase: chain.passphrase })));
     }
+  } else if ("passkey" in how) {
+    auth = [];
+    for (const e of entries) auth.push(...[(e.credentials as X).type === "sorobanCredentialsSourceAccount" ? e : await how.passkey(e, validUntil)].flat());
   } else {
     auth = await core.ozRescueAuth(entries, { account, ...how.keeper, validUntil, passphrase: chain.passphrase });
   }
@@ -121,14 +137,18 @@ async function main(): Promise<void> {
   await chain.server.fundAddress(owner.publicKey());
   const me = owner.publicKey();
   const namer = new core.ErrorNamer(st0);
-  log(`${view.name}: OZ drill, owner ${me} (friendbot), policy ${policy}, guard ${guard}`);
+  log(`${view.name}: OZ drill, ${passkey ? `owner a passkey (smart-account-kit ${PASSKEY_KIT.version}), fee key ${me} (friendbot)` : `owner ${me} (friendbot)`}, policy ${policy}, guard ${guard}`);
+  const soft = new SoftPasskey("http://localhost", "localhost");
+  const storage = new MemoryStorage();
+  const kit = passkey ? passkeyKit({ rpcUrl: st0.network.rpc, passphrase: chain.passphrase, accountWasm: ozWasm, feeSecret: owner.secret(), storage, webAuthn: soft, rpId: "localhost", allowedOrigins: ["http://localhost"] }) : undefined;
+  let signer: core.CustomSigner | undefined;
   const record: core.OzDrill = { at: new Date().toISOString(), account: "", owner: me, rules: { pool: -1, debt: -1 }, txs: {} };
   const sent = (label: string, r: { hash: string }) => {
     record.txs[label] = r.hash;
     log(`  ${label}: ${txLink(r.hash)}`);
   };
   const sendOz = async (label: string, op: xdr.Operation, account: string, o: { readWrite?: core.ReadWriteRule[]; cpuMarginPct?: number } = {}): Promise<core.Sent> => {
-    const p = await prepareOz(me, op, label, account, { owner: me }, o);
+    const p = await prepareOz(me, op, label, account, signer ? { passkey: signer } : { owner: me }, o);
     const t = rpc.assembleTransaction(p.tx, core.withFeeMargin(p.sim)).build();
     t.sign(owner);
     const r = await core.sendAndPoll(chain, t, label);
@@ -154,8 +174,17 @@ async function main(): Promise<void> {
     }
 
     // 2. the account and its two Parachute rules
-    const dep = await core.deployContract(chain, owner, ozWasm, saltFor(st.runId, `oz-drill:${Date.now().toString(36)}`), [sv.vec([core.ozDelegated(me)]), xdr.ScVal.scvMap([])], "deploy OZ account");
+    const dep = kit ? await deployWithPasskey(kit) : await core.deployContract(chain, owner, ozWasm, saltFor(st.runId, `oz-drill:${Date.now().toString(36)}`), [sv.vec([core.ozDelegated(me)]), xdr.ScVal.scvMap([])], "deploy OZ account");
     const acct = dep.id;
+    if (kit) {
+      const status = await core.readOzStatus(chain, st, { policy, guard, rescue_delegate: st.contracts.rescue_delegate!, accountWasm: ozWasm, release: "" }, me, acct, await connectedSigner(kit, storage));
+      if (status.ownerRule !== core.OZ_DEFAULT_RULE) throw new Error(`the passkey signs for rule ${status.ownerRule}, not the Default rule ${core.OZ_DEFAULT_RULE}`);
+      signer = ozPasskeySigner(kit, { account: acct, ruleId: core.OZ_DEFAULT_RULE, source: me, rpcUrl: st0.network.rpc, passphrase: chain.passphrase });
+      const cred = (await storage.get(kit.credentialId!))!;
+      record.owner = me;
+      record.passkey = { kit: `${PASSKEY_KIT.name} ${PASSKEY_KIT.version}`, verifier: PASSKEY_KIT.verifier, credentialId: cred.credentialId, publicKey: Buffer.from(cred.publicKey).toString("hex"), signatures: 0 };
+      log(`the account's one signer: External(${PASSKEY_KIT.verifier}, passkey ${cred.credentialId.slice(0, 12)}...); the fee key is no signer on it`);
+    }
     record.account = acct;
     namer.addOzAccount(acct, "drill OZ account");
     if (dep.hash) record.txs["deploy OZ account"] = dep.hash;
@@ -204,6 +233,7 @@ async function main(): Promise<void> {
       };
     const from = (await chain.server.getLatestLedger()).sequence;
     await sendOz("guard.register", call(guard, "register", [sv.addr(acct), sv.i128(10_500_000n), sv.i128(11_500_000n), sv.i128(500n * S7)]), acct);
+    if (record.passkey) record.passkey.signatures = soft.signatures;
     log(`opened: ${core.fmt7(supply)} XLM supplied, ${core.fmt7(borrow)} ${debt} borrowed and kept as the reserve, registered on the live guard (trigger 1.05, target 1.15, cap 500)`);
 
     // 4. the drop
@@ -291,11 +321,18 @@ async function main(): Promise<void> {
     } else if (record.account) {
       const s = loadState()!;
       s.oz ??= { release: core.OZ_RELEASE, deployer: "", txs: {} };
-      (s.oz.drill ??= {})[blend ? "blend" : "demo"] = record;
+      (s.oz.drill ??= {})[passkey ? (blend ? "passkey-blend" : "passkey") : blend ? "blend" : "demo"] = record;
       saveState(s);
       log("recorded in deployments/testnet.json oz.drill");
     }
   }
+}
+
+/** The account through the kit: a new passkey, then the deploy (constructor signers [External(verifier, the passkey)], no policies), paid by the fee key. */
+async function deployWithPasskey(kit: ReturnType<typeof passkeyKit>): Promise<{ id: string; hash?: string }> {
+  const w = await kit.createWallet("Parachute", "drill:oz --passkey", { autoSubmit: true });
+  if (!w.submitResult?.success) throw new Error(`the kit's deploy failed: ${w.submitResult?.error?.message ?? "no result"}`);
+  return { id: w.contractId, hash: w.submitResult.hash };
 }
 
 main().catch((e) => {
