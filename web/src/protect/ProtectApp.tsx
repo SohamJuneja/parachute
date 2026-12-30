@@ -13,6 +13,8 @@ import {
   type MigrateState,
   type OzMove,
   ozMoveStep,
+  ozRulesShort,
+  LEDGERS_PER_DAY,
   planFromState,
   parseAmount,
   publicKeepers,
@@ -460,6 +462,8 @@ function OzRules({ s, session }: { s: ProtectState; session: ProtectSession }) {
   const busy = s.busy !== null;
   const first = o?.poolRule == null;
   const stale = o?.staleRules ?? [];
+  const rentShort = ozRulesShort(o);
+  const days = o?.rulesLive ? Math.max(0, (o.rulesLive.liveUntil - o.rulesLive.latestLedger) / LEDGERS_PER_DAY) : null;
   return (
     <Panel title="Add Parachute's policy rules" testid="step-oz-rules">
       <p>
@@ -482,12 +486,15 @@ function OzRules({ s, session }: { s: ProtectState; session: ProtectSession }) {
         <li className={o?.debtRule != null ? "done" : ""} data-testid="oz-rule-debt">
           {st.assets.pusd!.code} rule: {o?.debtRule != null ? `in (rule ${o.debtRule})` : "not yet"}
         </li>
+        <li className={o?.rules && !rentShort ? "done" : ""} data-testid="oz-rule-ttl">
+          Rent for the rules: {days === null ? "paid once both are in" : rentShort ? `${days.toFixed(1)} days left, too short for the public keepers` : `paid for ${days.toFixed(0)} days; the public keepers extend it from here`}
+        </li>
       </ul>
       <p className="muted">
-        A transaction holds one call, so this is two transactions, one signature each{stale.length > 0 ? `, after ${stale.length === 1 ? "one" : stale.length} to remove the old ${stale.length === 1 ? "rule" : "rules"}` : ""}. Each is read back for you as soon as the one before it lands: a new rule's id follows the last one's.
+        A transaction holds one call, so this is two transactions, one signature each{stale.length > 0 ? `, after ${stale.length === 1 ? "one" : stale.length} to remove the old ${stale.length === 1 ? "rule" : "rules"}` : ""}, then a third that pays the rules' rent for about 180 days. Each is read back for you as soon as the one before it lands: a new rule's id follows the last one's. The public keepers keep a smart account's rules alive only once they live more than 30 days, and OpenZeppelin's account extends them to 30 days at most, so the third one is what lets the keepers take over.
       </p>
       <button className="primary" disabled={busy || !o || o.ownerRule === null} onClick={() => void session.addRule()} data-testid="oz-add-rules">
-        {stale.length > 0 ? `Review: remove old rule ${stale[0].id}` : first ? "Review: add the rules (1 of 2)" : "Review: add the second rule (2 of 2)"}
+        {stale.length > 0 ? `Review: remove old rule ${stale[0].id}` : o?.rules ? "Review: pay the rules' rent" : first ? "Review: add the rules (1 of 2)" : "Review: add the second rule (2 of 2)"}
       </button>
     </Panel>
   );

@@ -42,11 +42,8 @@ import {
   mergeDeployment,
   namesFor,
   openPlan,
-  planOpts,
   pausePlan,
   type Plan,
-  prepareClassic,
-  prepareOp,
   protectAccountId,
   type Readback,
   readback,
@@ -82,6 +79,9 @@ import {
   readOzLoan,
   readOzMove,
   readOzStatus,
+  ozExtendPlan,
+  ozRulesShort,
+  preparePlan,
   ozRemoveRulePlan,
   OZ_MOVE_KEEP,
 } from "@parachute/core";
@@ -172,8 +172,9 @@ export function stageOf(s: ProtectState): Stage {
   const l = s.loan;
   if (!l) return "deploy";
   // An OZ account gets Parachute's two policy rules before anything else, and
-  // comes back here if a replaced policy's rules are still on it.
-  if (s.kind === "oz" && (!s.oz?.rules || (s.oz.staleRules.length > 0 && !l.config))) return "rules";
+  // comes back here if a replaced policy's rules are still on it, or if its
+  // rules live too short for the public keepers to keep them alive.
+  if (s.kind === "oz" && (!s.oz?.rules || ((s.oz.staleRules.length > 0 || ozRulesShort(s.oz)) && !l.config))) return "rules";
   const walletLoan = (s.walletLoan !== null || s.ozMove !== null) && !s.ignoreWalletLoan;
   if (l.collateralXlm === 0n && l.debtPusd === 0n && !l.config) {
     if (walletLoan) return "migrate";
@@ -557,10 +558,7 @@ export class ProtectSession {
       // An OZ account authorizes through the wallet's rule: the Parachute owner path becomes the OZ one.
       const plan = this.state.kind === "oz" && this.state.account && this.state.oz?.ownerRule != null ? ozSigned(plan0, this.state.account, this.owner(), this.state.oz.ownerRule, this.chain.passphrase) : plan0;
       if (plan.id === "open") await this.freshPrices();
-      const tx =
-        plan.build.kind === "soroban"
-          ? await prepareOp(this.chain, this.owner(), plan.build.op, plan.title, planOpts(plan.build))
-          : await prepareClassic(this.chain, this.owner(), plan.build.ops);
+      const tx = await preparePlan(this.chain, this.owner(), plan);
       const names = namesFor(this.d(), { [this.owner()]: `your ${this.state.signer!.kind === "testkey" ? "test key" : "wallet"} (${short(this.owner())})` });
       const ozKind = this.state.kind === "oz";
       if (ozKind) names[ozOf().policy] = "Parachute policy";
@@ -658,7 +656,7 @@ export class ProtectSession {
     }
     await this.refreshLoan();
     const o = this.state.oz;
-    if (plan.id.startsWith("oz-rule-") && o && (!o.rules || o.staleRules.length > 0)) {
+    if (plan.id.startsWith("oz-rule-") && o && (!o.rules || o.staleRules.length > 0 || ozRulesShort(o))) {
       // Each rule change is read back once the one before it lands: a new rule's id follows the last one's.
       this.set({ busy: "Preparing the next rule change..." });
       return this.prepare(this.nextRulePlan());
@@ -701,9 +699,11 @@ export class ProtectSession {
   addRule = (): Promise<void> => this.guarded("Preparing the transaction...", () => this.prepare(this.nextRulePlan()));
   private nextRulePlan(): Plan {
     const o = this.state.oz;
-    // A replaced policy's rules go first, then the pool's (1 of 2) and the debt asset's (2 of 2).
+    // A replaced policy's rules go first, then the pool's (1 of 2) and the debt
+    // asset's (2 of 2), then the rent that lets the public keepers keep them alive.
     const stale = o?.staleRules[0];
     if (stale) return ozRemoveRulePlan(this.owner(), this.acct(), this.ownerRule(), stale.id, stale.policies, this.chain.passphrase);
+    if (o?.rules) return ozExtendPlan(this.acct(), o.rules);
     if (o?.poolRule == null) return ozRulePlan(st, ozOf(), this.owner(), this.acct(), this.ownerRule(), "pool", 1, o?.debtRule == null ? 2 : 1, this.chain.passphrase);
     return ozRulePlan(st, ozOf(), this.owner(), this.acct(), this.ownerRule(), "debt", 2, 2, this.chain.passphrase);
   }

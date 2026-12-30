@@ -7,7 +7,8 @@
 //   "I use an OpenZeppelin smart account" -> test key -> a smart account it does not own is
 //   refused -> deploy the OZ account -> friendbot funds it -> a rule for the replaced policy is
 //   planted from node and the page removes it first -> add Parachute's two policy rules
-//   (two transactions, the second read back once the first lands) -> supply + borrow (through the
+//   (two transactions, the second read back once the first lands) -> pay the rules' rent (an
+//   ExtendFootprintTTL; node checks they then live more than 30 days) -> supply + borrow (through the
 //   wallet's rule) -> set protection -> pause through the policy -> crash drill (the rescue must be
 //   refused with PolicyError::Paused 722) -> resume -> crash drill (a rescue must land, approved by
 //   the policy alone, and show in the history with its tx link).
@@ -50,9 +51,11 @@ const { Keypair, Networks } = await import("@stellar/stellar-sdk");
  * account, from node, as an account made before the redeploy would have it.
  * Returns false when the old policy is gone from the chain (then the step is skipped).
  */
+const nodeChain = () => core.makeChain({ rpcUrl: "https://soroban-testnet.stellar.org", passphrase: Networks.TESTNET, explorer: "https://stellar.expert/explorer/testnet", print: () => undefined, log: () => undefined });
+
 async function plantStaleRule(secret) {
   const st = core.mergeDeployment(deployment);
-  const chain = core.makeChain({ rpcUrl: "https://soroban-testnet.stellar.org", passphrase: Networks.TESTNET, explorer: "https://stellar.expert/explorer/testnet", print: () => undefined, log: () => undefined });
+  const chain = nodeChain();
   if (!(await core.contractExists(chain, OLD_POLICY))) return false;
   const kp = Keypair.fromSecret(secret);
   // The page deploys a fresh key's first account at slot 0.
@@ -219,6 +222,19 @@ try {
   await page.click('[data-testid="oz-add-rules"]');
   await signOpen("add rule 1 of 2 (pool)", ['add_context_rule "parachute pool": calls to Blend pool, no signers, checked by Parachute policy', "__check_auth", "under rule 0", "covered by this transaction's signature"], s0);
   await signOpen("add rule 2 of 2 (PUSD)", ['add_context_rule "parachute debt": calls to PUSD token, no signers, checked by Parachute policy', "(2 of 2)"]);
+  // ---------- the rules' rent: past the 30 days a public keeper needs before it keeps them alive ----------
+  await signOpen("pay the rules' rent", ["extend the rent of your smart account", "ContextRuleData(", "PolicyData(", "about 180 days", "no contract runs"]);
+  {
+    const chain = nodeChain();
+    const account = core.ozAccountId(chain, Keypair.fromSecret(secret).publicKey(), 0);
+    const rules = await core.ozRules(chain, Keypair.fromSecret(secret).publicKey(), core.ozPolicy(core.mergeDeployment(deployment)).policy, account);
+    if (!rules) throw new Error("rules' rent: the policy reports no rules");
+    const live = await core.ozRuleTtlEntries(chain, account, rules);
+    const days = (live.liveUntil - live.latestLedger) / core.LEDGERS_PER_DAY;
+    report.ruleTtlDays = days;
+    console.log(`[${secs()}] rules ${rules.pool} and ${rules.debt} and their policy entry live ${days.toFixed(1)} more days`);
+    if (live.liveUntil - live.latestLedger <= core.WATCHED_EXTEND_WITHIN_LEDGERS) throw new Error(`rules' rent: the entries live ${days.toFixed(1)} days, not past 30`);
+  }
   await until("open stage", () => document.body.dataset.stage === "open");
 
   // ---------- open, protect ----------

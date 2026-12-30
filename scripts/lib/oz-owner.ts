@@ -2,7 +2,8 @@
 // example), for scripts that set one up: simulate in recording mode, give each of the account's
 // entries the owner's AuthPayload through the Default rule (core oz.ts ozOwnerEntries), simulate
 // again in enforce mode, assemble, sign with the owner (the transaction's source) and send.
-// The same steps as scripts/drill-oz.ts prepareOz, owner side only.
+// The same steps as scripts/drill-oz.ts prepareOz, owner side only. extendRules pays the rules' rent
+// once they are in (core ozExtendRules).
 
 import { Account, BASE_FEE, type Keypair, Operation, rpc, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import * as core from "../../packages/core/src/index.ts";
@@ -44,4 +45,21 @@ export async function sendAsOwner(
   const t = rpc.assembleTransaction(tx, core.withFeeMargin(sim2)).build();
   t.sign(owner);
   return core.sendAndPoll(chain, t, label);
+}
+
+/**
+ * The rules' rent, right after the two Parachute rules are added: core ozExtendRules (one
+ * ExtendFootprintTTL over both rules and their PolicyData, to the network maximum minus 1), signed
+ * and paid by `payer`, then a check that every one of those entries lives more than
+ * WATCHED_EXTEND_WITHIN_LEDGERS (30 days), which a public keeper needs before it keeps them alive.
+ */
+export async function extendRules(payer: Keypair, account: string, rules: { pool: number; debt: number }): Promise<{ hash: string; days: number }> {
+  const tx = await core.ozExtendRules(chain, payer.publicKey(), account, rules);
+  tx.sign(payer);
+  const sent = await core.sendAndPoll(chain, tx, "extend the Parachute rules");
+  const live = await core.ozRuleTtlEntries(chain, account, rules);
+  const left = live.liveUntil - live.latestLedger;
+  const days = left / core.LEDGERS_PER_DAY;
+  if (left <= core.WATCHED_EXTEND_WITHIN_LEDGERS) throw new Error(`${account}: after the extend its rules live ${days.toFixed(1)} days, not past ${core.WATCHED_EXTEND_WITHIN_LEDGERS / core.LEDGERS_PER_DAY}`);
+  return { hash: sent.hash, days };
 }

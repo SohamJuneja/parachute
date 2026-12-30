@@ -32,16 +32,17 @@
 // loan at least as healthy as the wallet's was, so stopping between them costs
 // nothing; it needs free XLM in the wallet equal to the collateral.
 
-import { Account, Address, BASE_FEE, type Keypair, Operation, rpc, scValToNative, type Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
+import { Account, Address, BASE_FEE, type Keypair, Operation, rpc, scValToNative, SorobanDataBuilder, type Transaction, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
-import { blendEmissionKeys, type Chain, contractExists, contractIdFor, type CustomSigner, read, REQ, request, S7, sendAndPoll, sha256, SimFailed, sv, view } from "./chain.ts";
+import { blendEmissionKeys, type Chain, contractExists, contractIdFor, type CustomSigner, prepareClassic, prepareOp, read, REQ, request, S7, sendAndPoll, sha256, SimFailed, sv, view } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
 import { ErrorNamer } from "./errors.ts";
 import { HF_NO_DEBT } from "./market.ts";
 import { mulCeil, mulFloor, SCALAR_12 } from "./auction.ts";
 import { OZ_RELEASE, OZ_RULE_NAMES, ozCallContract, ozContexts, ozDelegated, ozOwnerEntries, ozPaused, ozRescueAuth, ozRules } from "./oz.ts";
-import { fmtAmount, fmtHf, hfFrom, type Loan, type Plan, POOL_SUBMIT_CPU_MARGIN_PCT, readLoan, readMarketView, short } from "./protect.ts";
+import { fmtAmount, fmtHf, hfFrom, type Loan, type Plan, planOpts, POOL_SUBMIT_CPU_MARGIN_PCT, readLoan, readMarketView, short } from "./protect.ts";
 import { assembleRescue, type Quote, type Report } from "./rescuer.ts";
+import { LEDGERS_PER_DAY, ozAccountKey, ozRuleEntry, prepareFootprintTx, stateArchival, WATCHED_EXTEND_WITHIN_LEDGERS } from "./ttl.ts";
 
 // ---------- where the policy is ----------
 
@@ -130,6 +131,8 @@ export type OzStatus = {
    * current one. Removed before the new rules are added.
    */
   staleRules: { id: number; policies: string[] }[];
+  /** with both rules in: the latest ledger and the earliest liveUntilLedgerSeq of the rules and their PolicyData (ozRulesShort) */
+  rulesLive: { latestLedger: number; liveUntil: number } | null;
 };
 
 export async function readOzStatus(c: Chain, st: Deployment, oz: OzPolicy, source: string, account: string, owner: string): Promise<OzStatus> {
@@ -146,7 +149,9 @@ export async function readOzStatus(c: Chain, st: Deployment, oz: OzPolicy, sourc
   const staleRules = all
     .filter((r) => names.includes(r.name ?? "") && r.context_type[0] === "CallContract" && targets.includes(r.context_type[1] ?? "") && r.signers.length === 0 && r.policies.length > 0 && !r.policies.includes(oz.policy))
     .map((r) => ({ id: r.id, policies: r.policies }));
-  return { ownerRule, rules: poolRule !== null && debtRule !== null ? { pool: poolRule, debt: debtRule } : undefined, poolRule, debtRule, policyPaused, staleRules };
+  const rules = poolRule !== null && debtRule !== null ? { pool: poolRule, debt: debtRule } : undefined;
+  const rulesLive = rules ? await ozRuleTtlEntries(c, account, rules).then(({ latestLedger, liveUntil }) => ({ latestLedger, liveUntil })) : null;
+  return { ownerRule, rules, poolRule, debtRule, policyPaused, staleRules, rulesLive };
 }
 
 /** A rule's signer as read back (["Delegated", "G..."]) to the XDR of the same ScVal. */
@@ -264,6 +269,78 @@ export function ozRemoveRulePlan(owner: string, account: string, ownerRule: numb
     ],
     build: { kind: "soroban", op: call(account, "remove_context_rule", [sv.u32(ruleId)]), custom: ozOwnerSigner(account, owner, ownerRule, passphrase) },
   };
+}
+
+// ---------- keeping the rules alive ----------
+//
+// A public keeper pays rent for an OZ account's two Parachute rules
+// (ContextRuleData) and the PolicyData they name only once those entries live
+// more than WATCHED_EXTEND_WITHIN_LEDGERS (30 days) past the latest ledger
+// (ttl.ts dependencyEntries, ozUpkeep): a stranger's account costs a keeper
+// nothing until its owner has paid for that much. OZ v0.8.0 never gets them
+// there by itself: add_context_rule writes them at the network's minimum
+// persistent TTL, and each read extends one to 30 days only when it has under
+// 29 left (packages/accounts/src/smart_account/mod.rs:570-571,
+// SMART_ACCOUNT_EXTEND_AMOUNT and SMART_ACCOUNT_TTL_THRESHOLD; storage.rs
+// get_persistent_entry). So the owner extends them once, right after adding
+// the rules, with ozExtendRules.
+
+/** The ledger keys ozExtendRules extends: both rules' ContextRuleData and each PolicyData they name, and how long the shortest of them lives. */
+export async function ozRuleTtlEntries(c: Chain, account: string, rules: { pool: number; debt: number }): Promise<{ keys: xdr.LedgerKey[]; latestLedger: number; liveUntil: number }> {
+  const ruleKeys = [ozAccountKey(account, "ContextRuleData", rules.pool), ozAccountKey(account, "ContextRuleData", rules.debt)];
+  const r = await c.server.getLedgerEntries(...ruleKeys);
+  const byKey = new Map(r.entries.map((e) => [e.key.toXDR("base64"), e]));
+  const lives: number[] = [];
+  const policyIds = new Set<number>();
+  for (const [i, k] of ruleKeys.entries()) {
+    const e = byKey.get(k.toXDR("base64"));
+    const rule = e && ozRuleEntry(e.val);
+    if (!e || !rule) throw new Error(`${short(account)} has no context rule ${i === 0 ? rules.pool : rules.debt}`);
+    lives.push(e.liveUntilLedgerSeq ?? 0);
+    for (const p of rule.policies) policyIds.add(p);
+  }
+  const policyKeys = [...policyIds].map((id) => ozAccountKey(account, "PolicyData", id));
+  const p = policyKeys.length ? await c.server.getLedgerEntries(...policyKeys) : { entries: [], latestLedger: r.latestLedger };
+  for (const e of p.entries) lives.push(e.liveUntilLedgerSeq ?? 0);
+  if (p.entries.length < policyKeys.length) lives.push(0);
+  return { keys: [...ruleKeys, ...policyKeys], latestLedger: Math.max(r.latestLedger, p.latestLedger), liveUntil: Math.min(...lives) };
+}
+
+/**
+ * One ExtendFootprintTTL from `payer` (the owner) over the account's two
+ * Parachute rules and the PolicyData they name, extended to the network's
+ * maxEntryTtl - 1 (the most ExtendFootprintTTLOp accepts; 180 days on testnet):
+ * past the 30 days a public keeper needs before it keeps them alive. It needs
+ * no authorization, only the payer's signature on the transaction. Simulated
+ * and assembled; the caller signs and sends it.
+ */
+export async function ozExtendRules(c: Chain, payer: string, account: string, rules: { pool: number; debt: number }): Promise<Transaction> {
+  const [{ keys }, { maxEntryTtl }] = await Promise.all([ozRuleTtlEntries(c, account, rules), stateArchival(c)]);
+  return prepareFootprintTx(c, payer, Operation.extendFootprintTtl({ extendTo: maxEntryTtl - 1 }), new SorobanDataBuilder().setReadOnly(keys).build(), "extend the Parachute rules");
+}
+
+/** True while the rules live too short for a public keeper to keep them alive (OzStatus.rulesLive). */
+export const ozRulesShort = (o: OzStatus | null | undefined): boolean => !!o?.rulesLive && o.rulesLive.liveUntil - o.rulesLive.latestLedger <= WATCHED_EXTEND_WITHIN_LEDGERS;
+
+/** /protect's step for ozExtendRules, once both rules are in. */
+export function ozExtendPlan(account: string, rules: { pool: number; debt: number }): Plan {
+  return {
+    id: "oz-rule-ttl",
+    title: "Keep the Parachute rules alive",
+    summary: [
+      `Pays the rent for your two Parachute rules (rules ${rules.pool} and ${rules.debt}) and the policy entry they name for about 180 days, the most the network allows. It changes nothing else and needs no authorization from your account.`,
+      `The public keepers keep a smart account's rules alive only once they live more than ${WATCHED_EXTEND_WITHIN_LEDGERS / LEDGERS_PER_DAY} days: OpenZeppelin's account extends them to 30 days when it reads them, never further. From there the keepers extend them before they run out.`,
+    ],
+    build: { kind: "oz-extend", account, rules },
+  };
+}
+
+/** Any plan as a transaction from `source`, simulated and assembled, for the caller to sign. */
+export async function preparePlan(c: Chain, source: string, plan: Plan): Promise<Transaction> {
+  const b = plan.build;
+  if (b.kind === "soroban") return prepareOp(c, source, b.op, plan.title, planOpts(b));
+  if (b.kind === "classic") return prepareClassic(c, source, b.ops);
+  return ozExtendRules(c, source, b.account, b.rules);
 }
 
 /** Pause or resume through the policy: policy.set_paused(account, paused), which the account authorizes (its Default rule). */

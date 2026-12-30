@@ -9,7 +9,8 @@
 //      rule 0), then the owner adds the two Parachute rules, one transaction each:
 //      `CallContract(pool)` and `CallContract(debt asset)`, no signers, the policy
 //      (contracts.oz_policy or blendTestnetPool.oz_policy) as their one policy; check
-//      `policy.rules(account)` names them;
+//      `policy.rules(account)` names them; the owner pays the rules' rent (core ozExtendRules) and
+//      checks they live more than 30 days, which a public keeper needs to keep them alive;
 //   3. friendbot funds the account; the owner supplies 10,000 XLM, borrows 1,710 PUSD and keeps it
 //      as the reserve, and registers with the live guard (trigger 1.05, target 1.15, cap 500). Every
 //      owner call goes through the Default rule: the owner's AuthPayload names Delegated(owner), and
@@ -32,6 +33,7 @@ import { Account, Asset, BASE_FEE, Keypair, Operation, rpc, scValToNative, type 
 import * as core from "../packages/core/src/index.ts";
 import { poolViews } from "../packages/core/src/keeper-run.ts";
 import { blendFaucet } from "./lib/blend-faucet.ts";
+import { extendRules } from "./lib/oz-owner.ts";
 import { chain, explain, loadState, log, read, REQ, request, ROOT, S7, saltFor, saveState, sv, txLink } from "./lib/net.ts";
 
 const arg = (n: string): string | undefined => {
@@ -162,6 +164,10 @@ async function main(): Promise<void> {
     if (!rules || rules.pool !== ids[0] || rules.debt !== ids[1]) throw new Error(`policy.rules(${acct}) is ${JSON.stringify(rules)}, the account made rules ${ids}`);
     record.rules = rules;
     log(`policy.rules: pool ${rules.pool}, debt ${rules.debt}; paused ${await core.ozPaused(chain, me, policy, acct)}`);
+    // The rules' rent: past the 30 days a public keeper needs before it keeps them alive.
+    const rent = await extendRules(owner, acct, rules);
+    sent("extend the rules' rent", rent);
+    log(`  the rules and their policy entry live ${rent.days.toFixed(1)} more days`);
 
     // 3. the loan and the registration
     await chain.server.fundAddress(acct);

@@ -8,12 +8,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Buffer } from "node:buffer";
 import { Address, Keypair, nativeToScVal, scValToNative, SorobanDataBuilder, StrKey, type Transaction, xdr } from "@stellar/stellar-sdk";
-import { cid, FakeLedger } from "./fake-chain.ts";
+import { cid, FakeLedger, MAX_ENTRY_TTL } from "./fake-chain.ts";
+import { sendAndPoll } from "./chain.ts";
+import { ozExtendRules, ozRulesShort, ozRuleTtlEntries } from "./oz-protect.ts";
+import { readback } from "./protect.ts";
 import { authFor, OZ_BACKOFF_MS, OZ_POLICY_READS_PER_RUN, ourRegistrations, ozPolicyChanged, reviveOzCandidates, runOnce } from "./keeper-run.ts";
 import { freshState, OZ_RECHECK_MS } from "./keeper-state.ts";
 import { type AccountAuth, accountType, NotProtected, ozAuthPayload, ozContexts, ozRescueRuleIds, type OzRules, ozWasms, policyOf } from "./oz.ts";
 import { Keeper } from "./rescuer.ts";
-import { codeKey, dependencyEntries, instanceKey, LEDGERS_PER_DAY, maintainTtl, OZ_EXTEND_WITHIN_LEDGERS, ozAccountKey, ozRuleCheck, ozRuleEntry, registrationKey } from "./ttl.ts";
+import { codeKey, dependencyEntries, instanceKey, LEDGERS_PER_DAY, maintainTtl, OZ_EXTEND_WITHIN_LEDGERS, ozAccountKey, ozRuleCheck, ozRuleEntry, registrationKey, WATCHED_EXTEND_WITHIN_LEDGERS } from "./ttl.ts";
 
 const OURS = "aa".repeat(32);
 const OZ = "0c".repeat(32);
@@ -273,6 +276,51 @@ test("TTL: a new OZ account at 29 days costs the keeper nothing; once its owner 
   const later = await dependencyEntries(l.chain(), deps, { log: () => {}, ozUpkeep: upkeep });
   await maintainTtl(l.chain(), kp, later, () => {});
   assert.ok(touches().some((t) => t.kind === "extend" && t.keys.includes(ozAccountKey(OZ_WITH, "ContextRuleData", 1).toXDR("base64"))));
+});
+
+test("ozExtendRules: a new OZ account's rules and policy entry end at the network maximum, past 30 days, and the keeper then keeps them alive", async () => {
+  const l = new FakeLedger(LATEST);
+  // As OZ leaves them: written at the minimum TTL and extended to 30 days at most when read (29 days left here).
+  const young = LATEST + 29 * D;
+  ozInstall(l, OZ_WITH, { liveUntil: young });
+  l.registration(GUARD, OZ_WITH, young);
+  l.put(registrationKey(POLICY, OZ_WITH), {}, young);
+  const c = l.chain();
+  const before = await ozRuleTtlEntries(c, OZ_WITH, RULES);
+  assert.equal(before.liveUntil, young);
+  assert.equal(ozRulesShort({ rulesLive: before } as never), true);
+  const want = [ozAccountKey(OZ_WITH, "ContextRuleData", 1), ozAccountKey(OZ_WITH, "ContextRuleData", 2), ozAccountKey(OZ_WITH, "PolicyData", 0)].map((k) => k.toXDR("base64"));
+  assert.deepEqual(before.keys.map((k) => k.toXDR("base64")), want);
+
+  const owner = Keypair.random();
+  const tx = await ozExtendRules(c, owner.publicKey(), OZ_WITH, RULES);
+  assert.equal(tx.source, owner.publicKey(), "the owner pays");
+  assert.equal(tx.operations.length, 1);
+  assert.equal(tx.operations[0]!.type, "extendFootprintTtl");
+  assert.equal((tx.operations[0] as unknown as { extendTo: number }).extendTo, MAX_ENTRY_TTL - 1);
+  const rb = readback(tx, st, { [OZ_WITH]: "your smart account" });
+  assert.equal(rb.auths.length, 0, "nothing to authorize");
+  assert.match(rb.calls[0]!, /^extend the rent of your smart account ContextRuleData\(1\), your smart account ContextRuleData\(2\), your smart account PolicyData\(0\) to 3,110,399 ledgers past the ledger it lands in \(about 180 days\)/);
+  tx.sign(owner);
+  await sendAndPoll(c, tx, "extend the Parachute rules");
+  const sent = l.sent.at(-1)!;
+  assert.equal(sent.kind, "extend");
+  assert.deepEqual([...sent.keys].sort(), [...want].sort(), "exactly the two rules and their PolicyData");
+
+  const after = await ozRuleTtlEntries(c, OZ_WITH, RULES);
+  assert.equal(after.liveUntil, LATEST + MAX_ENTRY_TTL - 1);
+  assert.ok(after.liveUntil - after.latestLedger > WATCHED_EXTEND_WITHIN_LEDGERS, "past 30 days");
+  assert.equal(ozRulesShort({ rulesLive: after } as never), false);
+  const upkeep = new Set<string>();
+  await dependencyEntries(c, { contracts: [], registrations: [{ guard: GUARD, account: OZ_WITH }], accountWasm: OURS, ozWasm: [OZ], ozAccounts: [ozDep(OZ_WITH)] }, { log: () => {}, ozUpkeep: upkeep });
+  assert.ok(upkeep.has(OZ_WITH), "admitted to TTL upkeep");
+});
+
+test("ozRulesShort: at exactly 30 days the keeper would not admit the rules yet; one ledger more, it would", () => {
+  const at = (left: number) => ozRulesShort({ rulesLive: { latestLedger: LATEST, liveUntil: LATEST + left } } as never);
+  assert.equal(at(WATCHED_EXTEND_WITHIN_LEDGERS), true);
+  assert.equal(at(WATCHED_EXTEND_WITHIN_LEDGERS + 1), false);
+  assert.equal(ozRulesShort({ rulesLive: null } as never), false, "no rules yet: nothing to extend");
 });
 
 test("TTL: each pass reads the rule ids again, so rotated rules are the ones watched", async () => {

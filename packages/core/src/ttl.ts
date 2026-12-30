@@ -461,9 +461,15 @@ const group = (e: TtlEntry): "infra" | "watched" => e.group ?? "infra";
 
 /** A signed ExtendFootprintTTL or RestoreFootprint transaction and the most it can cost (its declared fee, stroops). */
 async function prepareTtlTx(c: Chain, kp: Keypair, op: xdr.Operation, data: xdr.SorobanTransactionData, label: string): Promise<{ tx: Transaction; maxFee: bigint }> {
-  const me = kp.publicKey();
-  const seq = (await c.server.getAccount(me)).sequenceNumber();
-  const tx = new TransactionBuilder(new Account(me, seq), { fee: BASE_FEE, networkPassphrase: c.passphrase })
+  const ready = await prepareFootprintTx(c, kp.publicKey(), op, data, label);
+  ready.sign(kp);
+  return { tx: ready, maxFee: BigInt(ready.fee) };
+}
+
+/** An ExtendFootprintTTL or RestoreFootprint transaction from `source`, simulated and assembled, not signed. */
+export async function prepareFootprintTx(c: Chain, source: string, op: xdr.Operation, data: xdr.SorobanTransactionData, label: string): Promise<Transaction> {
+  const seq = (await c.server.getAccount(source)).sequenceNumber();
+  const tx = new TransactionBuilder(new Account(source, seq), { fee: BASE_FEE, networkPassphrase: c.passphrase })
     .setSorobanData(data)
     .addOperation(op)
     .setTimeout(300)
@@ -474,9 +480,7 @@ async function prepareTtlTx(c: Chain, kp: Keypair, op: xdr.Operation, data: xdr.
   // first. An entry read as live a moment ago is archived now: the next pass restores it.
   if (rpc.Api.isSimulationRestore(sim)) throw new NeedsRestore(`${label}: an entry was archived since it was read; the next pass restores it`);
   if (!rpc.Api.isSimulationSuccess(sim)) throw new Error(`${label}: unexpected simulation response`);
-  const ready = rpc.assembleTransaction(tx, withFeeMargin(sim)).build();
-  ready.sign(kp);
-  return { tx: ready, maxFee: BigInt(ready.fee) };
+  return rpc.assembleTransaction(tx, withFeeMargin(sim)).build();
 }
 
 /**

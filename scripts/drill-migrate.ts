@@ -84,8 +84,7 @@ async function main(): Promise<void> {
     return r;
   };
   const sendPlan = async (p: core.Plan) => {
-    const b = p.build;
-    const tx = b.kind === "soroban" ? await core.prepareOp(chain, me, b.op, p.title, core.planOpts(b)) : await core.prepareClassic(chain, me, b.ops);
+    const tx = await core.preparePlan(chain, me, p);
     return send(p.title, tx);
   };
 

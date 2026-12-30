@@ -17,8 +17,7 @@ const me = user.publicKey();
 
 /** Prepare (simulate, add the account owner's auth), sign once, submit, print the link. */
 async function send(plan: core.Plan): Promise<void> {
-  const b = plan.build;
-  const tx: Transaction = b.kind === "soroban" ? await core.prepareOp(chain, me, b.op, plan.title, core.planOpts(b)) : await core.prepareClassic(chain, me, b.ops);
+  const tx: Transaction = await core.preparePlan(chain, me, plan);
   tx.sign(user);
   const sent = await core.sendAndPoll(chain, tx, plan.title);
   console.log(`${plan.title}: ${core.txLink(chain, sent.hash)}`);

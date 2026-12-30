@@ -41,7 +41,7 @@ import { join } from "node:path";
 import * as core from "../packages/core/src/index.ts";
 import { type Keypair, Operation, xdr } from "@stellar/stellar-sdk";
 import { chain, createKey, deployContract, type Deployment, invoke, loadKey, loadState, log, read, REQ, request, ROOT, S7, saltFor, sv, txLink } from "./lib/net.ts";
-import { sendAsOwner } from "./lib/oz-owner.ts";
+import { extendRules, sendAsOwner } from "./lib/oz-owner.ts";
 
 type Spec = { name: "healthy" | "paused"; borrow: bigint; trigger: bigint; target: bigint; cap: bigint; pause: boolean };
 const ALL_SPECS: Spec[] = [
@@ -165,6 +165,9 @@ async function ozTargets(st: Deployment, owner: Keypair, file: string): Promise<
     const rules = await core.ozRules(chain, me, policy, acct);
     if (!rules) throw new Error(`policy.rules(${acct}) reports no rules after both add_context_rule calls`);
     log(`  policy.rules: pool ${rules.pool}, debt ${rules.debt}`);
+    const rent = await extendRules(owner, acct, rules);
+    txs["extend the rules' rent"] = rent.hash;
+    log(`  extend the rules' rent: ${txLink(rent.hash)} (they live ${rent.days.toFixed(1)} more days)`);
     await chain.server.fundAddress(acct);
     const self3 = [sv.addr(acct), sv.addr(acct), sv.addr(acct)];
     await step("supply 10,000 XLM", call(pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, 10_000n * S7)])]), acct, busy);

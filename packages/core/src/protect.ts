@@ -107,7 +107,9 @@ export type Plan = {
   summary: string[];
   build:
     | { kind: "soroban"; op: xdr.Operation; owners?: Record<string, string>; custom?: Record<string, CustomSigner>; cpuMarginPct?: number; readWrite?: ReadWriteRule[] }
-    | { kind: "classic"; ops: xdr.Operation[] };
+    | { kind: "classic"; ops: xdr.Operation[] }
+    /** an ExtendFootprintTTL over an OZ account's two Parachute rules (oz-protect.ts ozExtendRules) */
+    | { kind: "oz-extend"; account: string; rules: { pool: number; debt: number } };
 };
 
 /**
@@ -397,6 +399,18 @@ export function readback(tx: Transaction, st: Deployment, names: Names): Readbac
             : name(Address.fromScAddress(cr.value.address ?? cr.value.addressCredentials!.address).toString());
         auths.push(`${who} authorizes:`, ...lines);
       }
+    } else if (op.type === "extendFootprintTtl") {
+      // ExtendFootprintTTLOp extends every read-only footprint entry to ledgerSeq + extendTo (ttl.ts header).
+      const extendTo = (op as unknown as { extendTo: number }).extendTo;
+      const env = tx.toEnvelope() as unknown as { v1: { tx: { ext: { sorobanData?: { resources: { footprint: { readOnly: xdr.LedgerKey[] } } } } } } };
+      const what = (env.v1.tx.ext.sorobanData?.resources.footprint.readOnly ?? []).map((k) => {
+        if (k.type !== "contractData") return String(k.type);
+        const owner = name(Address.fromScAddress(k.contractData.contract).toString());
+        if (k.contractData.key.type === "scvLedgerKeyContractInstance") return `${owner} instance`;
+        const v = scValToNative(k.contractData.key) as unknown;
+        return Array.isArray(v) && typeof v[0] === "string" ? `${owner} ${v[0]}(${v.slice(1).map(String).join(", ")})` : `${owner} entry`;
+      });
+      calls.push(`extend the rent of ${what.join(", ")} to ${extendTo.toLocaleString("en-US")} ledgers past the ledger it lands in (about ${Math.round(extendTo / 17_280)} days); no contract runs and nothing else changes`);
     } else if (op.type === "changeTrust") {
       const line = (op as unknown as { line: Asset }).line;
       calls.push(`add a ${line.getCode()} trustline (issuer ${name(line.getIssuer() ?? "?")}) to ${name(tx.source)}`);
