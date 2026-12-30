@@ -54,6 +54,7 @@
     "web:e2e:mobile": "npm run e2e:mobile -w web",
     "web:e2e:oz": "npm run e2e:oz -w web",
     "web:e2e:passkey": "npm run e2e:passkey -w web",
+    "web:brand": "npm run brand -w web",
     "web:gif": "npm run gif -w web",
     "keeper:worker:dev": "npm run dev -w keeper-worker",
     "alerts:service": "node keeper/src/alerts-service.ts"

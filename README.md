@@ -1,4 +1,4 @@
-# Parachute
+# <img src="docs/logo.svg" alt="Parachute logo" width="96" height="96" align="absmiddle"> Parachute
 
 [![Contracts](https://github.com/SohamJuneja/parachute/actions/workflows/contracts.yml/badge.svg)](https://github.com/SohamJuneja/parachute/actions/workflows/contracts.yml)
 [![Web demo](https://github.com/SohamJuneja/parachute/actions/workflows/pages.yml/badge.svg)](https://github.com/SohamJuneja/parachute/actions/workflows/pages.yml)
