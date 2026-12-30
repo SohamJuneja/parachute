@@ -14,6 +14,7 @@
     "e2e:mobile": "node e2e/mobile.mjs",
     "e2e:break": "node e2e/break.mjs",
     "e2e:oz": "node e2e/oz.mjs",
+    "e2e:passkey": "node e2e/passkey.mjs",
     "gif": "node e2e/gif.mjs"
   },
   "devDependencies": {

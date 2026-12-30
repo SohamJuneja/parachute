@@ -39,26 +39,13 @@ import { Address, contract, Keypair, xdr } from "@stellar/stellar-sdk";
 import { Buffer } from "buffer";
 import { type AuthDigestScheme, MemoryStorage, SmartAccountKit, type StorageAdapter } from "smart-account-kit";
 import type { CustomSigner } from "./chain.ts";
+import { PASSKEY_KIT } from "./passkey-kit.ts";
 import { ozContexts } from "./oz.ts";
 import { ozExternal } from "./oz-protect.ts";
 import type { Plan } from "./protect.ts";
 
-/** The kit this path is built on, and what SDF says of it. */
-export const PASSKEY_KIT = {
-  name: "smart-account-kit",
-  version: "0.11.1",
-  repo: "https://github.com/stellar/smart-account-kit",
-  release: "https://github.com/stellar/smart-account-kit/releases/tag/v0.11.1",
-  /** the kit's README, "Security status" (v0.11.1) */
-  audit:
-    "SDF's Smart Account Kit is unaudited: its README says the SDK, demo, relayer proxy and indexer integration have not received an independent third-party security audit. OpenZeppelin's audit of the smart-account contracts (rc v0.7.0) has a different scope.",
-  /**
-   * SDF's WebAuthn verifier on testnet, the kit's default (demo/.env.example
-   * VITE_WEBAUTHN_VERIFIER_ADDRESS, docs/deployments-protocol-27-2026-07-09.md;
-   * stellar-contracts 1e513890). It checks a passkey signature for the account.
-   */
-  verifier: "CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F",
-} as const;
+export { IndexedDBStorage, MemoryStorage, SmartAccountKit, type StorageAdapter } from "smart-account-kit";
+export { PASSKEY_KIT };
 
 /** The account functions the kit signs only on its admin path (smart-account-kit dist/kit/auth-payload.js WALLET_MUTATION_FUNCTIONS). */
 const ADMIN = new Set(["execute", "upgrade", "add_policy", "remove_policy", "add_signer", "remove_signer", "add_context_rule", "remove_context_rule", "batch_add_signer", "update_context_rule_name", "update_context_rule_valid_until"]);
@@ -113,7 +100,13 @@ export function passkeyKit(o: PasskeyKitOptions): SmartAccountKit {
 
 /** The passkey's on-chain signer: External(WebAuthn verifier, uncompressed P-256 public key ++ credential id), as the kit deploys it (utils.js buildKeyData). */
 export function passkeySigner(publicKey: Uint8Array, credentialId: string): xdr.ScVal {
-  return ozExternal(PASSKEY_KIT.verifier, Buffer.concat([Buffer.from(publicKey), Buffer.from(credentialId, "base64url")]));
+  return ozExternal(PASSKEY_KIT.verifier, Buffer.concat([Buffer.from(publicKey), fromBase64Url(credentialId)]));
+}
+
+/** base64url (a WebAuthn credential id) to bytes; the browser's buffer polyfill knows only base64. */
+export function fromBase64Url(s: string): Buffer {
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/");
+  return Buffer.from(b64 + "=".repeat((4 - (b64.length % 4)) % 4), "base64");
 }
 
 /** The connected passkey's signer, read from the kit's storage. */
