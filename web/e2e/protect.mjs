@@ -10,6 +10,9 @@
 //   paused) -> resume -> crash drill (a rescue must land and show in the
 //   history with its tx link and the keeper's fee) -> change settings ->
 //   PUSD trustline -> withdraw reserve -> repay.
+// The dashboard's oracle check must say, calmly, that the demo oracle is off the
+// market and why that is expected on the demo pool. At the end the page is reloaded with the
+// providers' XLM price following the pool's (oracle.mjs), and it must say they agree.
 // It also opens the Wallets Kit picker once to check the kit loads (no wallet
 // is installed in the test profile, so nothing is connected).
 //
@@ -24,6 +27,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { preview } from "vite";
+import { marketFollowsPool, oracleShown } from "./oracle.mjs";
 import { overflowReport } from "./overflow.mjs";
 
 const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -207,6 +211,21 @@ try {
     console.log(`[${secs()}] alerts link: ${alerts.href}`);
   } else if (alerts.href) throw new Error(`an alerts link with no bot in deployments/alerts.json: ${alerts.href}`);
 
+  // ---------- the oracle check: the demo oracle is not the market, and the page says so ----------
+  const warned = await oracleShown(page);
+  report.oracle = { live: warned };
+  console.log(`[${secs()}] oracle check (live providers): ${warned.verdict}: ${warned.text}`);
+  if (warned.verdict !== "expected" || !/this pool's oracle is \d+% off the market, as expected here/.test(warned.text)) throw new Error("the oracle check does not say the demo pool is off the market");
+  if (/Warning/.test(warned.text) || warned.boxed) throw new Error("the demo pool's expected disagreement looks like a warning");
+  if (!/expected on the demo pool: its oracle is a demo oracle, set by hand and crashed on purpose/.test(warned.text)) throw new Error("the oracle check does not say why that is expected on the demo pool");
+  await page.click('[data-testid="oracle-check"] summary');
+  const rows = await page.$$eval('[data-testid="oracle-table"] tr', (trs) => trs.map((t) => t.innerText.replace(/\s+/g, " ")));
+  report.oracle.rows = rows;
+  for (const p of ["The pool's oracle", "Reflector", "RedStone", "Chainlink", "Pyth", "Median"]) if (!rows.some((r) => r.includes(p))) throw new Error(`the oracle table lacks ${p}`);
+  await checkWidth("oracle check, table open");
+  if (process.env.E2E_ORACLE_SCREENSHOT) await (await page.$('[data-testid="dashboard"]')).screenshot({ path: fromCaller(process.env.E2E_ORACLE_SCREENSHOT) });
+  await page.click('[data-testid="oracle-check"] summary');
+
   // ---------- pause: a rescue is refused ----------
   await signed("pause protection", "pause", ["set_paused(true)"]);
   await until("paused", () => document.querySelector('[data-testid="protection-status"]')?.textContent === "Protection paused");
@@ -244,6 +263,20 @@ try {
   mkdirSync(dirname(SCREENSHOT), { recursive: true });
   await page.screenshot({ path: SCREENSHOT, fullPage: true });
   console.log(`screenshot: ${SCREENSHOT}`);
+
+  // ---------- the oracle check when the providers agree with the pool ----------
+  const changed = await marketFollowsPool(page);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="use-test-key"]');
+  await page.click('[data-testid="use-test-key"]');
+  await until("dashboard after a reload", () => document.body.dataset.stage === "dashboard");
+  // A visitor's crash landing between two reads of one check can still split them; the next check (60 s at most) agrees.
+  const calm = await oracleShown(page, ["agree"], 90_000).catch(async () => oracleShown(page));
+  report.oracle.agreeing = { ...calm, repliesChanged: changed() };
+  console.log(`[${secs()}] oracle check (providers' XLM following the pool's, ${changed()} replies changed): ${calm.verdict}: ${calm.text}`);
+  if (calm.verdict !== "agree" || changed() < 3 || !/the pool's prices agree with the market\. XLM is/.test(calm.text)) throw new Error("the oracle check does not say the pool and the providers agree");
+  await checkWidth("oracle check, agreeing");
+  if (process.env.E2E_ORACLE_SCREENSHOT) await (await page.$('[data-testid="dashboard"]')).screenshot({ path: fromCaller(process.env.E2E_ORACLE_SCREENSHOT.replace(/(\.png)?$/, "-agree.png")) });
 } catch (e) {
   failed = true;
   console.error(`FAILED at ${secs()}: ${e?.message ?? e}`);

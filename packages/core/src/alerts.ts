@@ -5,13 +5,20 @@
 // - Rescues come from both guards' "rescue" events (allRescues, the reader
 //   the status badge uses), so an alert fires whichever keeper landed it.
 // - Every CONDITION_EVERY_MS the service reads each watched account and
-//   checks three conditions: HF within 0.02 of the trigger, the reserve below
+//   checks four conditions: HF within 0.02 of the trigger, the reserve below
 //   what one rescue needs (stress.ts oneRescueNeed), and protection paused for
 //   over 24 h (from the account's ["parachute", "paused"] event,
-//   contracts/account/src/lib.rs PausedChanged).
+//   contracts/account/src/lib.rs PausedChanged). A fourth is about the pool: its
+//   oracle more than 5% off the median of Stellar's oracle providers
+//   (oracle-check.ts), sent to accounts with a debt there. It is a warning only;
+//   rescues follow the pool's oracle. A check that could not be made neither
+//   sends nor ends a spell.
 // - At most one alert per kind per account per hour (ALERT_MIN_GAP_MS). A
 //   condition that stays true is repeated once a day (ALERT_REPEAT_MS), not
 //   every hour; it can fire again after it clears and comes back.
+// - The oracle warning on a pool whose oracle is a test oracle (the demo pool,
+//   Blend's TestnetV2) is always true and no risk, so each subscription gets it
+//   once, ever (Subs `told`); on any other pool it is limited like the rest.
 // - Bot commands: /start [account], /watch <account>, /unwatch [account],
 //   /list, /help. "t.me/<bot>?start=<account>" opens the chat and sends
 //   "/start <account>" (https://core.telegram.org/bots/features#deep-linking:
@@ -27,7 +34,8 @@
 import { scValToNative, StrKey, xdr } from "@stellar/stellar-sdk";
 import { type Chain, sv, txLink, view } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
-import { contractCodes } from "./errors.ts";
+import { contractCodes, describeError } from "./errors.ts";
+import { assetLine, fmtDeviation, type OracleCheck, oracleCheck, oraclePoolOf } from "./oracle-check.ts";
 import { fmtAmount, fmtHf, readMarketView, type RescueLine, allRescues, rescueRepaid, short } from "./protect.ts";
 import { oneRescueNeed } from "./stress.ts";
 
@@ -45,11 +53,17 @@ export const MAX_CHATS = 5_000;
 export const MAX_TEXT = 4096;
 export const PROTECT_URL = "https://sohamjuneja.github.io/parachute/protect/";
 
-export type AlertKind = "rescued" | "near_trigger" | "low_reserve" | "paused_long";
-export const ALERT_KINDS: readonly AlertKind[] = ["rescued", "near_trigger", "low_reserve", "paused_long"];
+export type AlertKind = "rescued" | "near_trigger" | "low_reserve" | "paused_long" | "oracle_off";
+export const ALERT_KINDS: readonly AlertKind[] = ["rescued", "near_trigger", "low_reserve", "paused_long", "oracle_off"];
 
 /** The subscriptions file. Chat ids are strings: Telegram's can exceed 2^31. */
-export type Subs = { version: 1; chats: Record<string, { accounts: string[]; since: string }> };
+export type Subs = { version: 1; chats: Record<string, ChatSubs> };
+export type ChatSubs = {
+  accounts: string[];
+  since: string;
+  /** accounts this chat already had the expected oracle warning for; /unwatch forgets it with the subscription */
+  told?: string[];
+};
 /** Everything else the service keeps between restarts. */
 export type AlertState = {
   version: 1;
@@ -73,7 +87,8 @@ export function adoptSubs(v: unknown): Subs {
   const chats: Subs["chats"] = {};
   for (const [id, c] of Object.entries(s.chats)) {
     const accounts = Array.isArray(c?.accounts) ? c.accounts.filter(isContractId) : [];
-    if (accounts.length) chats[id] = { accounts: [...new Set(accounts)], since: String(c.since ?? "") };
+    const told = Array.isArray(c?.told) ? c.told.filter((a) => accounts.includes(a)) : [];
+    if (accounts.length) chats[id] = { accounts: [...new Set(accounts)], since: String(c.since ?? ""), ...(told.length ? { told: [...new Set(told)] } : {}) };
   }
   return { version: 1, chats };
 }
@@ -150,14 +165,16 @@ export type LoanStatus = {
   pausedSince: number | null;
   /** false: the pause began before `pausedSince` (the oldest ledger the RPC keeps) */
   pausedSinceExact: boolean;
+  /** the pool's oracle against the providers' median; null when the check could not be made */
+  oracle: OracleCheck | null;
 };
 
 export type AlertRescue = RescueLine & { pool: string; code: string; guard: string };
 
 /** What the service reads from chain. chainAlertSource is the real one; tests pass a fake. */
 export type AlertSource = {
-  /** the pool an account is protected in, or null when no guard has it registered */
-  registeredPool(account: string): Promise<string | null>;
+  /** the pool an account is protected in, or null when no guard has it registered; `oracleNote` when its oracle is a test oracle */
+  registeredPool(account: string): Promise<{ name: string; oracleNote?: string } | null>;
   /** rescues on every guard from `next` on (by guard; missing: from the latest ledger), and where to resume */
   rescues(next: Readonly<Record<string, number>>): Promise<{ events: AlertRescue[]; next: Record<string, number> }>;
   /** null when no guard has the account registered any more */
@@ -190,8 +207,23 @@ export function conditions(l: LoanStatus, now: number): Record<Exclude<AlertKind
     const since = l.pausedSinceExact ? `since ${when(l.pausedSince)}` : `since before ${when(l.pausedSince)}`;
     paused = `${name}: protection has been paused ${since}, over 24 h. Keepers skip a paused account, so nothing rescues it. Resume it on ${PROTECT_URL}`;
   }
-  return { near_trigger: near, low_reserve: low, paused_long: paused };
+  let oracle: string | null = null;
+  const worst = l.oracle?.worst;
+  if (hasDebt(l) && l.oracle?.verdict === "disagree" && worst) {
+    oracle = [
+      `${name}: your pool's oracle disagrees with the market by ${fmtDeviation(worst.deviationPct!)}. ${assetLine(worst)}`,
+      ...(l.oracle.expected ? [`${l.oracle.expected} You get this message once.`] : []),
+      "This is only a warning. Rescues and Blend's liquidations both follow the pool's oracle, so your protection works as before.",
+    ].join("\n");
+  }
+  return { near_trigger: near, low_reserve: low, paused_long: paused, oracle_off: oracle };
 }
+
+/** A loan with no debt cannot be liquidated, so the pool's price is no risk to it. An unreadable HF counts as a debt. */
+const hasDebt = (l: LoanStatus): boolean => l.hf !== null || l.hfError !== undefined;
+
+/** Whether the oracle check says nothing about `l` either way: no check, or an asset it could not compare. */
+const oracleUnknown = (l: LoanStatus): boolean => hasDebt(l) && (l.oracle === null || l.oracle.verdict === "unknown");
 
 /** The "rescued" alert. `keeper` is the keeper's name (or address); `url` the transaction's explorer link. */
 export function rescueText(r: AlertRescue, keeper: string, url: string): string {
@@ -213,7 +245,7 @@ export const HELP = [
   "/unwatch <account>: stop one; /unwatch alone stops all",
   "/list: what this chat watches",
   "",
-  "Alerts: a rescue landed; health factor within 0.02 of your trigger; the reserve below what one rescue needs; protection paused for over 24 h. At most one of each kind per account an hour.",
+  "Alerts: a rescue landed; health factor within 0.02 of your trigger; the reserve below what one rescue needs; protection paused for over 24 h; your pool's oracle more than 5% off the market. At most one of each kind per account an hour.",
 ].join("\n");
 
 /** The commands the bot registers with setMyCommands. */
@@ -235,8 +267,8 @@ export async function watch(subs: Subs, chat: string, account: string, source: P
   if (!c && Object.keys(subs.chats).length >= MAX_CHATS) return { reply: "The alerts service is full right now. Try again later.", changed: false };
   const pool = await source.registeredPool(account);
   if (!pool) return { reply: `${short(account)} is not registered with a Parachute guard. Turn on protection on ${PROTECT_URL} first.`, changed: false };
-  subs.chats[chat] = { accounts: [...(c?.accounts ?? []), account], since: c?.since || now.toISOString() };
-  return { reply: `Watching ${short(account)} (${pool}). You will get an alert when a keeper rescues it, when its health factor is within 0.02 of your trigger, when the reserve is below what one rescue needs, and when protection has been paused for over 24 h.`, changed: true };
+  subs.chats[chat] = { ...c, accounts: [...(c?.accounts ?? []), account], since: c?.since || now.toISOString() };
+  return { reply: `Watching ${short(account)} (${pool.name}). You will get an alert when a keeper rescues it, when its health factor is within 0.02 of your trigger, when the reserve is below what one rescue needs, when protection has been paused for over 24 h, and when your pool's oracle is more than 5% off the market.${pool.oracleNote ? ` ${pool.oracleNote}` : ""}`, changed: true };
 }
 
 export function unwatch(subs: Subs, chat: string, account?: string): CommandResult {
@@ -248,6 +280,7 @@ export function unwatch(subs: Subs, chat: string, account?: string): CommandResu
   }
   if (!c.accounts.includes(account)) return { reply: `This chat does not watch ${short(account)}.`, changed: false };
   c.accounts = c.accounts.filter((a) => a !== account);
+  if (c.told) c.told = c.told.filter((a) => a !== account);
   if (!c.accounts.length) delete subs.chats[chat];
   return { reply: `Stopped alerts for ${short(account)}.`, changed: true };
 }
@@ -473,6 +506,21 @@ export class AlertBot {
     return sent;
   }
 
+  /** Sends `text` to each chat that has not had it for `account` in this subscription. A failed send is tried again at the next check. */
+  private async tellOnce(account: string, chats: string[], text: string): Promise<number> {
+    let sent = 0;
+    for (const chat of chats) {
+      if (this.subs.chats[chat]?.told?.includes(account)) continue;
+      if (!(await this.send(chat, text))) continue;
+      sent++;
+      const c = this.subs.chats[chat];
+      if (c?.accounts.includes(account)) c.told = [...(c.told ?? []), account];
+      this.o.saveSubs(this.subs);
+    }
+    if (sent) this.o.log("alert sent", { kind: "oracle_off", account, chats: sent, once: true });
+    return sent;
+  }
+
   /** Reads every watched account and sends the condition alerts that are due. */
   async conditionTick(): Promise<number> {
     const w = watchers(this.subs);
@@ -489,7 +537,12 @@ export class AlertBot {
       if (!l) continue;
       const now = this.now();
       const c = conditions(l, now);
-      for (const kind of ["near_trigger", "low_reserve", "paused_long"] as const) {
+      for (const kind of ["near_trigger", "low_reserve", "paused_long", "oracle_off"] as const) {
+        if (kind === "oracle_off" && oracleUnknown(l)) continue;
+        if (kind === "oracle_off" && l.oracle?.expected) {
+          if (c.oracle_off !== null) sent += await this.tellOnce(account, chats, c.oracle_off);
+          continue;
+        }
         if (!conditionDue(this.state, account, kind, c[kind] !== null, now)) continue;
         for (const chat of chats) if (await this.send(chat, c[kind]!)) sent++;
         this.o.log("alert sent", { kind, account, chats: chats.length });
@@ -512,6 +565,8 @@ type AccountCfg = { trigger: bigint; target: bigint; cap: bigint };
 const pausedTopics = [xdr.ScVal.scvSymbol("parachute").toXDR("base64"), xdr.ScVal.scvSymbol("paused").toXDR("base64")];
 /** Ledger in a getEvents cursor (its high 32 bits). */
 const cursorLedger = (cursor: string): number => Number(BigInt(cursor.split("-")[0]!) >> 32n);
+/** Shorter than the service's 60 s condition check, so each check reads the oracles once per pool. */
+const ORACLE_CHECK_EVERY_MS = 50_000;
 /** Testnet ledgers close about every 5 s; used only to date the oldest ledger the RPC keeps. */
 const LEDGER_MS = 5_000;
 
@@ -519,13 +574,29 @@ const LEDGER_MS = 5_000;
  * The real AlertSource. HF is guard.health (Blend's own math, read through the
  * guard), the trigger is guard.account_config, the reserve is the debt asset's
  * balance in the account, and one rescue's need is oneRescueNeed on the pool's
- * positions (read by reserve index, so it fits both pools).
+ * positions (read by reserve index, so it fits both pools). The oracle check is
+ * per pool, not per account: one is shared by every account read within
+ * ORACLE_CHECK_EVERY_MS.
  */
 export function chainAlertSource(c: Chain, pools: AlertPool[]): AlertSource {
   /** account -> pool name, cached once found (a registration is not undone) */
   const where = new Map<string, AlertPool>();
   /** account -> when its current pause began, cached while it stays paused */
   const pauseSeen = new Map<string, { since: number; exact: boolean }>();
+  /** pool -> its latest oracle check */
+  const checks = new Map<string, { at: number; check: Promise<OracleCheck | null> }>();
+
+  const oracleOf = (p: AlertPool): Promise<OracleCheck | null> => {
+    const pool = oraclePoolOf(p.st);
+    const known = checks.get(pool.pool);
+    if (known && Date.now() - known.at < ORACLE_CHECK_EVERY_MS) return known.check;
+    const check = oracleCheck(c, pool).catch((e) => {
+      c.warn(`oracle check of ${p.name} failed: ${describeError(e)}`);
+      return null;
+    });
+    checks.set(pool.pool, { at: Date.now(), check });
+    return check;
+  };
 
   const poolOf = async (account: string): Promise<{ p: AlertPool; cfg: AccountCfg } | null> => {
     const known = where.get(account);
@@ -561,7 +632,10 @@ export function chainAlertSource(c: Chain, pools: AlertPool[]): AlertSource {
 
   return {
     async registeredPool(account) {
-      return (await poolOf(account))?.p.name ?? null;
+      const p = (await poolOf(account))?.p;
+      if (!p) return null;
+      const oracleNote = oraclePoolOf(p.st).watchNote;
+      return { name: p.name, ...(oracleNote ? { oracleNote } : {}) };
     },
 
     async rescues(next) {
@@ -598,9 +672,10 @@ export function chainAlertSource(c: Chain, pools: AlertPool[]): AlertSource {
       } catch (e) {
         if (!contractCodes(e).includes(303)) hfError = e instanceof Error ? e.message.slice(0, 200) : String(e);
       }
-      const [paused, reserve] = await Promise.all([
+      const [paused, reserve, oracle] = await Promise.all([
         view<boolean>(c, account, "paused").catch(() => false),
         view<bigint>(c, debt, "balance", [sv.addr(account)]).then(BigInt),
+        oracleOf(p),
       ]);
       let oneRescue: bigint | null = null;
       if (hf !== null) {
@@ -623,7 +698,7 @@ export function chainAlertSource(c: Chain, pools: AlertPool[]): AlertSource {
         since = pauseSeen.get(account) ?? (await pausedSince(account));
         pauseSeen.set(account, since);
       } else pauseSeen.delete(account);
-      return { account, pool: p.name, code: p.st.assets.pusd!.code, hf, hfError, trigger: cfg.trigger, reserve, oneRescue, paused, pausedSince: since?.since ?? null, pausedSinceExact: since?.exact ?? false };
+      return { account, pool: p.name, code: p.st.assets.pusd!.code, hf, hfError, trigger: cfg.trigger, reserve, oneRescue, paused, pausedSince: since?.since ?? null, pausedSinceExact: since?.exact ?? false, oracle };
     },
   };
 }

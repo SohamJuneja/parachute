@@ -26,6 +26,7 @@ import {
   type TgUpdate,
 } from "./alerts.ts";
 import { cid } from "./fake-chain.ts";
+import { DEMO_ORACLE_NOTE, DEMO_WATCH_NOTE, judge, type OracleCheck, type ProviderPrice } from "./oracle-check.ts";
 import { short } from "./protect.ts";
 import { DEMO_MARKET, oneRescueNeed, positionFor, stressTest } from "./stress.ts";
 
@@ -95,8 +96,16 @@ const loan = (o: Partial<LoanStatus> = {}): LoanStatus => ({
   paused: false,
   pausedSince: null,
   pausedSinceExact: false,
+  oracle: null,
   ...o,
 });
+
+/** An oracle check with XLM at `poolPrice` on the pool and `market` on two providers (14 decimals). */
+const oracleAt = (poolPrice: bigint, market = 10_000_000_000_000n, o: Partial<OracleCheck> = {}): OracleCheck => {
+  const p = (provider: ProviderPrice["provider"]): ProviderPrice => ({ provider, contract: cid(8), price: market, ageS: 10, fresh: true });
+  const xlm = judge({ symbol: "XLM", code: "XLM", poolPrice, poolAgeS: 5, providers: [p("Reflector"), p("Chainlink")] });
+  return { name: "demo pool", pool: cid(6), oracle: cid(7), at: 0, assets: [xlm], verdict: xlm.disagrees ? "disagree" : "agree", worst: xlm, ...o };
+};
 
 const rescue = (o: Partial<AlertRescue> = {}): AlertRescue => ({
   hash: "ab".repeat(32),
@@ -120,8 +129,10 @@ const rescue = (o: Partial<AlertRescue> = {}): AlertRescue => ({
 class FakeSource implements AlertSource {
   loans = new Map<string, LoanStatus>([[A, loan()], [B, loan({ account: B })]]);
   events: AlertRescue[] = [];
+  /** set: the accounts' pool has a test oracle */
+  oracleNote?: string;
   async registeredPool(account: string) {
-    return this.loans.has(account) ? "demo pool" : null;
+    return this.loans.has(account) ? { name: "demo pool", oracleNote: this.oracleNote } : null;
   }
   async rescues(next: Readonly<Record<string, number>>) {
     const events = this.events;
@@ -277,7 +288,7 @@ test("condition alerts: within 0.02 of the trigger, reserve short of one rescue,
   assert.equal(conditions(loan({ paused: true, pausedSince: t - 23 * HOUR, pausedSinceExact: true }), t).paused_long, null);
   assert.match(conditions(loan({ paused: true, pausedSince: t - 25 * HOUR, pausedSinceExact: true }), t).paused_long!, /paused since \S+ \S+ UTC, over 24 h/);
   assert.match(conditions(loan({ paused: true, pausedSince: t - 7 * 24 * HOUR, pausedSinceExact: false }), t).paused_long!, /paused since before/);
-  for (const text of Object.values(conditions(loan({ hf: 10_600_000n, reserve: 0n, paused: true, pausedSince: 0, pausedSinceExact: true }), t))) assert.doesNotMatch(text!, /[\u2013\u2014]/);
+  for (const text of Object.values(conditions(loan({ hf: 10_600_000n, reserve: 0n, paused: true, pausedSince: 0, pausedSinceExact: true, oracle: oracleAt(30_000_000_000_000n) }), t))) assert.doesNotMatch(text!, /[\u2013\u2014]/);
 });
 
 test("rate limit: one per kind per account per hour; a condition that stays true repeats daily; a new spell after an hour", () => {
@@ -315,6 +326,92 @@ test("conditionTick sends to every watcher once, then holds; 429 waits retry_aft
   assert.equal(await bot.conditionTick(), 1);
   assert.equal(bot.subs.chats["43"], undefined);
   assert.deepEqual(bot.subs.chats["42"]?.accounts, [A]);
+});
+
+test("oracle alert: names the gap and both prices, says it is a warning only, labels a test oracle", () => {
+  const text = (o: Partial<LoanStatus>) => conditions(loan(o), 0).oracle_off;
+  assert.equal(
+    text({ oracle: oracleAt(30_000_000_000_000n) }),
+    [
+      `${short(A)} (demo pool): your pool's oracle disagrees with the market by 200%. XLM is $0.3000 on the pool's oracle; the median of Reflector and Chainlink is $0.1000.`,
+      "This is only a warning. Rescues and Blend's liquidations both follow the pool's oracle, so your protection works as before.",
+    ].join("\n"),
+  );
+  assert.ok(text({ oracle: oracleAt(30_000_000_000_000n, undefined, { expected: DEMO_ORACLE_NOTE }) })!.split("\n").includes(`${DEMO_ORACLE_NOTE} You get this message once.`));
+  assert.equal(text({ oracle: oracleAt(10_400_000_000_000n) }), null, "4% off");
+  assert.equal(text({ oracle: null }), null, "no check, no alert");
+  assert.equal(text({ hf: null, oracle: oracleAt(30_000_000_000_000n) }), null, "no debt: the price is no risk");
+  assert.ok(text({ hf: null, hfError: "StalePrice 304", oracle: oracleAt(30_000_000_000_000n) }), "an unreadable HF is not no debt");
+});
+
+test("oracle alert on any other pool: rate-limited like the others, and a check that could not be made does not end the spell", async () => {
+  const { tg, source, bot, now } = setup();
+  bot.subs.chats["42"] = { accounts: [A], since: "" };
+  const tick = async (oracle: OracleCheck | null) => {
+    source.loans.set(A, loan({ oracle }));
+    return bot.conditionTick();
+  };
+  const off = oracleAt(30_000_000_000_000n);
+  assert.equal(await tick(off), 1);
+  assert.match(tg.sent()[0]!.text, /your pool's oracle disagrees with the market by 200%/);
+  assert.equal(await tick(off), 0);
+  now.t += 2 * HOUR;
+  assert.equal(await tick(null), 0);
+  assert.equal(await tick({ ...off, verdict: "unknown", worst: null }), 0);
+  assert.equal(await tick(off), 0, "the same spell: the daily repeat is not due yet");
+  now.t += ALERT_REPEAT_MS;
+  assert.equal(await tick(off), 1, "a day later: reminded");
+  now.t += 2 * HOUR;
+  assert.equal(await tick(oracleAt(10_000_000_000_000n)), 0, "they agree again: the spell ends");
+  assert.equal(await tick(off), 1, "a new spell");
+});
+
+test("oracle alert on a test-oracle pool: once per subscription, whatever the time, the spell or a restart", async () => {
+  const { tg, source, bot, now, saved } = setup();
+  const off = oracleAt(30_000_000_000_000n, undefined, { expected: DEMO_ORACLE_NOTE });
+  source.loans.set(A, loan({ oracle: off }));
+  source.loans.set(B, loan({ account: B, oracle: off }));
+  bot.subs.chats["42"] = { accounts: [A], since: "" };
+  tg.fail.sendMessage = [{ error_code: 400, description: "Bad Request" }];
+  assert.equal(await bot.conditionTick(), 0, "a failed send does not count as told");
+  assert.equal(await bot.conditionTick(), 1);
+  assert.match(tg.sent().at(-1)!.text, /You get this message once\./);
+  assert.ok(saved.subs > 0, "the mark is saved with the subscription");
+  for (const gap of [60_000, HOUR, ALERT_REPEAT_MS, 30 * ALERT_REPEAT_MS]) {
+    now.t += gap;
+    assert.equal(await bot.conditionTick(), 0, `again after ${gap} ms`);
+  }
+  source.loans.set(A, loan({ oracle: oracleAt(10_000_000_000_000n, undefined, { expected: DEMO_ORACLE_NOTE }) }));
+  await bot.conditionTick();
+  now.t += ALERT_REPEAT_MS;
+  source.loans.set(A, loan({ oracle: off }));
+  assert.equal(await bot.conditionTick(), 0, "back after agreeing: still told");
+  assert.deepEqual(adoptSubs(JSON.parse(JSON.stringify(bot.subs))), bot.subs, "a restart keeps the mark");
+
+  // Another chat, and another account in the same chat, are subscriptions of their own.
+  bot.subs.chats["43"] = { accounts: [A], since: "" };
+  await handleCommand(`/watch ${B}`, "42", bot.subs, source);
+  assert.deepEqual(bot.subs.chats["42"]!.told, [A], "watching a second account keeps the first one's mark");
+  const n = tg.sent().length;
+  assert.equal(await bot.conditionTick(), 2);
+  assert.deepEqual(tg.sent().slice(n).map((m) => [m.chat, m.text.slice(0, short(A).length)]), [["43", short(A)], ["42", short(B)]]);
+  assert.equal(await bot.conditionTick(), 0);
+
+  // /unwatch and /watch again is a new subscription. The other kinds are not held to once.
+  await handleCommand(`/unwatch ${A}`, "42", bot.subs, source);
+  assert.deepEqual(bot.subs.chats["42"]!.told, [B]);
+  await handleCommand(`/watch ${A}`, "42", bot.subs, source);
+  assert.equal(await bot.conditionTick(), 1);
+  source.loans.set(A, loan({ oracle: off, reserve: 0n }));
+  assert.equal(await bot.conditionTick(), 2, "low reserve still goes to both watchers of A");
+});
+
+test("/watch on a test-oracle pool says the market comparison will always disagree there; elsewhere it does not", async () => {
+  const src = new FakeSource();
+  assert.doesNotMatch((await handleCommand(`/watch ${A}`, "1", emptySubs(), src))!.reply, /set by hand/);
+  src.oracleNote = DEMO_WATCH_NOTE;
+  const reply = (await handleCommand(`/watch ${A}`, "1", emptySubs(), src))!.reply;
+  assert.ok(reply.endsWith("The demo pool's oracle is set by hand, so the comparison with the market will always disagree there: you get that warning once, not again."), reply);
 });
 
 test("operatorWatch: the same checks as /watch, and the chat is told", async () => {

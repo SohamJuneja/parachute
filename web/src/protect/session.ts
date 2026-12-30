@@ -76,6 +76,9 @@ import {
   ozStack,
   type OzMove,
   type OzStatus,
+  type OracleCheck,
+  oracleCheck,
+  oraclePoolOf,
   readOzLoan,
   readOzMove,
   readOzStatus,
@@ -132,6 +135,8 @@ export type ProtectState = {
   loan: Loan | null;
   history: RescueLine[];
   historyState: "idle" | "scanning" | "ready";
+  /** the pool's oracle against the providers' median; null while the first check runs, "failed" when the last one could not be read */
+  oracle: OracleCheck | "failed" | null;
   pending: Pending | null;
   busy: string | null;
   log: LogEntry[];
@@ -165,6 +170,7 @@ const initial = ({ kind, ozOwner }: { kind: AccountKind; ozOwner: OzOwner } = { 
   loan: null,
   history: [],
   historyState: "idle",
+  oracle: null,
   pending: null,
   busy: null,
   log: [],
@@ -199,6 +205,8 @@ export function stageOf(s: ProtectState): Stage {
   return "dashboard";
 }
 
+/** The providers' prices change every 5 minutes at most often (Reflector), so the dashboard need not ask more than once a minute. */
+const ORACLE_EVERY_MS = 60_000;
 /** A prepared transaction older than this is rebuilt before signing (its time bounds are 300 s). */
 const MAX_PENDING_AGE_MS = 240_000;
 const HELPER_KEY = "parachute.protect.helper";
@@ -228,6 +236,7 @@ export class ProtectSession {
   private pk: Passkey | null = null;
   /** passkey only: the passkey's Signer ScVal, External(WebAuthn verifier, key data), once an account is connected */
   private pkSigner: xdr.ScVal | null = null;
+  private oracleRead: { at: number; xlmPrice: bigint } | null = null;
 
   constructor() {
     this.chain = makeChain({
@@ -473,16 +482,34 @@ export class ProtectSession {
         if (this.state.kind === "oz") {
           const r = await readOzLoan(this.chain, st, ozOf(), a, this.owner(), this.pkSigner ?? undefined);
           if (this.state.account === a) this.set({ loan: r.loan, oz: r.status });
+          void this.refreshOracle();
           return;
         }
         const loan = await readLoan(this.chain, st, a);
         if (this.state.account === a) this.set({ loan });
+        void this.refreshOracle();
       } catch (e) {
         console.warn("[protect] refresh", e);
       }
     });
     this.loanQueue = run;
     return run;
+  }
+
+  /** The oracle check for the dashboard: when the pool's XLM price has moved since the last one, or after ORACLE_EVERY_MS. */
+  private async refreshOracle(): Promise<void> {
+    const l = this.state.loan;
+    if (!l?.config) return;
+    const last = this.oracleRead;
+    if (last && last.xlmPrice === l.market.xlmPrice && Date.now() - last.at < ORACLE_EVERY_MS) return;
+    const mine = (this.oracleRead = { at: Date.now(), xlmPrice: l.market.xlmPrice });
+    const oracle = await oracleCheck(this.chain, oraclePoolOf(this.d())).catch((e) => {
+      console.warn("[protect] oracle check", e);
+      return "failed" as const;
+    });
+    if (this.oracleRead !== mine) return; // a newer check is on its way
+    if (oracle === "failed") this.oracleRead = null; // try again with the next loan refresh
+    this.set({ oracle });
   }
 
   async refreshHistory(): Promise<void> {

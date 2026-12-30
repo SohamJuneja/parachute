@@ -26,6 +26,7 @@ It is also a snapshot, and health factors move with prices. The same 7 days held
 ```
 npm run live-risk                      # writes research/live-risk.json
 npm run live-risk -- --pool C... --out some.json
+npm run live-risk -- --oracle          # only the pool's oracle against Stellar's oracle providers; writes nothing
 MAINNET_RPC_URL=https://... npm run live-risk
 ```
 
@@ -48,6 +49,8 @@ The script is read-only. It uses one free public RPC (default `https://soroban-r
    It is the TypeScript twin of the guard's `contracts/guard/src/health.rs`, and its tests include that file's spike vector (`blend-health.test.ts`).
    - "Debt" is liability_raw: what the borrower owes at the oracle price, before l_factor.
    - The pool's total debt is Σ ceil(d_supply × d_rate) × price over the reserves.
+
+5. **Compare the pool's oracle with the market** (added 2026-12-30, so not in the snapshot above): its XLM and USDC prices against the median of Reflector, RedStone and Chainlink ([packages/core/src/oracle-check.ts](../packages/core/src/oracle-check.ts), [README](../README.md#oracle-check)). EURC is listed as not checked.
 
 ## Limits
 

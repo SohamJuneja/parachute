@@ -29,6 +29,7 @@ import { Altimeter, type LaneState } from "../Altimeter.tsx";
 import { EventLog } from "../components.tsx";
 import { KeeperBadge } from "../KeeperBadge.tsx";
 import { StressPanel } from "../StressPanel.tsx";
+import { OracleCheckLine } from "./OracleCheckLine.tsx";
 import { EXPLORER, OZ, type ProtectSession, type ProtectState, short, stageOf, st } from "./session.ts";
 import keeperConfig from "../../../deployments/public-keeper.json";
 import alertsConfig from "../../../deployments/alerts.json";
@@ -859,6 +860,7 @@ function Dashboard({ s, loan, session, txUrl }: { s: ProtectState; loan: Loan; s
             )}
           </div>
         </div>
+        <OracleCheckLine check={s.oracle} />
         <div className="actions">
           {loan.paused ? (
             <button disabled={busy} onClick={() => void session.pause(false)} data-testid="resume">

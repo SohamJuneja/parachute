@@ -7,7 +7,7 @@ npm install
 npm run web:dev       # http://localhost:5173/parachute/
 npm run web:build     # static site in web/dist
 npm run web:e2e       # build first; checks the idle page, runs the flow twice in local Chrome; saves docs/screenshot-idle.png, screenshot-stress.png, screenshot-final.png
-npm run web:e2e:protect  # build first; runs /protect end to end with a test key, saves docs/screenshot-protect.png
+npm run web:e2e:protect  # build first; runs /protect end to end with a test key, saves docs/screenshot-protect.png (E2E_ORACLE_SCREENSHOT: the oracle check's two states)
 ```
 
 - The browser generates four throwaway keys (two loan owners, the keeper, a price setter) and funds them with friendbot. Nothing is stored.

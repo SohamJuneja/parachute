@@ -54,6 +54,8 @@ export class FakeLedger {
   readonly sent: SentTx[] = [];
   readonly logs: string[] = [];
   latestLedger: number;
+  /** the latest ledger's close, unix seconds */
+  closeTime = 1_800_000_000;
   hooks: Hooks;
   private seq = 1n;
   private readonly pending = new Map<string, SentTx>();
@@ -110,7 +112,7 @@ export class FakeLedger {
         return { latestLedger: self.latestLedger, entries };
       },
       async getLatestLedger() {
-        return { sequence: self.latestLedger };
+        return { sequence: self.latestLedger, closeTime: String(self.closeTime) };
       },
       async getAccount(g: string) {
         return new Account(g, (self.seq++).toString());

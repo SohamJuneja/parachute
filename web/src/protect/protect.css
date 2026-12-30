@@ -311,6 +311,41 @@
   margin-top: var(--s2);
   font-weight: 650;
 }
+/* the oracle check: a plain line, or a boxed warning (not --ground: red is liquidation only) */
+.pr-dash .oracle {
+  margin-top: var(--s4);
+  color: var(--ink-2);
+  max-width: var(--measure);
+}
+.pr-dash .oracle.off {
+  padding: var(--s3) var(--s4);
+  border: 1px solid var(--edge);
+  border-left: 5px solid var(--ink);
+  background: var(--cloud);
+  color: var(--ink);
+}
+.oracle .head {
+  font-weight: 700;
+}
+.oracle p + p,
+.oracle details {
+  margin-top: var(--s2);
+}
+.oracle summary {
+  cursor: pointer;
+  font-size: var(--t-small);
+  font-weight: 650;
+}
+.oracle table {
+  margin-top: var(--s2);
+  font-size: var(--t-small);
+}
+.oracle tbody + tbody tr:first-child > * {
+  border-top: 2px solid var(--edge);
+}
+.oracle td.none {
+  color: var(--ink-2);
+}
 .actions {
   display: flex;
   flex-wrap: wrap;

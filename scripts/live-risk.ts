@@ -24,8 +24,13 @@
 // 4. Each borrower's type: a G account or a C contract, and for a contract its
 //    wasm hash (instance entry) and, if it answers, name() and symbol().
 //
+// 5. The oracle check (packages/core oracle-check.ts): the pool's XLM and USDC
+//    prices against the median of Reflector, RedStone and Chainlink. A reserve
+//    that is neither is listed as not checked.
+//
 // Prints the totals and writes them, with every borrower and every loan under
-// 1.10, to --out.
+// 1.10, to --out. With --oracle it runs step 5 alone, in a few seconds, and
+// writes nothing.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -125,9 +130,33 @@ const usd = (v: bigint, scalar: bigint): number => Number(v) / Number(scalar);
 const fmtUsd = (n: number): string => `$${n.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 const fmtHf = (hf: bigint, scalar: bigint): string => (Number(hf) / Number(scalar)).toFixed(4);
 
+/** The pool's XLM and USDC prices against the providers' median, printed; the result goes in the output file. */
+async function oracleCheck(list: string[]) {
+  const known: Record<string, core.CheckSymbol> = { [core.nativeSac(c)]: "XLM", [core.mainnetUsdc()]: "USDC" };
+  const assets = list.flatMap((sac) => (known[sac] ? [{ symbol: known[sac], code: known[sac], sac }] : []));
+  const notChecked = await Promise.all(list.filter((sac) => !known[sac]).map(async (sac) => ({ asset: sac, symbol: await core.view<string>(c, sac, "symbol").then(String, () => null) })));
+  const r = await core.oracleCheck(c, { name: "mainnet pool", pool: POOL, assets });
+  console.log(`\nOracle check (a warning only): the pool's oracle ${r.oracle} against Stellar's oracle providers, ages at ${new Date(r.at * 1000).toISOString()}`);
+  for (const a of r.assets) {
+    const off = a.deviationPct === null ? "" : ` (${a.deviationPct >= 0 ? "+" : ""}${a.deviationPct.toFixed(2)}%)`;
+    console.log(`  ${core.assetLine(a)}${off}`);
+    if (a.poolPrice !== null) console.log(`    pool       ${core.fmtUsd(a.poolPrice)}  ${core.fmtAge(a.poolAgeS!)} old`);
+    for (const p of a.providers) console.log(`    ${p.provider.padEnd(10)} ${p.price === null ? p.note : `${core.fmtUsd(p.price)}  ${core.fmtAge(p.ageS!)} old${p.fresh ? "" : `, ${p.note}, not counted`}`}`);
+  }
+  for (const n of notChecked) console.log(`  ${n.symbol ?? n.asset}: not checked (only XLM and USDC are)`);
+  const w = r.worst;
+  if (r.verdict === "disagree" && w) console.log(`  WARNING: this pool's oracle disagrees with the market by ${core.fmtDeviation(w.deviationPct!)} on ${w.code}.`);
+  else console.log(r.verdict === "agree" ? "  They agree: every compared price is within 5% of the median." : "  No verdict: not every price could be compared.");
+  return { ...r, not_checked: notChecked };
+}
+
 async function main() {
   const net = await c.server.getNetwork();
   if (net.passphrase !== PASSPHRASE) throw new Error(`RPC is on "${net.passphrase}", not mainnet`);
+  if (process.argv.includes("--oracle")) {
+    await oracleCheck(await core.view<string[]>(c, POOL, "get_reserve_list"));
+    return;
+  }
   const health = await c.server.getHealth();
   log(`RPC ${RPC_URL}: ledgers ${health.oldestLedger}..${health.latestLedger} (retention window ${health.ledgerRetentionWindow} ledgers)`);
 
@@ -211,6 +240,7 @@ async function main() {
   for (const b of borrowers) console.log(`  ${b.type === "contract" ? "C" : "G"} ${b.user} HF ${b.hf} debt ${fmtUsd(b.debt_usd)}${"wasm" in b ? ` wasm ${b.wasm ?? "built-in"} name ${b.name ?? "-"} symbol ${b.symbol ?? "-"}` : ""}`);
   BANDS.forEach((b, i) => console.log(`  under HF ${fmtHf(b, 10_000_000n).slice(0, 4)}: ${under[i]!.count} loans, ${fmtUsd(usd(under[i]!.debt, scalar))} of debt`));
   console.log("Lower bound: the RPC keeps about 7 days of events, so loans untouched in that window are not counted.");
+  const oracle_check = await oracleCheck(list);
 
   writeFileSync(OUT, `${JSON.stringify({
     pool: POOL, rpc: RPC_URL, ledger: snap.sequence, time: snapAt, positions_from_ledger: readFrom,
@@ -219,7 +249,8 @@ async function main() {
     addresses: users.length, open_loans: loans.length, debt_usd: usd(debt, scalar), pool_debt_usd: usd(poolDebt, scalar), contract_debt_usd: usd(contractDebt, scalar), lowest_hf: lowest, borrowers,
     under: Object.fromEntries(BANDS.map((b, i) => [fmtHf(b, 10_000_000n).slice(0, 4), { loans: under[i]!.count, debt_usd: usd(under[i]!.debt, scalar) }])),
     loans_under_1_10: loans.filter((l) => l.hf < bands[0]!).map((l) => ({ user: l.user, hf: fmtHf(l.hf, scalar), debt_usd: usd(l.debt, scalar), collateral_usd: usd(l.collateral, scalar) })),
-  }, null, 2)}\n`);
+    oracle_check,
+  }, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2)}\n`);
   log(`wrote ${OUT}`);
 }
 

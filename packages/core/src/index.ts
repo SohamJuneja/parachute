@@ -14,6 +14,7 @@ export * from "./liquidation.ts";
 export * from "./market.ts";
 export * from "./blend-health.ts";
 export * from "./migrate.ts";
+export * from "./oracle-check.ts";
 export * from "./oracle-lock.ts";
 export * from "./oz.ts";
 export * from "./oz-protect.ts";

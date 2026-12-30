@@ -28,12 +28,13 @@ Everything runs on Stellar testnet unless it says otherwise. Times were measured
 | `npm run deploy:oz-policy` | Deploys the OpenZeppelin policy for both guard pairs and uploads the OZ account wasm, additively; rewrites `deployments/testnet.json` | 28 s |
 | `npm run break` | The twenty-four attacks from /break (twelve on Parachute accounts, twelve on OpenZeppelin smart accounts), simulated; nothing is signed or sent | 54 s |
 | `npm run setup:break` | Remakes the two target accounts /break attacks and rewrites `deployments/break-targets.json`; run it only when the targets must change (`-- --oz`: only the OpenZeppelin targets, on the demo guard's policy, keeping the rest) | not timed (it replaces the live targets); 11 transactions, about a minute; `--oz` 166 s before the rent step: 19 transactions (now 22, one rent extend per account), then a PUSD trustline and a rescue (its own when no public keeper rescues within 30 s) |
+| `npm run live-risk` | Mainnet, read-only: how many loans on Blend's Fixed v2.1 pool sit near liquidation, and the pool's oracle against the median of Reflector, RedStone and Chainlink; rewrites `research/live-risk.json` (`-- --out <file>` writes elsewhere; `-- --oracle`: only the oracle check, writes nothing) | 33 s; `--oracle` 8 s |
 | `npm run backtest` | What a rescue would have cost the borrowers in the mainnet liquidation data; reads the committed price cache, no network (`-- --fetch` rebuilds the cache first) | 6 s |
 | `npm run example:protect` | `examples/protect-a-loan.ts`: a wallet adding protection to a Blend loan, step by step, with a fresh friendbot key | 56 s |
 | `npm run measure:rescue` | Simulates a normal and an auction-window rescue and prints resources against network limits (sends only setup transactions) | 140 s |
 | `npm run verify:wasm` | Rebuilds every contract, compares it with `wasm/SHA256SUMS` and with what is deployed, and checks each guard's oracle (`-- --build-only` is offline, as CI runs it) | 46 s with a warm cargo cache |
 | `npm run ttl` | One TTL pass: extends every entry the keeper depends on to the network maximum (`-- --read` only prints `live_until`) | 15 s; `--read` 7 s |
-| `npm test` | The TypeScript unit and property tests in `packages/core` (health, auction, fees, keeper state, TTL, migration, attacks) | about 15 s |
+| `npm test` | The TypeScript unit and property tests in `packages/core` (health, auction, fees, keeper state, TTL, migration, attacks, alerts, the oracle check) | about 15 s |
 | `cargo test` | Every contract test, including the guard against Blend's real wasm and the one-stroop HF boundary | about 7 min from a cold build |
 | `npm run setup:testnet -- --fresh` | Deploys the whole stack yourself and rewrites `deployments/testnet.json` | about 7 min on a fresh clone, about 4 of them on-chain |
 | `npm run web:dev` | The web app locally | runs until stopped |
