@@ -342,6 +342,7 @@ The official tools Parachute uses, from the hackathon's [Resources tab](https://
 | Hubble ([docs](https://developers.stellar.org/docs/data/analytics/hubble)) | Every user-liquidation fill on Blend's mainnet pools, from `crypto-stellar.crypto_stellar.history_contract_events_v2` | [research/README.md:77-97](research/README.md#L77-L97), [research/hubble_decode.ts](research/hubble_decode.ts) |
 | Horizon ([docs](https://developers.stellar.org/docs/data/apis/horizon)) | The keeper status badge reads each keeper's heartbeat memo; the backtest prices assets with SDEX trade aggregations | [packages/core/src/heartbeat.ts](packages/core/src/heartbeat.ts), [research/backtest.ts:128](research/backtest.ts#L128) |
 | Stellar RPC ([docs](https://developers.stellar.org/docs/data/apis/rpc)) | Every simulation, send, ledger entry read and event read, in the keepers, the scripts and the web app | [packages/core/src/chain.ts:65](packages/core/src/chain.ts#L65), [packages/core/src/alerts.ts:549](packages/core/src/alerts.ts#L549) |
+| Stellar Registry ([12 Nov 2026 developer meeting](https://developers.stellar.org/meetings/2026/11/12)) | The five contracts' wasm is published by name and version on the testnet registry's `unverified` channel | [deployments/README.md](deployments/README.md#stellar-registry-testnet) |
 | Stellar Lab ([lab.stellar.org](https://lab.stellar.org)) | Every deployed contract has a Lab link for its storage, spec and calls | [deployments/README.md](deployments/README.md) |
 
 ## What comes next
