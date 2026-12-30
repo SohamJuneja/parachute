@@ -262,7 +262,7 @@ The full notes, with every test and transaction link, and the three review round
 - **A keeper cannot steal.** Your account authorizes, through the delegate, only a repay of your own debt into your own position and one capped fee ([hostile-spender test](contracts/guard/tests/rescue_auth.rs#L309-L338)).
 - **A keeper cannot act early.** The guard reads your HF from the pool and the pool's own oracle on-chain, with math that matches Blend to the stroop ([boundary test](contracts/guard/tests/blend_spike.rs#L294-L316)).
 - **Fees are capped.** At most 2% of the smaller of the amount and your debt, and your trigger, target and cap are bounded on-chain.
-- **Strangers cannot run up the keeper's costs.** It keeps alive only accounts running our account wasm, or OpenZeppelin smart accounts with the Parachute policy installed, extends them only within 30 days of expiry, and spends at most 5 XLM per daily pass on them.
+- **Strangers cannot run up the keeper's costs.** It keeps alive only accounts running our account wasm, or OpenZeppelin smart accounts with the Parachute policy installed, extends them only within 30 days of expiry (60 for an OpenZeppelin account's rules), and spends at most 5 XLM per daily pass on them.
 - **What a stranger can cost a public keeper**, and what they cannot make it do: [SECURITY.md](SECURITY.md#what-a-stranger-can-cost-a-public-keeper).
 - **The demo oracle is the weak spot, on purpose.** Anyone holding its lock can move testnet prices, and an attacker rotating keys can hold that lock; this affects only the demo pool, never Parachute's contracts ([details](SECURITY.md#b3-the-lock-and-key-rotation)).
 

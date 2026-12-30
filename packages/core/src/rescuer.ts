@@ -38,19 +38,21 @@ import {
 } from "@stellar/stellar-sdk";
 import { blendEmissionKeys, type Chain, classic, fmt7, NeedsRestore, read, restoreFromPreamble, sendAndPoll, type Sent, sv, TxFailed, txLink, withCpuMargin, withFeeMargin, withReadWrite } from "./chain.ts";
 import type { Deployment } from "./deployment.ts";
-import { describeError, ErrorNamer, fmtErrors, hostMessages } from "./errors.ts";
+import { describeError, ErrorNamer, fmtErrors, hostMessages, type NamedError } from "./errors.ts";
 import { NotWorthIt, rescueWorth, type Worth } from "./economics.ts";
 import { pausedSkipClear, pausedSkipDue } from "./keeper-state.ts";
 import { lastPrice } from "./prices.ts";
 import { type AccountAuth, NotProtected, ozKeeperEntry, ozPaused, ozRescueRuleIds, ozRules, type OzRules, ozWasms } from "./oz.ts";
 import { ozRuleCheck } from "./ttl.ts";
 
-/** A rescue transaction that was sent and failed; `onChain`: it was included and its fee charged. */
+/** A rescue transaction that was sent and failed; `onChain`: it was included and its fee charged; `errors`: the contract error that failed it (ErrorNamer.fromEvents), if any. */
 export class RescueTxFailed extends Error {
   readonly onChain: boolean;
-  constructor(message: string, onChain: boolean) {
+  readonly errors: NamedError[];
+  constructor(message: string, onChain: boolean, errors: NamedError[] = []) {
     super(message);
     this.onChain = onChain;
+    this.errors = errors;
   }
 }
 
@@ -393,7 +395,8 @@ export class Keeper {
     } catch (e) {
       if (e instanceof TxFailed) {
         const msgs = hostMessages(e.events).map((m) => `\n    host: ${m}`).join("");
-        throw new RescueTxFailed(`${e.message}: ${fmtErrors(this.namer.fromEvents(e.events))}${msgs}`, e.onChain);
+        const named = this.namer.fromEvents(e.events);
+        throw new RescueTxFailed(`${e.message}: ${fmtErrors(named)}${msgs}`, e.onChain, named);
       }
       throw e;
     }

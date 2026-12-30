@@ -13,7 +13,7 @@ import { authFor, OZ_BACKOFF_MS, OZ_POLICY_READS_PER_RUN, ourRegistrations, ozPo
 import { freshState, OZ_RECHECK_MS } from "./keeper-state.ts";
 import { type AccountAuth, accountType, NotProtected, ozAuthPayload, ozContexts, ozRescueRuleIds, type OzRules, ozWasms, policyOf } from "./oz.ts";
 import { Keeper } from "./rescuer.ts";
-import { codeKey, dependencyEntries, instanceKey, LEDGERS_PER_DAY, maintainTtl, ozAccountKey, ozRuleCheck, ozRuleEntry, registrationKey } from "./ttl.ts";
+import { codeKey, dependencyEntries, instanceKey, LEDGERS_PER_DAY, maintainTtl, OZ_EXTEND_WITHIN_LEDGERS, ozAccountKey, ozRuleCheck, ozRuleEntry, registrationKey } from "./ttl.ts";
 
 const OURS = "aa".repeat(32);
 const OZ = "0c".repeat(32);
@@ -536,13 +536,17 @@ const REPORT = i128s({ fee: 22_500n, fee_bps: 25n, hf_after: 11_500_000n, hf_bef
  * A ledger and RPC for whole keeper runs: `due` is registered and under its trigger until a rescue lands;
  * `candidates` OZ accounts are registered with the OZ wasm and no Parachute rules (the policy answers 701).
  */
-function runWorld(o: { due: string; oz: boolean; candidates: number; failOnChain?: () => boolean }) {
+/** `fail`: the diagnostic events of a rescue that fails on chain, or false for one that lands. `fresh`: `due` is only a candidate, last in line, as a restarted keeper finds it. */
+function runWorld(o: { due: string; oz: boolean; candidates: number; fail?: () => false | xdr.DiagnosticEvent[]; fresh?: boolean; writeMinIntervalS?: number }) {
   const l = new FakeLedger(LATEST);
   const calls: string[] = [];
   let rescued = false;
   l.contract(o.due, o.oz ? OZ : OURS, FAR);
   l.put(registrationKey(GUARD, o.due), configEntry(o.due), FAR);
-  if (o.oz) ozInstall(l, o.due);
+  if (o.oz) {
+    ozInstall(l, o.due);
+    l.put(registrationKey(POLICY, o.due), {}, FAR); // the policy's Key::Account(account), from install on
+  }
   const cands = Array.from({ length: o.candidates }, (_, i) => many(i));
   for (const a of cands) {
     l.contract(a, OZ, FAR);
@@ -575,7 +579,8 @@ function runWorld(o: { due: string; oz: boolean; candidates: number; failOnChain
     if (kind === "invoke") calls.push("rescue: send");
   };
   l.hooks.poll = (sent) => {
-    if (o.failOnChain?.()) return { status: "FAILED", ledger: LATEST, diagnosticEventsXdr: [] };
+    const f = o.fail?.();
+    if (f) return { status: "FAILED", ledger: LATEST, diagnosticEventsXdr: f };
     rescued = true;
     return { status: "SUCCESS", ledger: LATEST, returnValue: REPORT, resultXdr: { feeCharged: sent.fee } };
   };
@@ -583,25 +588,30 @@ function runWorld(o: { due: string; oz: boolean; candidates: number; failOnChain
   s0.scan.cursor = "c";
   s0.trustline = true;
   s0.ozPolicy = POLICY;
-  s0.accounts[o.due] = { trigger: "10500000", target: "11500000", cap: "5000000000", since: 1 };
-  s0.wasm = { [o.due]: o.oz ? OZ : OURS };
-  if (o.oz) s0.ozRules = { [o.due]: RULES };
+  if (!o.fresh) {
+    s0.accounts[o.due] = { trigger: "10500000", target: "11500000", cap: "5000000000", since: 1 };
+    s0.wasm = { [o.due]: o.oz ? OZ : OURS };
+    if (o.oz) s0.ozRules = { [o.due]: RULES };
+  }
   for (const a of cands) s0.candidates[a] = LATEST;
+  if (o.fresh) s0.candidates[o.due] = LATEST;
   const store = new Map<string, string>([[`state:${GUARD}`, JSON.stringify(s0)]]);
-  const kv = { get: async (k: string) => (store.has(k) ? JSON.parse(store.get(k)!) : null), put: async (k: string, v: string) => void store.set(k, v) };
+  let puts = 0;
+  const kv = { get: async (k: string) => (store.has(k) ? JSON.parse(store.get(k)!) : null), put: async (k: string, v: string) => void (puts++, store.set(k, v)) };
+  const events: unknown[] = [];
   let clock = 1_000_000_000_000;
   const logs: string[] = [];
   const run = (budget = 10_000) =>
     runOnce(runSt, kv, kp.secret(), {
       subrequestBudget: budget,
-      writeMinIntervalS: 0,
+      writeMinIntervalS: o.writeMinIntervalS ?? 0,
       log: (m) => logs.push(m),
       deferToLock: false,
       chain: l.chain(),
-      rpc: async (m) => (m === "getEvents" ? { events: [], cursor: "c", latestLedger: LATEST } : Promise.reject(new Error(`unexpected ${m}`))),
+      rpc: async (m) => (m === "getEvents" ? { events: events.splice(0), cursor: "c", latestLedger: LATEST } : Promise.reject(new Error(`unexpected ${m}`))),
       now: () => clock,
     }, `state:${GUARD}`);
-  return { l, calls, logs, run, tick: (ms: number) => (clock += ms), state: () => JSON.parse(store.get(`state:${GUARD}`)!) as ReturnType<typeof freshState> };
+  return { l, calls, logs, run, events, puts: () => puts, tick: (ms: number) => (clock += ms), state: () => JSON.parse(store.get(`state:${GUARD}`)!) as ReturnType<typeof freshState> };
 }
 
 test("runOnce: 500 rule-less OZ candidates do not hold up a due loan: it is rescued first, and policy reads stay under the cap", async () => {
@@ -633,7 +643,7 @@ test("runOnce: a run whose budget runs out in the policy reads still rescues and
 
 test("runOnce: an OZ rescue that fails on chain after a good simulation backs that account off, 1 h then doubling", async () => {
   let fail = true;
-  const w = runWorld({ due: OZ_WITH, oz: true, candidates: 0, failOnChain: () => fail });
+  const w = runWorld({ due: OZ_WITH, oz: true, candidates: 0, fail: () => fail && [] });
   const sends = () => w.calls.filter((c) => c === "rescue: send").length;
   const s1 = await w.run();
   assert.equal(sends(), 1);
@@ -657,4 +667,118 @@ test("runOnce: an OZ rescue that fails on chain after a good simulation backs th
   assert.equal(sends(), 3);
   assert.equal(s4.status.lastRunOk, true, w.logs.join("\n"));
   assert.equal(w.state().ozBackoff?.[OZ_WITH], undefined);
+});
+
+// ---------- re-review: 60-day OZ upkeep, race failures, restart order, state writes ----------
+
+test("TTL: an admitted OZ account's rules are extended once within 60 days, so a restarted keeper admits them again", async () => {
+  const l = new FakeLedger(LATEST);
+  ozInstall(l, OZ_WITH, { liveUntil: LATEST + 45 * D });
+  l.registration(GUARD, OZ_WITH, FAR);
+  l.registration(GUARD, PARACHUTE, LATEST + 45 * D);
+  l.contract(PARACHUTE, OURS, FAR);
+  const deps = {
+    contracts: [],
+    registrations: [OZ_WITH, PARACHUTE].map((account) => ({ guard: GUARD, account })),
+    accountWasm: OURS,
+    ozWasm: [OZ],
+    ozAccounts: [ozDep(OZ_WITH)],
+  };
+  // A keeper just restarted: nothing admitted yet. 45 days is past 30, so it is admitted.
+  const upkeep = new Set<string>();
+  const entries = await dependencyEntries(l.chain(), deps, { log: () => {}, ozUpkeep: upkeep });
+  assert.ok(upkeep.has(OZ_WITH));
+  const rule = ozAccountKey(OZ_WITH, "ContextRuleData", RULES.pool).toXDR("base64");
+  const ozRows = entries.filter((e) => /OZ account .* (rule|policy) /.test(e.label));
+  assert.equal(ozRows.length, 3);
+  for (const e of ozRows) assert.equal(e.within, OZ_EXTEND_WITHIN_LEDGERS, e.label);
+  await maintainTtl(l.chain(), kp, entries, () => {});
+  const extended = new Set(l.sent.filter((t) => t.kind === "extend").flatMap((t) => t.keys));
+  assert.ok(extended.has(rule), "45 days is within 60: extended");
+  assert.ok(!extended.has(registrationKey(GUARD, PARACHUTE).toXDR("base64")), "a Parachute account's entry at 45 days waits for the 30-day window");
+  // Extended to the network maximum, so the next restart finds it far past 30 days.
+  const again = new Set<string>();
+  await dependencyEntries(l.chain(), deps, { log: () => {}, ozUpkeep: again });
+  assert.ok(again.has(OZ_WITH), "admitted again after a second restart");
+  // Admission itself still asks for more than 30 days.
+  const l2 = new FakeLedger(LATEST);
+  ozInstall(l2, OZ_WITH, { liveUntil: LATEST + 25 * D });
+  l2.registration(GUARD, OZ_WITH, FAR);
+  const young = new Set<string>();
+  await dependencyEntries(l2.chain(), { ...deps, registrations: [{ guard: GUARD, account: OZ_WITH }] }, { log: () => {}, ozUpkeep: young });
+  assert.equal(young.size, 0);
+});
+
+const guardError = (code: number) => [
+  new xdr.DiagnosticEvent({
+    inSuccessfulContractCall: false,
+    event: new xdr.ContractEvent({
+      ext: xdr.ExtensionPoint.v0(),
+      contractId: new Address(GUARD).toScAddress().value as never,
+      type: xdr.ContractEventType.diagnostic,
+      body: xdr.ContractEventBody.v0(new xdr.ContractEventV0({ topics: [xdr.ScVal.scvSymbol("error"), xdr.ScVal.scvError(xdr.ScError.sceContract(code))], data: xdr.ScVal.scvString("escalating error to panic") })),
+    }),
+  }),
+];
+
+test("runOnce: an OZ rescue the guard refuses with 302 or 305 (another keeper won, nothing left) is no reason to back off", async () => {
+  for (const code of [302, 305]) {
+    const w = runWorld({ due: OZ_WITH, oz: true, candidates: 0, fail: () => guardError(code) });
+    await w.run();
+    assert.equal(w.calls.filter((c) => c === "rescue: send").length, 1);
+    assert.equal(w.state().ozBackoff?.[OZ_WITH], undefined, `${code}: no backoff`);
+    assert.match(w.logs.join("\n"), code === 302 ? /HfAboveTrigger/ : /NothingToRepay/);
+    await w.run();
+    assert.equal(w.calls.filter((c) => c === "rescue: send").length, 2, `${code}: tried again next run`);
+  }
+  // Another code from the guard, or one from elsewhere, still backs off.
+  const w = runWorld({ due: OZ_WITH, oz: true, candidates: 0, fail: () => guardError(318) });
+  await w.run();
+  assert.equal(w.state().ozBackoff?.[OZ_WITH]?.ms, OZ_BACKOFF_MS);
+});
+
+test("runOnce: a rescue of a backed-off OZ account by anyone clears its backoff", async () => {
+  let fail = true;
+  const w = runWorld({ due: OZ_WITH, oz: true, candidates: 0, fail: () => fail && [] });
+  await w.run();
+  assert.equal(w.state().ozBackoff?.[OZ_WITH]?.ms, OZ_BACKOFF_MS);
+  // Another keeper's rescue of it shows up in the guard's events.
+  const other = Keypair.random().publicKey();
+  w.events.push({
+    contractId: GUARD,
+    topic: [xdr.ScVal.scvSymbol("rescue"), new Address(OZ_WITH).toScVal(), new Address(other).toScVal()].map((v) => v.toXDR("base64")),
+    value: xdr.ScVal.scvVoid().toXDR("base64"),
+    ledger: LATEST,
+    txHash: "ab".repeat(32),
+    inSuccessfulContractCall: true,
+  });
+  fail = false;
+  await w.run();
+  assert.equal(w.state().ozBackoff?.[OZ_WITH], undefined);
+  assert.equal(w.calls.filter((c) => c === "rescue: send").length, 2, "and it is rescued again within the hour when due");
+});
+
+test("runOnce right after a restart: 1,000 rule-less OZ fakes and one real OZ account, which is read first and rescued on the second run", async () => {
+  const w = runWorld({ due: OZ_WITH, oz: true, fresh: true, candidates: 1000 });
+  const reads = () => w.calls.filter((c) => c.startsWith("rules"));
+  const s1 = await w.run();
+  assert.equal(s1.status.lastRunOk, true, w.logs.join("\n"));
+  assert.equal(reads()[0], `rules ${OZ_WITH}`, "the account with the policy's Key::Account entry is read first, though it is last in line");
+  assert.ok(reads().length <= OZ_POLICY_READS_PER_RUN);
+  assert.ok(w.state().ozRules?.[OZ_WITH], "accepted on the first run");
+  assert.ok(!w.calls.includes("rescue: send"));
+  const n1 = reads().length;
+  await w.run();
+  assert.ok(w.calls.includes("rescue: send"), "rescued on the second run");
+  assert.ok(reads().filter((c) => c === `rules ${OZ_WITH}`).length >= 2, "its rules were read again before the rescue");
+  assert.ok(reads().length - n1 <= OZ_POLICY_READS_PER_RUN + 1, "the second run's reads stay under the cap (plus the rescue's own)");
+});
+
+test("runOnce: a run that changes nothing does not write the state", async () => {
+  const w = runWorld({ due: PARACHUTE, oz: false, candidates: 1, writeMinIntervalS: 1e9 });
+  await w.run(); // rescues and reads the one candidate: written
+  assert.equal(w.puts(), 1);
+  await w.run(); // the candidate was read today, nothing is due
+  assert.match(w.logs.at(-1)!, /state not written/);
+  assert.equal(w.puts(), 1);
 });

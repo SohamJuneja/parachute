@@ -185,6 +185,12 @@ export type AccountFilter = {
   ozCheck?: (account: string, rules: OzRules) => Promise<string | undefined>;
   /** most OZ accounts whose policy is read in this call (default no limit); the rest wait, never-read ones first */
   ozReads?: number;
+  /**
+   * When more OZ accounts wait than ozReads allows: which of them have the policy's
+   * Key::Account entry (it exists from install on), read in batches, so those are
+   * read first. Takes its own subrequests; a spent budget leaves the order as it is.
+   */
+  ozInstalled?: (accounts: string[]) => Promise<Set<string>>;
   /** ms, for OZ_RECHECK_MS (default Date.now()) */
   now?: number;
 };
@@ -261,7 +267,17 @@ export async function ourRegistrations<T>(
     if (last !== undefined && now - last < OZ_RECHECK_MS) continue;
     pending.push(a);
   }
-  pending.sort((x, y) => (s.ozChecked?.[x] ?? -1) - (s.ozChecked?.[y] ?? -1));
+  let installed = new Set<string>();
+  if (f.ozInstalled && f.ozReads !== undefined && f.ozReads > 0 && pending.length > f.ozReads) {
+    try {
+      installed = await f.ozInstalled(pending);
+    } catch (e) {
+      if (!(e instanceof BudgetSpent)) log(`reading which OpenZeppelin smart accounts have the Parachute policy installed failed: ${describeError(e)}`);
+    }
+  }
+  // Installed first (real accounts before rule-less ones), then never read, then the longest unread.
+  const rank = (a: string) => (installed.has(a) ? 0 : 1);
+  pending.sort((x, y) => rank(x) - rank(y) || (s.ozChecked?.[x] ?? -1) - (s.ozChecked?.[y] ?? -1));
   for (const a of pending.slice(0, f.ozReads ?? pending.length)) {
     let rules: OzRules | undefined;
     let why: string | undefined;
@@ -353,6 +369,13 @@ export const OZ_POLICY_READS_PER_RUN = 8;
 /** After an OZ rescue fails on chain: the first wait, doubled after each further failure, up to the max. */
 export const OZ_BACKOFF_MS = 60 * 60 * 1000;
 export const OZ_BACKOFF_MAX_MS = 24 * 60 * 60 * 1000;
+/** Guard errors that mean the loan no longer needed this rescue: HfAboveTrigger (another keeper got there first) and NothingToRepay. */
+const RACE_CODES = new Set([302, 305]);
+
+/** The rescue failed because the guard refused it with HfAboveTrigger or NothingToRepay, not because of the account. */
+export function lostRace(e: RescueTxFailed, guard: string): boolean {
+  return e.errors.some((x) => x.contract === guard && RACE_CODES.has(x.code));
+}
 /** Longest the keeper waits for the demo oracle's lock holder to rescue its own loan (lockDeferral). */
 const LOCK_DEFER_MS = 30 * 60 * 1000;
 /** Concurrent health simulations (Workers: 6 simultaneous outgoing connections). */
@@ -453,6 +476,11 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
           if (!sym || sym.type !== "scvSymbol" || sym.sym.toString() !== "rescue" || !acct || !keeper) continue;
           const account = addressOf(acct);
           if (account) addCandidates(s, [account], e.ledger, exclude);
+          // Anyone's rescue of it: what made its last rescue fail is gone, or it was never the account.
+          if (account && s.ozBackoff?.[account]) {
+            delete s.ozBackoff[account];
+            changed = true;
+          }
           if (account && addressOf(keeper) === me) {
             const d = scValToNative(xdr.ScVal.fromXDR(e.value, "base64")) as Record<string, bigint | boolean>;
             changed =
@@ -517,7 +545,23 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
     // The policy of an OZ account not yet accepted is read after the rescues
     // (see the end of this run), so a crowd of rule-less OZ candidates can never
     // hold up a due loan: here only accounts already accepted are kept.
-    const filter: AccountFilter = { accountWasm, ozWasm: oz, ozRules, ozCheck, now: now() };
+    const ozInstalled = policy
+      ? async (accounts: string[]) => {
+          const out = new Set<string>();
+          for (let i = 0; i < accounts.length; i += LEDGER_KEYS_PER_CALL) {
+            budget.take();
+            const batch = accounts.slice(i, i + LEDGER_KEYS_PER_CALL);
+            const keys = new Map(batch.map((a) => [registrationKey(policy, a).toXDR("base64"), a]));
+            const r = await chain.server.getLedgerEntries(...batch.map((a) => registrationKey(policy, a)));
+            for (const e of r.entries) {
+              const a = keys.get(e.key.toXDR("base64"));
+              if (a) out.add(a);
+            }
+          }
+          return out;
+        }
+      : undefined;
+    const filter: AccountFilter = { accountWasm, ozWasm: oz, ozRules, ozCheck, ozInstalled, now: now() };
     applyRegistrations(s, await ourRegistrations(chain, s, found, { ...filter, ozReads: 0 }, o.log, (n) => budget.take(n)), latestLedger);
     const watched = Object.keys(s.accounts).sort();
     if (watched.length !== before.accounts) changed = true;
@@ -662,9 +706,10 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
         try {
           r = await keeper.submit(name, p);
         } catch (e) {
-          if (auth.type === "oz" && e instanceof RescueTxFailed && e.onChain) {
+          if (auth.type === "oz" && e instanceof RescueTxFailed && e.onChain && !lostRace(e, guard)) {
             // It passed both simulations and still failed in the ledger, at the keeper's cost: an OZ account may carry
-            // code that behaves differently there. Wait 1 h, then 2, 4, ... up to OZ_BACKOFF_MAX_MS.
+            // code that behaves differently there. Wait 1 h, then 2, 4, ... up to OZ_BACKOFF_MAX_MS. Not when the guard
+            // itself refused because the loan no longer needed this rescue (lostRace): that says nothing about the account.
             const ms = Math.min(OZ_BACKOFF_MAX_MS, s.ozBackoff?.[a] ? s.ozBackoff[a]!.ms * 2 : OZ_BACKOFF_MS);
             s.ozBackoff = { ...s.ozBackoff, [a]: { until: now() + ms, ms } };
             changed = true;
@@ -698,13 +743,14 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
     // Only OZ accounts not yet watched: nothing the rescues above dropped comes back here.
     const ozPending = Object.fromEntries(Object.entries(found).filter(([a]) => !s.accounts[a] && accountType(s.wasm?.[a], accountWasm, oz) === "oz"));
     if (ozRules && Object.keys(ozPending).length) {
+      const was = JSON.stringify(s);
       try {
         const added = await ourRegistrations(chain, s, ozPending, { ...filter, ozReads: o.ozReadsPerRun ?? OZ_POLICY_READS_PER_RUN }, o.log, (n) => budget.take(n));
         applyRegistrations(s, added, latestLedger);
-        changed = true;
       } catch (e) {
         if (!(e instanceof BudgetSpent)) throw e;
       }
+      if (JSON.stringify(s) !== was) changed = true;
     }
     if (failed.length) throw new Error(failed.length === 1 ? failed[0]! : `${failed.length} rescues failed: ${failed.join(" | ")}`);
     s.status.lastRunOk = true;

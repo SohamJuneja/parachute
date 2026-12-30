@@ -50,11 +50,23 @@ export const TTL_SLACK_LEDGERS = 720;
  * the TTL_SLACK_LEDGERS rule.
  */
 export const WATCHED_EXTEND_WITHIN_LEDGERS = 30 * LEDGERS_PER_DAY;
+/**
+ * An admitted OpenZeppelin smart account's rule and policy entries are extended
+ * once they are within 60 days, so they always live past the 30 days admission
+ * asks for: a keeper that restarts (its admitted list is in memory) admits them again.
+ */
+export const OZ_EXTEND_WITHIN_LEDGERS = 60 * LEDGERS_PER_DAY;
 /** How often keeper:service runs maintain(). */
 export const TTL_MAINTENANCE_EVERY_MS = 24 * 60 * 60 * 1000;
 
 /** "infra": our own contracts and the shared contracts they use, kept alive first and always; "watched": a registered account's entries, within the rent budget. Default infra. */
-export type TtlEntry = { label: string; key: xdr.LedgerKey; group?: "infra" | "watched" };
+export type TtlEntry = {
+  label: string;
+  key: xdr.LedgerKey;
+  group?: "infra" | "watched";
+  /** watched: extend once it lives fewer than this many ledgers past the latest (default WATCHED_EXTEND_WITHIN_LEDGERS) */
+  within?: number;
+};
 export type TtlRow = { label: string; state: "live" | "archived" | "missing"; liveUntil?: number };
 
 export const instanceKey = (contract: string): xdr.LedgerKey =>
@@ -406,7 +418,7 @@ export async function dependencyEntries(c: Chain, d: Dependencies, o: Dependency
   for (const [a, k] of ozKept) {
     // The policy's per-account state is Key::Account(account) too (contracts/oz/policy, save), the guard's key shape.
     out.push({ label: `policy state ${a.slice(0, 8)} @ policy ${k.policy.slice(0, 8)}`, key: registrationKey(k.policy, a), group: "watched" });
-    for (const e of k.entries) out.push({ ...e, group: "watched" });
+    for (const e of k.entries) out.push({ ...e, group: "watched", within: OZ_EXTEND_WITHIN_LEDGERS });
   }
   return out;
 }
@@ -473,7 +485,8 @@ async function prepareTtlTx(c: Chain, kp: Keypair, op: xdr.Operation, data: xdr.
  * (extendTo being the network's maxEntryTtl - 1):
  *   - an infra entry when it is short of that by more than TTL_SLACK_LEDGERS;
  *   - a watched entry only when it lives less than
- *     WATCHED_EXTEND_WITHIN_LEDGERS (30 days) past latestLedger, lowest
+ *     its `within` (default WATCHED_EXTEND_WITHIN_LEDGERS, 30 days; an
+ *     admitted OZ account's rules OZ_EXTEND_WITHIN_LEDGERS, 60) past latestLedger, lowest
  *     live_until first (not in input or registration order), so the entries
  *     nearest expiry are served first when the budget runs out.
  * Watched restores also go lowest live_until first. Infra entries go first, in
@@ -555,9 +568,10 @@ export async function maintainTtl(c: Chain, kp: Keypair, entries: TtlEntry[], lo
     if (restored.length > before) rows = await readTtls(c, ordered);
     for (const r of restored.slice(before)) for (const l of r.labels) log(`ttl: restored ${l}: ${fmtRow(at(first.rows, l))} -> ${fmtRow(at(rows.rows, l))}, tx ${r.hash}`);
     target = rows.latestLedger + extendTo;
-    const dueBy = g === "infra" ? target - TTL_SLACK_LEDGERS : rows.latestLedger + WATCHED_EXTEND_WITHIN_LEDGERS;
+    // A watched entry's window never reaches past what an extension gives (target - slack), or it would be extended every pass.
+    const dueBy = (e: TtlEntry) => (g === "infra" ? target - TTL_SLACK_LEDGERS : Math.min(target - TTL_SLACK_LEDGERS, rows.latestLedger + (e.within ?? WATCHED_EXTEND_WITHIN_LEDGERS)));
     const live = mine.filter((e) => rowOf(rows.rows, e)!.state === "live");
-    const list = live.filter((e) => until(rows.rows, e) < dueBy);
+    const list = live.filter((e) => until(rows.rows, e) < dueBy(e));
     if (g === "watched") list.sort((a, b) => until(rows.rows, a) - until(rows.rows, b));
     notDue += live.length - list.length;
     for (const e of list) beforeExtend.set(e.label, rowOf(rows.rows, e));
@@ -576,7 +590,7 @@ export async function maintainTtl(c: Chain, kp: Keypair, entries: TtlEntry[], lo
   log(
     `ttl: ${ordered.length} entries, ${restored.length} restored, ${extendedCount} extended in ${extended.length} tx, ` +
       `${failed.length} failed tx, ${overBudget.length} watched entries over the rent budget, ` +
-      `${notDue} not due (infra within ${TTL_SLACK_LEDGERS} ledgers of ${target}, watched more than ${WATCHED_EXTEND_WITHIN_LEDGERS} ledgers from expiry); ` +
+      `${notDue} not due (infra within ${TTL_SLACK_LEDGERS} ledgers of ${target}, watched more than ${WATCHED_EXTEND_WITHIN_LEDGERS} ledgers, or an admitted OZ account's rules ${OZ_EXTEND_WITHIN_LEDGERS}, from expiry); ` +
       `spent ${fmt7(spent)} XLM, ${fmt7(watchedSpent)} of the ${fmt7(rentBudget)} XLM watched budget (extendTo ${extendTo}, max entry TTL ${maxEntryTtl})`,
   );
   return { latestLedger: after.latestLedger, maxEntryTtl, extendTo, before: first.rows, after: after.rows, extended, restored, failed, overBudget, spent, watchedSpent, rentBudget };
