@@ -29,7 +29,7 @@
 
 import { Account, Address, BASE_FEE, Contract, Keypair, Networks, rpc, scValToNative, TransactionBuilder, xdr } from "@stellar/stellar-sdk";
 import { type Chain, fmt7, makeChain, NeedsRestore, sv } from "./chain.ts";
-import { type Dependencies, instanceWasm, ozRuleCheck, registrationKey } from "./ttl.ts";
+import { type Dependencies, instanceWasm, ozRuleCheck, ozStateHasBothRules, registrationKey } from "./ttl.ts";
 import { type Deployment, mergeDeployment, type StaticDeployment } from "./deployment.ts";
 import { describeError, ErrorNamer, fmtErrors } from "./errors.ts";
 import { NotWorthIt } from "./economics.ts";
@@ -187,8 +187,9 @@ export type AccountFilter = {
   ozReads?: number;
   /**
    * When more OZ accounts wait than ozReads allows: which of them have the policy's
-   * Key::Account entry (it exists from install on), read in batches, so those are
-   * read first. Takes its own subrequests; a spent budget leaves the order as it is.
+   * Key::Account entry with both rules set (what rules(account) needs), read in
+   * batches, so those are read first. Takes its own subrequests; a spent budget
+   * leaves the order as it is.
    */
   ozInstalled?: (accounts: string[]) => Promise<Set<string>>;
   /** ms, for OZ_RECHECK_MS (default Date.now()) */
@@ -275,7 +276,7 @@ export async function ourRegistrations<T>(
       if (!(e instanceof BudgetSpent)) log(`reading which OpenZeppelin smart accounts have the Parachute policy installed failed: ${describeError(e)}`);
     }
   }
-  // Installed first (real accounts before rule-less ones), then never read, then the longest unread.
+  // Both rules installed first (real accounts before fakes with none or one), then never read, then the longest unread.
   const rank = (a: string) => (installed.has(a) ? 0 : 1);
   pending.sort((x, y) => rank(x) - rank(y) || (s.ozChecked?.[x] ?? -1) - (s.ozChecked?.[y] ?? -1));
   for (const a of pending.slice(0, f.ozReads ?? pending.length)) {
@@ -369,12 +370,18 @@ export const OZ_POLICY_READS_PER_RUN = 8;
 /** After an OZ rescue fails on chain: the first wait, doubled after each further failure, up to the max. */
 export const OZ_BACKOFF_MS = 60 * 60 * 1000;
 export const OZ_BACKOFF_MAX_MS = 24 * 60 * 60 * 1000;
-/** Guard errors that mean the loan no longer needed this rescue: HfAboveTrigger (another keeper got there first) and NothingToRepay. */
-const RACE_CODES = new Set([302, 305]);
-
-/** The rescue failed because the guard refused it with HfAboveTrigger or NothingToRepay, not because of the account. */
-export function lostRace(e: RescueTxFailed, guard: string): boolean {
-  return e.errors.some((x) => x.contract === guard && RACE_CODES.has(x.code));
+/**
+ * Whether an OZ rescue that failed in the ledger says something about the account, so the keeper backs off: the
+ * failing error came from the account itself, from a policy (the Parachute policy, or a contract the keeper does not
+ * know, as a stranger's policy would be), or the failure carried no contract error at all. A refusal from one of the
+ * deployment's own contracts (guard, pool, token) means the loan or the market moved between simulation and inclusion:
+ * another keeper got there first (HfAboveTrigger 302), nothing was left to repay (NothingToRepay 305), or the price
+ * moved (StalePrice 304, FeeAboveBound 316, RescueTooSmall 317, PostHfNotImproved 318, PostHfBelowTrigger 319).
+ * ErrorNamer.fromEvents gives the originating error only, so a policy's refusal relayed by the guard still counts.
+ */
+export function blamesAccount(e: RescueTxFailed, account: string): boolean {
+  if (e.errors.length === 0) return true;
+  return e.errors.some((x) => x.contract === account || x.role === "unknown contract" || x.role === "OpenZeppelin smart account" || x.role.startsWith("oz_policy"));
 }
 /** Longest the keeper waits for the demo oracle's lock holder to rescue its own loan (lockDeferral). */
 const LOCK_DEFER_MS = 30 * 60 * 1000;
@@ -554,8 +561,9 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
             const keys = new Map(batch.map((a) => [registrationKey(policy, a).toXDR("base64"), a]));
             const r = await chain.server.getLedgerEntries(...batch.map((a) => registrationKey(policy, a)));
             for (const e of r.entries) {
+              // Both rules set, as rules(account) needs: an entry with one rule (or kept only for a pause) costs a stranger nothing.
               const a = keys.get(e.key.toXDR("base64"));
-              if (a) out.add(a);
+              if (a && ozStateHasBothRules(e.val)) out.add(a);
             }
           }
           return out;
@@ -667,6 +675,7 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
           o.log(`subrequest budget left ${budget.left()}: ${a} waits for the next run`);
           return false;
         }
+        namer.addRescued(a, auth.type === "oz"); // so a prepare failure the account raises is named too (Keeper.prepare does it for its own namer)
         budget.take(auth.type === "oz" ? 2 : 1);
         if (await keeper.paused(a, auth)) {
           // Logged the first time and then at most once an hour per account.
@@ -706,10 +715,10 @@ export async function runOnce(st0: StaticDeployment | Deployment, kv: KV, secret
         try {
           r = await keeper.submit(name, p);
         } catch (e) {
-          if (auth.type === "oz" && e instanceof RescueTxFailed && e.onChain && !lostRace(e, guard)) {
+          if (auth.type === "oz" && e instanceof RescueTxFailed && e.onChain && blamesAccount(e, a)) {
             // It passed both simulations and still failed in the ledger, at the keeper's cost: an OZ account may carry
-            // code that behaves differently there. Wait 1 h, then 2, 4, ... up to OZ_BACKOFF_MAX_MS. Not when the guard
-            // itself refused because the loan no longer needed this rescue (lostRace): that says nothing about the account.
+            // code that behaves differently there. Wait 1 h, then 2, 4, ... up to OZ_BACKOFF_MAX_MS. Not when the guard,
+            // the pool or a token refused because the loan or the market moved (blamesAccount): that says nothing about the account.
             const ms = Math.min(OZ_BACKOFF_MAX_MS, s.ozBackoff?.[a] ? s.ozBackoff[a]!.ms * 2 : OZ_BACKOFF_MS);
             s.ozBackoff = { ...s.ozBackoff, [a]: { until: now() + ms, ms } };
             changed = true;

@@ -128,6 +128,16 @@ export class ErrorNamer {
     this.byContract.set(id, { role, table: OZ_ACCOUNT });
   }
 
+  /**
+   * Registers an account a keeper is about to rescue, unless the deployment already names it, so an error the account
+   * raises is named: a user's account is in no deployment file, and its owner can pause it between the keeper's
+   * `paused` read and the rescue's inclusion (AccountError::Paused, 103, from its __check_auth).
+   */
+  addRescued(id: string, oz: boolean): void {
+    if (this.byContract.has(id)) return;
+    this.byContract.set(id, oz ? { role: "rescued OpenZeppelin smart account", table: OZ_ACCOUNT } : { role: "rescued account", table: ACCOUNT });
+  }
+
   name(contract: string, code: number): NamedError {
     const hit = this.byContract.get(contract);
     if (!hit && OZ_ACCOUNT.codes[code]) return { contract, role: "OpenZeppelin smart account", code, name: `${OZ_ACCOUNT.name}::${OZ_ACCOUNT.codes[code]}` };

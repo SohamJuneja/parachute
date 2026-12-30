@@ -52,6 +52,17 @@ const ruleEntry = (contract: string, signers: number[] = [], policies: number[] 
 /** A PolicyEntry { policy, count } ledger entry value. */
 const policyEntry = (policy: string) =>
   ({ contractData: { val: nativeToScVal({ count: 2, policy: new Address(policy).toScVal() }, { type: { count: ["symbol", "u32"], policy: ["symbol"] } }) } }) as unknown;
+/** The policy's AccountState { pool_rule, debt_rule, paused } value (contracts/oz/policy); an unset rule is None (void). */
+const accountState = (pool: number | null, debt: number | null, paused = false) =>
+  ({
+    contractData: {
+      val: xdr.ScVal.scvMap([
+        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("debt_rule"), val: debt === null ? xdr.ScVal.scvVoid() : xdr.ScVal.scvU32(debt) }),
+        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("paused"), val: xdr.ScVal.scvBool(paused) }),
+        new xdr.ScMapEntry({ key: xdr.ScVal.scvSymbol("pool_rule"), val: pool === null ? xdr.ScVal.scvVoid() : xdr.ScVal.scvU32(pool) }),
+      ]),
+    },
+  }) as unknown;
 
 /**
  * The Parachute rules on an OZ account in `l`, as /protect and drill:oz leave them: its instance (the OZ wasm),
@@ -584,8 +595,11 @@ const REPORT = i128s({ fee: 22_500n, fee_bps: 25n, hf_after: 11_500_000n, hf_bef
  * A ledger and RPC for whole keeper runs: `due` is registered and under its trigger until a rescue lands;
  * `candidates` OZ accounts are registered with the OZ wasm and no Parachute rules (the policy answers 701).
  */
-/** `fail`: the diagnostic events of a rescue that fails on chain, or false for one that lands. `fresh`: `due` is only a candidate, last in line, as a restarted keeper finds it. */
-function runWorld(o: { due: string; oz: boolean; candidates: number; fail?: () => false | xdr.DiagnosticEvent[]; fresh?: boolean; writeMinIntervalS?: number }) {
+/**
+ * `fail`: the diagnostic events of a rescue that fails on chain, or false for one that lands. `fresh`: `due` is only a candidate, last in line,
+ * as a restarted keeper finds it. `oneRule`: each candidate installed the policy on one rule only, so it has a Key::Account entry with one rule set.
+ */
+function runWorld(o: { due: string; oz: boolean; candidates: number; fail?: () => false | xdr.DiagnosticEvent[]; fresh?: boolean; writeMinIntervalS?: number; oneRule?: boolean }) {
   const l = new FakeLedger(LATEST);
   const calls: string[] = [];
   let rescued = false;
@@ -593,12 +607,13 @@ function runWorld(o: { due: string; oz: boolean; candidates: number; fail?: () =
   l.put(registrationKey(GUARD, o.due), configEntry(o.due), FAR);
   if (o.oz) {
     ozInstall(l, o.due);
-    l.put(registrationKey(POLICY, o.due), {}, FAR); // the policy's Key::Account(account), from install on
+    l.put(registrationKey(POLICY, o.due), accountState(RULES.pool, RULES.debt), FAR); // the policy's Key::Account(account), from install on
   }
   const cands = Array.from({ length: o.candidates }, (_, i) => many(i));
   for (const a of cands) {
     l.contract(a, OZ, FAR);
     l.put(registrationKey(GUARD, a), configEntry(a), FAR);
+    if (o.oneRule) l.put(registrationKey(POLICY, a), accountState(1, null), FAR);
   }
   l.hooks.simulate = (kind, _keys, tx) => {
     if (kind !== "invoke") return undefined;
@@ -757,32 +772,61 @@ test("TTL: an admitted OZ account's rules are extended once within 60 days, so a
   assert.equal(young.size, 0);
 });
 
-const guardError = (code: number) => [
+/** The diagnostic event of a contract error `code` raised by `contract` (the guard unless named). */
+const guardError = (code: number, contract = GUARD) => [
   new xdr.DiagnosticEvent({
     inSuccessfulContractCall: false,
     event: new xdr.ContractEvent({
       ext: xdr.ExtensionPoint.v0(),
-      contractId: new Address(GUARD).toScAddress().value as never,
+      contractId: new Address(contract).toScAddress().value as never,
       type: xdr.ContractEventType.diagnostic,
       body: xdr.ContractEventBody.v0(new xdr.ContractEventV0({ topics: [xdr.ScVal.scvSymbol("error"), xdr.ScVal.scvError(xdr.ScError.sceContract(code))], data: xdr.ScVal.scvString("escalating error to panic") })),
     }),
   }),
 ];
 
-test("runOnce: an OZ rescue the guard refuses with 302 or 305 (another keeper won, nothing left) is no reason to back off", async () => {
-  for (const code of [302, 305]) {
+test("runOnce: an OZ rescue the guard refuses because the loan or the market moved (302, 304, 305, 316 to 319) is no reason to back off", async () => {
+  const names: Record<number, string> = { 302: "HfAboveTrigger", 304: "StalePrice", 305: "NothingToRepay", 316: "FeeAboveBound", 317: "RescueTooSmall", 318: "PostHfNotImproved", 319: "PostHfBelowTrigger" };
+  for (const code of [302, 304, 305, 316, 317, 318, 319]) {
     const w = runWorld({ due: OZ_WITH, oz: true, candidates: 0, fail: () => guardError(code) });
     await w.run();
     assert.equal(w.calls.filter((c) => c === "rescue: send").length, 1);
     assert.equal(w.state().ozBackoff?.[OZ_WITH], undefined, `${code}: no backoff`);
-    assert.match(w.logs.join("\n"), code === 302 ? /HfAboveTrigger/ : /NothingToRepay/);
+    assert.match(w.logs.join("\n"), new RegExp(`GuardError::${names[code]} \\(${code}\\)`));
     await w.run();
     assert.equal(w.calls.filter((c) => c === "rescue: send").length, 2, `${code}: tried again next run`);
   }
-  // Another code from the guard, or one from elsewhere, still backs off.
-  const w = runWorld({ due: OZ_WITH, oz: true, candidates: 0, fail: () => guardError(318) });
+});
+
+test("runOnce: an OZ rescue that fails with 316 (the price moved between simulation and inclusion) is retried next run; one the account, a policy or no code fails backs off", async () => {
+  const w = runWorld({ due: OZ_WITH, oz: true, candidates: 0, fail: () => guardError(316) });
   await w.run();
-  assert.equal(w.state().ozBackoff?.[OZ_WITH]?.ms, OZ_BACKOFF_MS);
+  assert.equal(w.state().ozBackoff, undefined);
+  assert.match(w.logs.join("\n"), /GuardError::FeeAboveBound \(316\) from guard/);
+  await w.run();
+  assert.equal(w.calls.filter((c) => c === "rescue: send").length, 2);
+  const cases: [string, () => xdr.DiagnosticEvent[]][] = [
+    ["the account (SmartAccountError::UnvalidatedContext 3002)", () => guardError(3002, OZ_WITH)],
+    ["the Parachute policy (PolicyError::RepayUsed 711)", () => guardError(711, POLICY)],
+    ["a contract the keeper does not know", () => guardError(9, STRANGER)],
+    ["no contract error", () => []],
+  ];
+  for (const [what, fail] of cases) {
+    const b = runWorld({ due: OZ_WITH, oz: true, candidates: 0, fail });
+    await b.run();
+    assert.equal(b.state().ozBackoff?.[OZ_WITH]?.ms, OZ_BACKOFF_MS, `${what}: backs off`);
+    await b.run();
+    assert.equal(b.calls.filter((c) => c === "rescue: send").length, 1, `${what}: not tried again within the hour`);
+  }
+});
+
+test("runOnce: a rescue the account refuses because its owner paused it in the meantime is named (AccountError::Paused), though the account is in no deployment file", async () => {
+  // Tx 2f7d064e on testnet: the owner's set_paused(true) landed one ledger before the rescue, after the keeper's paused read.
+  const w = runWorld({ due: PARACHUTE, oz: false, candidates: 0, fail: () => guardError(103, PARACHUTE) });
+  await w.run();
+  const log = w.logs.join("\n");
+  assert.match(log, /AccountError::Paused \(103\) from rescued account/);
+  assert.doesNotMatch(log, /unknown contract/);
 });
 
 test("runOnce: a rescue of a backed-off OZ account by anyone clears its backoff", async () => {
@@ -820,6 +864,22 @@ test("runOnce right after a restart: 1,000 rule-less OZ fakes and one real OZ ac
   assert.ok(w.calls.includes("rescue: send"), "rescued on the second run");
   assert.ok(reads().filter((c) => c === `rules ${OZ_WITH}`).length >= 2, "its rules were read again before the rescue");
   assert.ok(reads().length - n1 <= OZ_POLICY_READS_PER_RUN + 1, "the second run's reads stay under the cap (plus the rescue's own)");
+});
+
+test("runOnce right after a restart: 1,000 OZ fakes with one Parachute rule each and one real OZ account last in line, which is rescued within the first runs", async () => {
+  // A fake can install the policy on one rule (the pool's) for the price of a transaction; its Key::Account entry then exists, with debt_rule None.
+  const w = runWorld({ due: OZ_WITH, oz: true, fresh: true, candidates: 1000, oneRule: true });
+  const reads = () => w.calls.filter((c) => c.startsWith("rules"));
+  let runs = 0;
+  while (!w.calls.includes("rescue: send") && runs < 3) {
+    const st = await w.run();
+    runs++;
+    assert.equal(st.status.lastRunOk, true, w.logs.join("\n"));
+  }
+  assert.ok(w.calls.includes("rescue: send"), "rescued within the first three runs");
+  assert.equal(runs, 2, "accepted on the first run, rescued on the second");
+  assert.equal(reads()[0], `rules ${OZ_WITH}`, "the account with both rules set is read first; the one-rule fakes wait");
+  assert.ok(reads().length <= 2 * OZ_POLICY_READS_PER_RUN + 1);
 });
 
 test("runOnce: a run that changes nothing does not write the state", async () => {

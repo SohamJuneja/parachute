@@ -245,6 +245,7 @@ export class Keeper {
     const { log, server, passphrase } = this.chain;
     const guard = this.st.contracts.guard!;
     const a = asAuth(auth);
+    this.namer.addRescued(account, a.type === "oz");
     // An OZ account's rule ids are read fresh: its owner may have removed or replaced the rules since discovery.
     // Then its code and rules are read from the ledger: the rescue runs every policy on the rules it names, so
     // anything attached besides the Parachute policy (or other code) would be a stranger's code in this transaction.

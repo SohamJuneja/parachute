@@ -181,6 +181,23 @@ export function ozRuleEntry(val: unknown): OzRuleEntry | undefined {
   }
 }
 
+/**
+ * True when a Parachute policy's Key::Account entry value (AccountState { pool_rule, debt_rule, paused },
+ * contracts/oz/policy) has both rules set: what `rules(account)` needs to answer instead of NotInstalled.
+ * One rule alone, or an entry kept only for an owner's pause, is false.
+ */
+export function ozStateHasBothRules(val: unknown): boolean {
+  const v = (val as { contractData?: { val: xdr.ScVal } } | undefined)?.contractData?.val;
+  if (!v) return false;
+  try {
+    const o = scValToNative(v) as { pool_rule?: unknown; debt_rule?: unknown };
+    const id = (x: unknown) => typeof x === "number" && Number.isInteger(x) && x >= 0;
+    return id(o?.pool_rule) && id(o?.debt_rule);
+  } catch {
+    return false;
+  }
+}
+
 /** The policy address of a PolicyEntry { policy, count } ledger entry's value (storage.rs); undefined when it is not one. */
 function policyEntryAddress(val: unknown): string | undefined {
   const v = (val as { contractData?: { val: xdr.ScVal } } | undefined)?.contractData?.val;
