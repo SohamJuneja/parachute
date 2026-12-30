@@ -27,4 +27,32 @@ On Blend's own TestnetV2 pool ([blend-utils testnet.contracts.json](https://gith
 
 To check that the deployed code is this code: `npm run verify:wasm` (it rebuilds every contract and compares it with what is deployed).
 
+## Stellar Registry (testnet)
+
+The contracts' wasm is published by name in the testnet Stellar Registry, introduced at the [12 Nov 2026 developer meeting](https://developers.stellar.org/meetings/2026/11/12), on its `unverified` channel (open to anyone; the root registry needs governance). Published 2026-12-31 by the testnet admin `GAQH5WDWW2PAONFJOIX2GB5YVE5UKF5HHLXROMDCG2VZN37HE5XOYCVC`, which owns the names. Each hash is the one in [wasm/SHA256SUMS](../wasm/SHA256SUMS) and in `wasm` in [testnet.json](testnet.json), already on chain, so only the name and version were added (`publish_hash`); nothing was uploaded or deployed. Version 0.1.0 is the registry's; the crates themselves are still 0.0.0, and changing that would change the wasm.
+
+| Name | Version | Wasm hash | Tx |
+|---|---|---|---|
+| `unverified/parachute-guard` | 0.1.0 | `3036a3485566776b0be5be43d7382e5901f44a01ff52abcb67c36daca0f364cd` | [eab350ec](https://stellar.expert/explorer/testnet/tx/eab350ecc2099406fc33cb3e5b7be92457ad31fc38fdf2159ae17caa19714589) |
+| `unverified/parachute-rescue-delegate` | 0.1.0 | `066e34ce67a71b96bc4451970f9835801f3c2ab676bf6026a4525889d36d038d` | [4d02e66f](https://stellar.expert/explorer/testnet/tx/4d02e66f5612fed1c790382b3ed0558f1c8748f35e7d47bcc28c271ab68241df) |
+| `unverified/parachute-account` | 0.1.0 | `339a55478fa8947171cc0432672532f48bec62eafbf537ff792990bfa6c38299` | [ab663d16](https://stellar.expert/explorer/testnet/tx/ab663d16a79c8447ddd68ee42ab59dfdbde7f3d24a8dc52da3eccd6713c162bb) |
+| `unverified/parachute-migrator` | 0.1.0 | `ef6cc94d2a84ef5928aba8f467a25f1d0c33e25e33d94017eea7bee56ddc2cce` | [7faf04a1](https://stellar.expert/explorer/testnet/tx/7faf04a149657e4e816668f266e94d7d791b445b3dac8a96348860080af716c6) |
+| `unverified/parachute-oz-policy` | 0.1.0 | `330fd34e67946659d7a966717c34c02d214a469888ea27f06ebdb926629fbac1` | [636eed3c](https://stellar.expert/explorer/testnet/tx/636eed3ce4783eb5d30263e6f05cf5d1c57f79a9a31951f8c3f2b92973f029cd) |
+
+These name the code, not the deployed contracts: one wasm backs both guard pairs above, and the account wasm backs one contract per user.
+
+The registry is the testnet root [`CAAXJETKPYAATU4HVVQUTE2FFBULNFGZNEOC3MS635U5K3GZLAY2HI4M`](https://stellar.expert/explorer/testnet/contract/CAAXJETKPYAATU4HVVQUTE2FFBULNFGZNEOC3MS635U5K3GZLAY2HI4M) (the default in stellar-registry-build 0.3.1, `src/registry.rs`), whose `unverified` channel is [`CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S`](https://stellar.expert/explorer/testnet/contract/CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S) (the root's `fetch_contract_id unverified`). The registry's Stellar CLI plugin ([stellar-registry/cli](https://github.com/stellar-registry/cli), `cargo install --locked stellar-registry-cli`) does this with
+
+```
+stellar registry publish-hash --wasm-name unverified/parachute-guard --wasm-hash 3036a348... --version 0.1.0 --source-account <key>
+```
+
+which calls the channel's `publish_hash(wasm_name, author, wasm_hash, version)` (stellar-registry-cli 0.3.3, `src/commands/publish_hash.rs`). We made the same call with Stellar CLI 30.0.1, `stellar contract invoke --id CDBL7MNO... --network testnet -- publish_hash ...`, because the plugin did not build on our machine. To read an entry back:
+
+```
+stellar contract invoke --id CDBL7MNO7UI5OAAIC67UIWKQ4P3S6RVQSFCQXUHUW6TOFCXSYRPNHY4S --network testnet --send no --source-account <any G address> -- fetch_hash --wasm_name parachute-guard
+```
+
+A later contract change is published as a higher version; the registry refuses one lower than the current.
+
 The other files here: [public-keeper.json](public-keeper.json) lists the two public keepers and [break-targets.json](break-targets.json) the two accounts [/break](https://sohamjuneja.github.io/parachute/break/) attacks.
