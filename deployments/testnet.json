@@ -150,6 +150,43 @@
         "hfAfter": "1.1500002",
         "repaid": "40.2866627",
         "fee": "0.2356769"
+      },
+      "passkey": {
+        "at": "2026-12-30T21:03:43.727Z",
+        "account": "CA5P36IPIVXVECEHGUSEAEPGF75IEU3SL6P546ZPSMBDP7VZG57EWAEL",
+        "owner": "GBVQPJQLRGNOOPXKAS6ZCSSECHFP2F5JY7PJHJMZOHIYZZQEA7JGSQGM",
+        "rules": {
+          "pool": 1,
+          "debt": 2
+        },
+        "txs": {
+          "deploy OZ account": "0e5c033c72eab195725a935a03a959ec2345c095080a4ae279d0da4a1a3d93d6",
+          "add_context_rule parachute pool": "8bb9e5b05eea3d31bbd1ef1575020250cc8dd30bf6264417fc4c5ea664ac04cb",
+          "add_context_rule parachute debt": "5ef38c7af0b64e05bf3a414c0763ffbc805b25e603b854c29d47b5af52aa288e",
+          "extend the rules' rent": "0b23cfd2b03d225fd5b9a2574b126cb353d71b50968b3364ea7989bbb94200d8",
+          "supply 10000.0000000 XLM": "f59bff30f7c07757100caa31f39cb48d90608d8245cab07a64410e00f06a8550",
+          "borrow 1710.0000000 PUSD": "2e0a5eb40430fb503c256ffcb6f88fc18ce8c6f380dce3783785165872cecfdc",
+          "guard.register": "752305ac6eb0d8e9e29b67eb087828c7bf575513eb5cd10cfd5843508fe70175"
+        },
+        "passkey": {
+          "kit": "smart-account-kit 0.11.1",
+          "verifier": "CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F",
+          "credentialId": "Sy9DPnUw2WQQAPPaxSc7rLL9T8BUR-wXwbn4L4KHs6o",
+          "publicKey": "04dbcab6e0c7ac00600d1f68af924a2cb7b27524ac15df57d7bb0dd9cd26c76c69606c542291aa8d17ffccce2186533b9790101270d470e4151773f667212a517b",
+          "signatures": 5
+        },
+        "ruleDays": 180,
+        "rescue": "3c312065fbdff422d73da62fc703177d2aab71c8273f3606527a495eca82f7cd",
+        "keeper": "GC7UIFAB4XF5YXACM25VIFSXTUBGWZ64PHQVVL5DHQEEDDLPJ7MHMCTD",
+        "hfBefore": "1.0208333",
+        "hfAfter": "1.1499999",
+        "repaid": "192.0652201",
+        "fee": "2.1953053",
+        "upkeep": {
+          "admitted": true,
+          "watched": 6,
+          "ruleDays": 180
+        }
       }
     }
   },

@@ -13,7 +13,8 @@
 import { Keypair, Networks, type Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 
 export type Signer = {
-  kind: "testkey" | "wallet";
+  /** "passkey": the account's owner is a passkey (session.ts usePasskey); this signer is the fee key that sends its transactions */
+  kind: "testkey" | "wallet" | "passkey";
   address: string;
   /** "Test key", "Varial", ... */
   label: string;
@@ -43,6 +44,41 @@ export function testKeySigner(kp: Keypair): Signer {
     kind: "testkey",
     address: kp.publicKey(),
     label: "test key",
+    async signTx(tx) {
+      tx.sign(kp);
+      return tx;
+    },
+    async disconnect() {},
+  };
+}
+
+const FEE_KEY = "parachute.protect.passkey.fee";
+
+/**
+ * The passkey path's fee key from this browser's storage, or a new one: every
+ * transaction's source, so it signs the envelope and pays the fee, and the
+ * Smart Account Kit's deployer, so the account's address follows from it and
+ * the passkey. It is no signer on the account. Friendbot funds it.
+ */
+export function feeKey(): Keypair {
+  const saved = localStorage.getItem(FEE_KEY);
+  if (saved) {
+    try {
+      return Keypair.fromSecret(saved);
+    } catch {
+      /* corrupt entry: make a new key */
+    }
+  }
+  const kp = Keypair.random();
+  localStorage.setItem(FEE_KEY, kp.secret());
+  return kp;
+}
+
+export function feeKeySigner(kp: Keypair): Signer {
+  return {
+    kind: "passkey",
+    address: kp.publicKey(),
+    label: "passkey",
     async signTx(tx) {
       tx.sign(kp);
       return tx;
@@ -87,8 +123,11 @@ export async function connectWallet(): Promise<Signer> {
   };
 }
 
-/** A wallet error as text: the kit rejects with { code, message } objects, not Errors. */
+/** A wallet error as text: the kit rejects with { code, message } objects, not Errors. A passkey prompt the visitor closed is a NotAllowedError. */
 export function walletError(e: unknown): string | null {
+  const name = e && typeof e === "object" ? String((e as { name?: unknown }).name ?? "") : "";
+  const msg = e instanceof Error ? e.message : "";
+  if (name === "NotAllowedError" || /NotAllowedError|timed out or was not allowed/.test(msg)) return "The passkey prompt was closed or timed out, so nothing was signed";
   if (e && typeof e === "object" && !(e instanceof Error) && "message" in e) {
     const o = e as { code?: unknown; message?: unknown };
     return `${String(o.message)}${o.code !== undefined ? ` (wallet code ${String(o.code)})` : ""}`;

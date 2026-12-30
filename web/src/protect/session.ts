@@ -84,10 +84,15 @@ import {
   preparePlan,
   ozRemoveRulePlan,
   OZ_MOVE_KEEP,
+  sameHostFunction,
 } from "@parachute/core";
-import { Keypair, Networks, StrKey, type Transaction } from "@stellar/stellar-sdk";
+import { Keypair, Networks, StrKey, type Transaction, type xdr } from "@stellar/stellar-sdk";
 import deploymentJson from "../../../deployments/testnet.json";
-import { connectWallet, type Signer, testKey, testKeySigner, walletError } from "./wallet.ts";
+import { connectWallet, feeKey, feeKeySigner, type Signer, testKey, testKeySigner, walletError } from "./wallet.ts";
+
+/** The passkey path's kit, loaded on first use (@parachute/core/passkey and smart-account-kit), so other visitors never download it. */
+type PasskeyMod = typeof import("@parachute/core/passkey");
+type Passkey = { mod: PasskeyMod; kit: ReturnType<PasskeyMod["passkeyKit"]>; storage: InstanceType<PasskeyMod["IndexedDBStorage"]> };
 
 export const st = mergeDeployment(deploymentJson as StaticDeployment);
 /** Parachute's policy for OpenZeppelin smart accounts (deployments/testnet.json contracts.oz_policy); null before npm run deploy:oz-policy, and then the page offers no OZ path. */
@@ -99,8 +104,10 @@ const ozOf = (): OzPolicy => {
 export const EXPLORER = "https://stellar.expert/explorer/testnet";
 
 export type Stage = "connect" | "deploy" | "rules" | "fund" | "open" | "migrate" | "reserve" | "protect" | "dashboard";
-/** A Parachute account (contracts/account), or an OpenZeppelin smart account owned by the wallet key. */
+/** A Parachute account (contracts/account), or an OpenZeppelin smart account owned by the wallet key or by a passkey (ozOwner). */
 export type AccountKind = "parachute" | "oz";
+/** Who owns an OZ account: the wallet key (Signer::Delegated), or a passkey (Signer::External through the WebAuthn verifier). */
+export type OzOwner = "wallet" | "passkey";
 export type LogKind = "tx" | "info" | "warn" | "error";
 export type LogEntry = { id: number; at: number; kind: LogKind; text: string; hash?: string };
 /** `move`: for a migrate transaction, the chain state it was planned on, to tell what happened when its result is unknown. */
@@ -108,6 +115,10 @@ export type Pending = { plan: Plan; tx: Transaction; rb: Readback; preparedAt: n
 
 export type ProtectState = {
   kind: AccountKind;
+  /** OZ only: the wallet key or a passkey owns the account */
+  ozOwner: OzOwner;
+  /** passkey only: this browser keeps a passkey account from an earlier visit (the kit's IndexedDB) */
+  passkeyStored: boolean;
   signer: { kind: Signer["kind"]; address: string; label: string } | null;
   /** OZ only: the account's rules (the wallet's own, the two Parachute ones) and the policy's pause */
   oz: OzStatus | null;
@@ -140,8 +151,10 @@ export type ProtectState = {
   ignoreWalletLoan: boolean;
 };
 
-const initial = (kind: AccountKind = "parachute"): ProtectState => ({
+const initial = ({ kind, ozOwner }: { kind: AccountKind; ozOwner: OzOwner } = { kind: "parachute", ozOwner: "wallet" }): ProtectState => ({
   kind,
+  ozOwner,
+  passkeyStored: false,
   signer: null,
   oz: null,
   ozMove: null,
@@ -191,11 +204,12 @@ const MAX_PENDING_AGE_MS = 240_000;
 const HELPER_KEY = "parachute.protect.helper";
 /** The account kind the visitor chose last, so a reload stays on the same path. */
 const KIND_KEY = "parachute.protect.kind";
-const savedKind = (): AccountKind => {
+const savedKind = (): { kind: AccountKind; ozOwner: OzOwner } => {
   try {
-    return OZ && localStorage.getItem(KIND_KEY) === "oz" ? "oz" : "parachute";
+    const k = OZ ? localStorage.getItem(KIND_KEY) : null;
+    return k === "oz" ? { kind: "oz", ozOwner: "wallet" } : k === "passkey" ? { kind: "oz", ozOwner: "passkey" } : { kind: "parachute", ozOwner: "wallet" };
   } catch {
-    return "parachute";
+    return { kind: "parachute", ozOwner: "wallet" };
   }
 };
 const startKey = (account: string) => `parachute.protect.start.${account}`;
@@ -211,6 +225,9 @@ export class ProtectSession {
   private namer = new ErrorNamer(st);
   private historyFrom: number | null = null;
   private loanQueue: Promise<void> = Promise.resolve();
+  private pk: Passkey | null = null;
+  /** passkey only: the passkey's Signer ScVal, External(WebAuthn verifier, key data), once an account is connected */
+  private pkSigner: xdr.ScVal | null = null;
 
   constructor() {
     this.chain = makeChain({
@@ -293,17 +310,118 @@ export class ProtectSession {
 
   async disconnect(): Promise<void> {
     await this.signer?.disconnect().catch(() => undefined);
+    // The passkey path keeps the kit's stored credential, so "Continue with a passkey" finds the account again; it ends the session.
+    await this.pk?.kit.disconnect().catch(() => undefined);
     this.signer = null;
+    this.pkSigner = null;
     this.historyFrom = null;
-    this.set({ ...initial(this.state.kind), log: this.state.log });
+    this.set({ ...initial({ kind: this.state.kind, ozOwner: this.state.ozOwner }), log: this.state.log });
   }
 
-  /** Before connecting: a Parachute account, or an OpenZeppelin smart account the wallet key owns. */
-  chooseKind(kind: AccountKind): void {
+  /** Before connecting: a Parachute account, or an OpenZeppelin smart account the wallet key or a passkey owns. */
+  chooseKind(kind: AccountKind | "passkey"): void {
     if (this.state.signer || this.state.busy) return;
-    if (kind === "oz" && !OZ) return;
+    if (kind !== "parachute" && !OZ) return;
     localStorage.setItem(KIND_KEY, kind);
-    this.set({ kind });
+    this.set(kind === "passkey" ? { kind: "oz", ozOwner: "passkey" } : { kind, ozOwner: "wallet" });
+  }
+
+  // ---------- the passkey path (core oz-passkey.ts) ----------
+
+  private passkey(): boolean {
+    return this.state.kind === "oz" && this.state.ozOwner === "passkey";
+  }
+
+  /** The kit, loaded and set up once: wasm.oz_account, SDF's WebAuthn verifier, the fee key as deployer, the passkey's credential in IndexedDB. */
+  private async kit(fee: Keypair): Promise<Passkey> {
+    if (this.pk) return this.pk;
+    const mod = await import("@parachute/core/passkey");
+    const storage = new mod.IndexedDBStorage();
+    const kit = mod.passkeyKit({ rpcUrl: st.network.rpc, passphrase: this.chain.passphrase, accountWasm: ozOf().accountWasm, feeSecret: fee.secret(), storage });
+    this.pk = { mod, kit, storage };
+    return this.pk;
+  }
+
+  /**
+   * "Continue with a passkey": the fee key (friendbot funds it), then the
+   * account this browser's passkey made on an earlier visit, if the kit's
+   * session finds one. Otherwise the deploy step offers a new passkey.
+   */
+  usePasskey(): Promise<void> {
+    return this.guarded("Setting up the passkey path...", async () => {
+      const fee = feeKey();
+      const s = feeKeySigner(fee);
+      this.signer = s;
+      this.namer = this.newNamer();
+      const exists = await this.chain.server.getAccount(s.address).then(() => true, () => false);
+      if (!exists) {
+        const f = await this.chain.server.fundAddress(s.address);
+        this.push("tx", "Friendbot funded this tab's fee key (it pays every transaction's fee; it is no signer on your account).", f.txHash);
+      }
+      this.set({ signer: { kind: s.kind, address: s.address, label: s.label }, ownerFunded: true, accounts: [], account: null, loan: null, oz: null, ozMove: null, history: [], historyState: "idle", walletLoan: null, estimate: null, moveN: 1, moving: false, skipReserve: false });
+      this.push("info", `Fee key ${short(s.address)} ready.`);
+      const pk = await this.kit(fee);
+      const stored = (await pk.storage.getAll().catch(() => [])).filter((c) => c.deploymentStatus === "deployed" && c.contractId);
+      this.set({ passkeyStored: stored.length > 0 });
+      const restored = await pk.kit.connectWallet().catch((e) => {
+        console.warn("[protect] passkey restore", e);
+        return null;
+      });
+      if (restored) await this.adoptPasskeyAccount(restored.contractId, "Found your passkey smart account");
+      await this.refreshWalletLoan();
+    });
+  }
+
+  /** The passkey account this browser keeps, after its session ran out: the passkey prompts once to show it is yours. */
+  signInWithPasskey(): Promise<void> {
+    return this.guarded("Waiting for your passkey...", async () => {
+      const pk = await this.kit(feeKey());
+      const r = await pk.kit.connectWallet({ prompt: true });
+      if (!r) throw new Error("No passkey account in this browser.");
+      await this.adoptPasskeyAccount(r.contractId, "Signed in to your passkey smart account");
+    });
+  }
+
+  /** A new passkey (the browser prompts), then the kit deploys the OZ account with it as the one signer, paid by the fee key; friendbot funds the account. */
+  deployPasskey(): Promise<void> {
+    return this.guarded("Waiting for your passkey...", async () => {
+      const pk = await this.kit(feeKey());
+      const w = await pk.kit.createWallet("Parachute", "Parachute protect", { autoSubmit: true });
+      if (!w.submitResult?.success) throw new Error(`The smart account was not deployed: ${w.submitResult?.error?.message ?? "no result"}`);
+      this.push("tx", `Deployed your smart account ${short(w.contractId)}: its one signer is your new passkey.`, w.submitResult.hash);
+      localStorage.setItem(startKey(w.contractId), String(w.submitResult.ledger ?? 0));
+      this.historyFrom = w.submitResult.ledger ?? null;
+      await this.adoptPasskeyAccount(w.contractId, null);
+      this.set({ passkeyStored: true, historyState: "ready", history: [] });
+      if (!this.state.ozMove) {
+        this.set({ busy: "Funding your account with friendbot..." });
+        await this.fundAccountFromFriendbot();
+      }
+    });
+  }
+
+  private async adoptPasskeyAccount(id: string, found: string | null): Promise<void> {
+    const pk = this.pk!;
+    this.pkSigner = await pk.mod.connectedSigner(pk.kit, pk.storage);
+    this.nameAccount(id);
+    this.set({ account: id, accounts: [{ index: -1, id }], loan: null, oz: null, history: [], historyState: this.historyFrom === null ? "idle" : this.state.historyState });
+    if (found) this.push("info", `${found} ${short(id)}: its signer is your passkey.`);
+    await this.refreshLoan();
+    if (found) void this.refreshHistory();
+  }
+
+  /** The plan with the passkey as the account's signer (core ozPasskeyPlan); it prompts only when the transaction is prepared to send. */
+  private withPasskey(plan: Plan): Plan {
+    const pk = this.pk;
+    const a = this.state.account;
+    const rule = this.state.oz?.ownerRule;
+    if (!pk || !a || rule == null) return plan;
+    return pk.mod.ozPasskeyPlan(plan, a, pk.mod.ozPasskeySigner(pk.kit, { account: a, ruleId: rule, source: this.owner(), rpcUrl: st.network.rpc, passphrase: this.chain.passphrase }));
+  }
+  /** True when the plan has an entry the passkey signs. */
+  private needsPasskey(plan: Plan): boolean {
+    const a = this.state.account;
+    return this.passkey() && !!a && plan.build.kind === "soroban" && !!plan.build.custom?.[a];
   }
 
   /** The deployment this account's guard pair is in: the OZ policy's for an OZ account. */
@@ -353,7 +471,7 @@ export class ProtectSession {
       if (!a) return;
       try {
         if (this.state.kind === "oz") {
-          const r = await readOzLoan(this.chain, st, ozOf(), a, this.owner());
+          const r = await readOzLoan(this.chain, st, ozOf(), a, this.owner(), this.pkSigner ?? undefined);
           if (this.state.account === a) this.set({ loan: r.loan, oz: r.status });
           return;
         }
@@ -556,10 +674,16 @@ export class ProtectSession {
   private async prepare(plan0: Plan, move?: Pending["move"]): Promise<void> {
     {
       // An OZ account authorizes through the wallet's rule: the Parachute owner path becomes the OZ one.
-      const plan = this.state.kind === "oz" && this.state.account && this.state.oz?.ownerRule != null ? ozSigned(plan0, this.state.account, this.owner(), this.state.oz.ownerRule, this.chain.passphrase) : plan0;
+      // A passkey account: the passkey signs the account's entries, so the readback comes from the recorded transaction and the passkey prompts only on sign (confirm).
+      const plan = this.passkey()
+        ? this.withPasskey(plan0)
+        : this.state.kind === "oz" && this.state.account && this.state.oz?.ownerRule != null
+          ? ozSigned(plan0, this.state.account, this.owner(), this.state.oz.ownerRule, this.chain.passphrase)
+          : plan0;
       if (plan.id === "open") await this.freshPrices();
-      const tx = await preparePlan(this.chain, this.owner(), plan);
-      const names = namesFor(this.d(), { [this.owner()]: `your ${this.state.signer!.kind === "testkey" ? "test key" : "wallet"} (${short(this.owner())})` });
+      const tx = await preparePlan(this.chain, this.owner(), plan, { recordOnly: this.needsPasskey(plan) });
+      const who = { testkey: "test key", wallet: "wallet", passkey: "fee key" }[this.state.signer!.kind];
+      const names = namesFor(this.d(), { [this.owner()]: `your ${who} (${short(this.owner())})` });
       const ozKind = this.state.kind === "oz";
       if (ozKind) names[ozOf().policy] = "Parachute policy";
       const acct = this.state.account ?? (plan.id === "deploy" ? protectAccountId(this.chain, this.owner(), this.state.slot) : plan.id === "oz-deploy" ? ozAccountId(this.chain, this.owner(), this.state.slot) : null);
@@ -588,7 +712,14 @@ export class ProtectSession {
         return this.planNextMove();
       }
       this.set({ busy: `Waiting for your ${this.state.signer!.label} signature...` });
-      const signed = await this.signer!.signTx(p.tx);
+      let tx = p.tx;
+      if (this.needsPasskey(p.plan)) {
+        // The passkey signs now: the same call prepared again with its signature, re-simulated and assembled, then checked against the readback.
+        tx = await preparePlan(this.chain, this.owner(), p.plan);
+        if (!sameHostFunction(p.tx, tx)) throw new Error("The transaction prepared for your passkey's signature is not the one you read back. Nothing was sent: review it again.");
+        this.set({ busy: "Sending with the fee key..." });
+      }
+      const signed = await this.signer!.signTx(tx);
       // a crash demo may have started while the wallet was open: then the signed transaction is not sent
       if (p.move && (await this.waitForCrashDemo())) {
         this.set({ pending: null });
@@ -780,7 +911,7 @@ export class ProtectSession {
         const r =
           this.state.kind === "oz"
             ? await crashDrill(this.chain, this.d(), h, this.acct(), step, {
-                readLoan: async (a) => (await readOzLoan(this.chain, st, ozOf(), a, this.owner())).loan,
+                readLoan: async (a) => (await readOzLoan(this.chain, st, ozOf(), a, this.owner(), this.pkSigner ?? undefined)).loan,
                 rescue: (keeper, a) => ozRescue(this.chain, st, ozOf(), keeper.kp, a),
               })
             : await crashDrill(this.chain, st, h, this.acct(), step);

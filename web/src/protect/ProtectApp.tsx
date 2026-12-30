@@ -17,6 +17,7 @@ import {
   LEDGERS_PER_DAY,
   planFromState,
   parseAmount,
+  PASSKEY_KIT,
   publicKeepers,
   type Settings,
   settingsProblems,
@@ -86,7 +87,9 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
         <div>
           <h1>Protect a loan of your own</h1>
           <p className="lead">
-            {s.kind === "oz"
+            {s.kind === "oz" && s.ozOwner === "passkey"
+              ? "Protect a Blend loan in an OpenZeppelin smart account your passkey owns: no wallet, no extension. Face ID, Touch ID or Windows Hello signs every change to it, and any keeper can repay a little, early, when the chain says you are falling. Testnet only."
+              : s.kind === "oz"
               ? "Protect a Blend loan in your OpenZeppelin smart account: add Parachute's policy rules, keep a PUSD reserve in it, and let any keeper repay a little, early, when the chain says you are falling. Testnet only."
               : "Open a Blend loan from your own smart account, keep a PUSD reserve in it, and let any keeper repay a little, early, when the chain says you are falling. Testnet only."}
           </p>
@@ -112,7 +115,7 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
       <main className="protect-main">
         {stage === "connect" && <Connect s={s} session={session} busy={s.busy !== null} />}
         {stage !== "connect" && !s.ownerFunded && <FundOwner s={s} session={session} />}
-        {stage === "deploy" && s.ownerFunded && (s.kind === "oz" ? <OzDeploy s={s} session={session} /> : <Deploy s={s} session={session} />)}
+        {stage === "deploy" && s.ownerFunded && (s.kind === "oz" ? (s.ozOwner === "passkey" ? <PasskeyDeploy s={s} session={session} /> : <OzDeploy s={s} session={session} />) : <Deploy s={s} session={session} />)}
         {stage === "rules" && <OzRules s={s} session={session} />}
         {stage === "fund" && <Fund s={s} session={session} />}
         {stage === "open" && s.loan && <OpenLoan loan={s.loan} session={session} busy={s.busy !== null} />}
@@ -133,7 +136,7 @@ export function ProtectApp({ session }: { session: ProtectSession }) {
         <EventLog log={s.log} startedAt={s.log[0]?.at ?? null} txUrl={txUrl} />
         <section className="pr-notes">
           <h2>How signing works here</h2>
-          {s.kind === "oz" && OZ ? <OzNotes /> : (
+          {s.kind === "oz" && OZ ? (s.ozOwner === "passkey" ? <PasskeyNotes /> : <OzNotes />) : (
           <ul>
             <li>Your Parachute account is a contract whose owner is your wallet address. Its check asks your wallet to approve each use, and only that use.</li>
             <li>Every action is one transaction from your wallet, so you sign once. Before you sign, this page decodes that exact transaction: every call and every authorization in it.</li>
@@ -173,12 +176,13 @@ function SignerChip({ s, session }: { s: ProtectState; session: ProtectSession }
   const sg = s.signer!;
   return (
     <div className="chip" data-testid="signer">
-      <span className="tag">{sg.kind === "testkey" ? "Test key" : sg.label}</span>{" "}
+      <span className="tag">{sg.kind === "testkey" ? "Test key" : sg.kind === "passkey" ? "Passkey" : sg.label}</span>{" "}
+      {sg.kind === "passkey" && <span className="muted small">fee key </span>}
       <a className="mono" href={`${EXPLORER}/account/${sg.address}`} target="_blank" rel="noreferrer">
         {short(sg.address)}
       </a>{" "}
       <button onClick={() => void session.disconnect()} disabled={s.busy !== null}>
-        {sg.kind === "testkey" ? "Stop" : "Disconnect"}
+        {sg.kind === "wallet" ? "Disconnect" : sg.kind === "passkey" ? "Sign out" : "Stop"}
       </button>
     </div>
   );
@@ -255,14 +259,38 @@ function Connect({ s, session, busy }: { s: ProtectState; session: ProtectSessio
             </span>
           </label>
           <label>
-            <input type="radio" name="kind" checked={s.kind === "oz"} onChange={() => session.chooseKind("oz")} data-testid="kind-oz" />
+            <input type="radio" name="kind" checked={s.kind === "oz" && s.ozOwner === "wallet"} onChange={() => session.chooseKind("oz")} data-testid="kind-oz" />
             <span>
               <strong>I use an OpenZeppelin smart account</strong>
               <small>OpenZeppelin's smart account ({OZ.release}), owned by a regular wallet key. Parachute adds two policy rules to it; nothing else changes.</small>
             </span>
           </label>
+          <label>
+            <input type="radio" name="kind" checked={s.kind === "oz" && s.ozOwner === "passkey"} onChange={() => session.chooseKind("passkey")} data-testid="kind-passkey" />
+            <span>
+              <strong>Protect with a passkey</strong>
+              <small>
+                The same OpenZeppelin smart account, owned by a passkey (Face ID, Touch ID, Windows Hello) through SDF's Smart Account Kit {PASSKEY_KIT.version}. No wallet or extension.
+              </small>
+            </span>
+          </label>
         </fieldset>
       )}
+      {s.kind === "oz" && s.ozOwner === "passkey" ? (
+        <>
+          <p>
+            Your passkey becomes the one signer on your smart account and signs every change to it. A key this page keeps in your browser, funded by friendbot, pays the network fees: it sends
+            each transaction, and it is no signer on your account.
+          </p>
+          <div className="row">
+            <button className="primary" disabled={busy} onClick={() => void session.usePasskey()} data-testid="use-passkey">
+              Continue with a passkey
+            </button>
+          </div>
+          <p className="muted">{PASSKEY_KIT.short}</p>
+        </>
+      ) : (
+      <>
       <p>
         Connect a Stellar wallet set to Testnet (Varial, xBull, Albedo, Lobstr and others through Stellar Wallets Kit).{" "}
         {s.kind === "oz" ? "Its key signs for your OpenZeppelin smart account." : "It becomes the owner of your Parachute account."}
@@ -281,6 +309,8 @@ function Connect({ s, session, busy }: { s: ProtectState; session: ProtectSessio
       <p id="move">
         Already have a Blend loan in your wallet? Connect that wallet. After you deploy your {s.kind === "oz" ? "smart account and add the rules" : "Parachute account"}, the next step moves the loan into it, so a keeper can protect it.
       </p>
+      </>
+      )}
     </Panel>
   );
 }
@@ -315,7 +345,7 @@ function Fund({ s, session }: { s: ProtectState; session: ProtectSession }) {
   const bad = v === null || v <= 0n ? "Enter an amount of XLM." : v > max ? `Your wallet can send at most ${fmtAmount(max > 0n ? max : 0n)} XLM (it keeps 50 for fees and reserves).` : null;
   return (
     <Panel title="Fund your account with testnet XLM" testid="step-fund">
-      {s.signer!.kind === "testkey" ? (
+      {s.signer!.kind !== "wallet" ? (
         <>
           <p>Friendbot sends 10,000 testnet XLM straight to your account. No signature needed.</p>
           <button className="primary" disabled={s.busy !== null} onClick={() => void session.friendbotAccount()} data-testid="friendbot-account">
@@ -410,15 +440,17 @@ function WalletLoanOffer({ s, session }: { s: ProtectState; session: ProtectSess
     );
   }
   if (!s.signer || found) return null;
-  const testKey = s.signer.kind === "testkey";
+  const testKey = s.signer.kind !== "wallet";
+  const keyName = s.signer.kind === "passkey" ? "this tab's fee key" : "test key";
   return (
     <Panel title="Or try moving an existing loan" testid="test-wallet-loan">
       <p>
-        Most Blend loans today sit in a plain wallet, where nothing can rescue them. This opens one from your {testKey ? "test key" : `${s.signer.label} wallet`} on the demo pool (up to 5,000
+        Most Blend loans today sit in a plain wallet, where nothing can rescue them. This opens one from {testKey ? keyName : `your ${s.signer.label} wallet`} on the demo pool (up to 5,000
         testnet XLM{s.kind === "oz" ? ", and at most half of what the wallet holds, since the move supplies the same XLM from your wallet before it takes its own back" : ""}; a PUSD trustline first if it has none) so you can try the move. It borrows to HF 1.10 at XLM $0.225, the lowest price the demos set, so another visitor's crash
         cannot push it under the 1.01 floor while you move it. At $0.30 that is about HF 1.47,{" "}
         {s.kind === "oz" ? "a move of two transactions." : "a move of one or two transactions plus one that collects a few stroops of dust back to your wallet."}
         {testKey ? "" : ` ${s.signer.label} shows you each transaction to sign.`}
+        {s.signer.kind === "passkey" ? " Your passkey signs the smart account's half of the move; the fee key signs for its own loan." : ""}
       </p>
       <button disabled={busy} onClick={() => void session.makeTestWalletLoan()} data-testid="make-test-wallet-loan">
         Make a test wallet loan
@@ -847,12 +879,12 @@ function Dashboard({ s, loan, session, txUrl }: { s: ProtectState; loan: Loan; s
         <div className="money">
           <div className="field-row">
             <label className="field">
-              <span>Withdraw reserve (PUSD to your wallet)</span>
+              <span>{s.signer?.kind === "passkey" ? "Withdraw reserve (PUSD to the fee key in this browser)" : "Withdraw reserve (PUSD to your wallet)"}</span>
               <input value={withdraw} onChange={(e) => setWithdraw(e.target.value)} placeholder={fmtAmount(loan.reservePusd).replace(/,/g, "")} data-testid="withdraw-amount" />
             </label>
             {loan.ownerPusd === null ? (
               <button disabled={busy} onClick={() => void session.trustline()} data-testid="trustline">
-                Add PUSD to my wallet first
+                {s.signer?.kind === "passkey" ? "Add PUSD to the fee key first" : "Add PUSD to my wallet first"}
               </button>
             ) : (
               <button disabled={busy || !w || w <= 0n || w > loan.reservePusd} onClick={() => w && void session.withdraw(w)} data-testid="withdraw">
@@ -933,6 +965,97 @@ function Dashboard({ s, loan, session, txUrl }: { s: ProtectState; loan: Loan; s
   );
 }
 
+// ---------- the passkey path ----------
+
+function PasskeyDeploy({ s, session }: { s: ProtectState; session: ProtectSession }) {
+  const busy = s.busy !== null;
+  return (
+    <Panel title="Your passkey smart account" testid="step-oz-account">
+      <p>
+        Your browser makes a new passkey (Face ID, Touch ID, Windows Hello or a security key), then the page deploys OpenZeppelin's smart account (OpenZeppelin Contracts for Stellar {OZ!.release}, the
+        multisig example account, unchanged, wasm {OZ!.accountWasm.slice(0, 8)}) with one rule: your passkey signs alone. Its signer is Signer::External(SDF's WebAuthn verifier{" "}
+        <a className="mono" href={`${EXPLORER}/contract/${PASSKEY_KIT.verifier}`} target="_blank" rel="noreferrer">
+          {short(PASSKEY_KIT.verifier)}
+        </a>
+        , your passkey's public key), no policies. The fee key pays for the deploy. Your Blend loan and its PUSD reserve live in the account.
+      </p>
+      <button className="primary" disabled={busy} onClick={() => void session.deployPasskey()} data-testid="passkey-create">
+        Create a passkey and deploy
+      </button>
+      {s.passkeyStored && (
+        <>
+          <h3 className="pr-sub">Or sign in to the one you have</h3>
+          <p className="muted">This browser keeps a passkey account from an earlier visit. Your passkey prompts once to show the account is yours.</p>
+          <button disabled={busy} onClick={() => void session.signInWithPasskey()} data-testid="passkey-sign-in">
+            Sign in with my passkey
+          </button>
+        </>
+      )}
+      <p className="muted">
+        The page finds the account again in this browser (the kit keeps your passkey's id and the account address in its storage here), and the account's address follows from this tab's fee key and
+        your passkey. On another device, this testnet page cannot find it yet.
+      </p>
+    </Panel>
+  );
+}
+
+function PasskeyNotes() {
+  return (
+    <ul data-testid="passkey-notes">
+      <li>
+        Your smart account's one signer is your passkey: Signer::External(the WebAuthn verifier, your passkey's public key). The passkey signs every change to the account, the rules, the loan, the
+        registration and pause or resume, each time after this page has decoded that exact transaction for you. Your browser asks for Face ID, Touch ID or Windows Hello as it signs.
+      </li>
+      <li>
+        Fees: a key this page keeps in your browser, funded by friendbot, sends each transaction and pays its fee. It is no signer on your account and cannot move anything in it. OpenZeppelin
+        Relayer (Channels), which the kit uses for fee sponsoring, is not used: SDF's testnet relayer proxy sponsors only the kit's own account builds and an account's calls on itself, not
+        pool.submit or guard.register, and the rules' rent is an ExtendFootprintTTL, which Channels cannot carry.
+      </li>
+      <li>
+        Parachute's rules have no signers: a keeper names them, and only the policy decides, so a keeper rescues this account without your passkey, exactly as it rescues any OpenZeppelin smart
+        account. Pause in the policy stops every rescue.
+      </li>
+      <li>
+        Built on{" "}
+        <a href={PASSKEY_KIT.release} target="_blank" rel="noreferrer">
+          SDF's Smart Account Kit {PASSKEY_KIT.version}
+        </a>
+        . {PASSKEY_KIT.audit} Testnet only.
+      </li>
+      <li>
+        Contracts: pool{" "}
+        <a href={`${EXPLORER}/contract/${st.contracts.pool}`} target="_blank" rel="noreferrer">
+          {short(st.contracts.pool!)}
+        </a>
+        , guard{" "}
+        <a href={`${EXPLORER}/contract/${OZ!.guard}`} target="_blank" rel="noreferrer">
+          {short(OZ!.guard)}
+        </a>
+        , policy{" "}
+        <a href={`${EXPLORER}/contract/${OZ!.policy}`} target="_blank" rel="noreferrer">
+          {short(OZ!.policy)}
+        </a>
+        , WebAuthn verifier{" "}
+        <a href={`${EXPLORER}/contract/${PASSKEY_KIT.verifier}`} target="_blank" rel="noreferrer">
+          {short(PASSKEY_KIT.verifier)}
+        </a>
+        , OpenZeppelin account wasm {OZ!.accountWasm.slice(0, 8)}. XLM is priced by the shared demo oracle, which the crash demo also moves.
+      </li>
+    </ul>
+  );
+}
+
+/** True when the pending plan has an entry for the account, which the passkey signs (session.ts needsPasskey). */
+function needsPasskey(plan: { build: { kind: string; custom?: Record<string, unknown> } }, account: string | null): boolean {
+  return !!account && plan.build.kind === "soroban" && !!plan.build.custom?.[account];
+}
+
+function passkeyLine(plan: { build: { kind: string; custom?: Record<string, unknown> } }, account: string | null): string {
+  return needsPasskey(plan, account)
+    ? "When you press sign, your passkey signs your smart account's authorization above (your browser asks for Face ID, Touch ID or Windows Hello), the page checks it signed this same call, and this tab's fee key sends the transaction and pays the fee."
+    : "Nothing here needs your passkey: this tab's fee key signs and sends it, and pays the fee.";
+}
+
 function ReadbackModal({ s, session }: { s: ProtectState; session: ProtectSession }) {
   const p = s.pending!;
   const signer = s.signer!;
@@ -975,14 +1098,16 @@ function ReadbackModal({ s, session }: { s: ProtectState; session: ProtectSessio
             </>
           )}
         </dl>
-        <p className="muted">
+        <p className="muted" data-testid="rb-signers">
           {signer.kind === "wallet"
             ? `${signer.label} will show this transaction too. One signature covers all of it.`
-            : "The test key in this browser signs it. One signature covers all of it."}
+            : signer.kind === "passkey"
+              ? passkeyLine(p.plan, s.account)
+              : "The test key in this browser signs it. One signature covers all of it."}
         </p>
         <div className="row">
           <button className="primary" disabled={busy} onClick={() => void session.confirm()} data-testid="sign">
-            {signer.kind === "wallet" ? `Sign with ${signer.label}` : "Sign with the test key"}
+            {signer.kind === "wallet" ? `Sign with ${signer.label}` : signer.kind === "passkey" ? (needsPasskey(p.plan, s.account) ? "Sign with my passkey" : "Send with the fee key") : "Sign with the test key"}
           </button>
           <button disabled={busy} onClick={() => session.cancel()} data-testid="cancel">
             Cancel

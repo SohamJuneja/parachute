@@ -17,6 +17,7 @@ export * from "./migrate.ts";
 export * from "./oracle-lock.ts";
 export * from "./oz.ts";
 export * from "./oz-protect.ts";
+export * from "./passkey-kit.ts";
 export * from "./prices.ts";
 export * from "./protect.ts";
 export * from "./rescuer.ts";

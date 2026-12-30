@@ -81,6 +81,12 @@ export type OzDrill = {
   ruleDays?: number;
   /** step 6: a keeper's TTL pass took the account into upkeep, with this many watched entries */
   upkeep?: { admitted: boolean; watched: number; ruleDays: number };
+  /**
+   * drill:oz --passkey: the account's one signer is a passkey (External(WebAuthn verifier, public
+   * key ++ credential id)), made and signed for through the Smart Account Kit; `owner` is then the
+   * fee key, which pays every transaction and is no signer on the account.
+   */
+  passkey?: { kit: string; verifier: string; credentialId: string; publicKey: string; signatures: number };
   txs: Record<string, string>;
 };
 

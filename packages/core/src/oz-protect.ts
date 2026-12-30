@@ -135,9 +135,14 @@ export type OzStatus = {
   rulesLive: { latestLedger: number; liveUntil: number } | null;
 };
 
-export async function readOzStatus(c: Chain, st: Deployment, oz: OzPolicy, source: string, account: string, owner: string): Promise<OzStatus> {
+/**
+ * `owner`: the wallet's G address (its signer is Delegated(owner)), or the
+ * owner's Signer ScVal itself: a passkey's External(WebAuthn verifier, key data)
+ * (oz-passkey.ts ozExternal).
+ */
+export async function readOzStatus(c: Chain, st: Deployment, oz: OzPolicy, source: string, account: string, owner: string | xdr.ScVal): Promise<OzStatus> {
   const [all, policyPaused] = await Promise.all([ozAccountRules(c, source, account), ozPaused(c, source, oz.policy, account)]);
-  const mine = ozDelegated(owner).toXDR("base64");
+  const mine = (typeof owner === "string" ? ozDelegated(owner) : owner).toXDR("base64");
   const ownerRule = all.find((r) => r.context_type[0] === "Default" && r.policies.length === 0 && r.signers.length === 1 && signerXdr(r.signers[0]) === mine)?.id ?? null;
   // A Parachute rule: CallContract(target), no signers, this policy (what its install accepts, one per target).
   const ruleFor = (target: string): number | null =>
@@ -154,16 +159,21 @@ export async function readOzStatus(c: Chain, st: Deployment, oz: OzPolicy, sourc
   return { ownerRule, rules, poolRule, debtRule, policyPaused, staleRules, rulesLive };
 }
 
-/** A rule's signer as read back (["Delegated", "G..."]) to the XDR of the same ScVal. */
+/** A rule's signer as read back (["Delegated", "G..."] or ["External", "C...", key data]) to the XDR of the same ScVal. */
 function signerXdr(s: unknown): string | null {
-  if (!Array.isArray(s) || s[0] !== "Delegated" || typeof s[1] !== "string") return null;
-  return ozDelegated(s[1]).toXDR("base64");
+  if (!Array.isArray(s) || typeof s[1] !== "string") return null;
+  if (s[0] === "Delegated") return ozDelegated(s[1]).toXDR("base64");
+  if (s[0] === "External" && s[2] instanceof Uint8Array) return ozExternal(s[1], s[2]).toXDR("base64");
+  return null;
 }
 
+/** Signer::External(verifier, key data): a signer a verifier contract checks, such as a passkey (WebAuthn verifier, P-256 public key ++ credential id). */
+export const ozExternal = (verifier: string, keyData: Uint8Array): xdr.ScVal => sv.vec([xdr.ScVal.scvSymbol("External"), sv.addr(verifier), xdr.ScVal.scvBytes(Buffer.from(keyData))]);
+
 /** Why the wallet cannot drive this account from the page, or null when it can. */
-export function ozAccountProblem(status: OzStatus, owner: string): string | null {
+export function ozAccountProblem(status: OzStatus, owner: string, signer = `Delegated(${short(owner)})`): string | null {
   if (status.ownerRule !== null) return null;
-  return `this account has no rule that lets ${short(owner)} sign alone (a Default rule whose only signer is Delegated(${short(owner)}), with no policies), so this page cannot sign for it`;
+  return `this account has no rule that lets ${owner.length > 14 ? short(owner) : owner} sign alone (a Default rule whose only signer is ${signer}, with no policies), so this page cannot sign for it`;
 }
 
 /**
@@ -171,8 +181,8 @@ export function ozAccountProblem(status: OzStatus, owner: string): string | null
  * the account's rules. The delegate is the guard pair's while both Parachute
  * rules are there; paused is the policy's paused(account).
  */
-export async function readOzLoan(c: Chain, st: Deployment, oz: OzPolicy, account: string, owner: string): Promise<{ loan: Loan; status: OzStatus }> {
-  const status = await readOzStatus(c, st, oz, owner, account, owner);
+export async function readOzLoan(c: Chain, st: Deployment, oz: OzPolicy, account: string, owner: string, signer?: xdr.ScVal): Promise<{ loan: Loan; status: OzStatus }> {
+  const status = await readOzStatus(c, st, oz, owner, account, signer ?? owner);
   const loan = await readLoan(c, ozStack(st, oz), account, { owner, delegate: status.rules ? oz.rescue_delegate : null, paused: status.policyPaused });
   return { loan, status };
 }
@@ -335,10 +345,14 @@ export function ozExtendPlan(account: string, rules: { pool: number; debt: numbe
   };
 }
 
-/** Any plan as a transaction from `source`, simulated and assembled, for the caller to sign. */
-export async function preparePlan(c: Chain, source: string, plan: Plan): Promise<Transaction> {
+/**
+ * Any plan as a transaction from `source`, simulated and assembled, for the
+ * caller to sign. `recordOnly`: its account entries left unsigned, for a
+ * readback before a passkey signs (chain.ts InvokeOpts.recordOnly).
+ */
+export async function preparePlan(c: Chain, source: string, plan: Plan, o: { recordOnly?: boolean } = {}): Promise<Transaction> {
   const b = plan.build;
-  if (b.kind === "soroban") return prepareOp(c, source, b.op, plan.title, planOpts(b));
+  if (b.kind === "soroban") return prepareOp(c, source, b.op, plan.title, { ...planOpts(b), recordOnly: o.recordOnly });
   if (b.kind === "classic") return prepareClassic(c, source, b.ops);
   return ozExtendRules(c, source, b.account, b.rules);
 }

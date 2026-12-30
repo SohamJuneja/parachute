@@ -390,7 +390,25 @@ export type InvokeOpts = {
   cpuMarginPct?: number;
   /** contract data keys to declare read-write even where simulation only read them (withReadWrite) */
   readWrite?: ReadWriteRule[];
+  /**
+   * Stop after the recording simulation: the transaction assembled with the
+   * recorded, unsigned entries and nothing signed. /protect reads it back
+   * before a passkey signs, because a passkey prompts as it signs (oz-passkey.ts);
+   * the transaction it then sends is prepared again with the signer and must
+   * call the same host function (sameHostFunction).
+   */
+  recordOnly?: boolean;
 };
+
+/** True when two transactions invoke the same host function with the same arguments (their auth may differ). */
+export function sameHostFunction(a: Transaction, b: Transaction): boolean {
+  const f = (t: Transaction) => {
+    const op = t.operations[0] as unknown as { type: string; func?: xdr.HostFunction };
+    return t.operations.length === 1 && op.type === "invokeHostFunction" && op.func ? op.func.toXDR("base64") : null;
+  };
+  const x = f(a);
+  return x !== null && x === f(b);
+}
 
 /** Contract data keys of `contract` whose key is a vec starting with one of `symbols` (a #[contracttype] enum variant). */
 export type ReadWriteRule = { contract: string; symbols: string[] };
@@ -539,7 +557,7 @@ export async function prepareOp(c: Chain, source: string, op: xdr.Operation, lab
   let finalSim = sim;
   const entries = sim.result?.auth ?? [];
   const needsSigning = entries.some((e) => e.credentials.type !== "sorobanCredentialsSourceAccount");
-  if (needsSigning) {
+  if (needsSigning && !opts.recordOnly) {
     const validUntil = sim.latestLedger + 120;
     const signed: xdr.SorobanAuthorizationEntry[] = [];
     for (const e of entries) {
