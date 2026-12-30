@@ -12,7 +12,7 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 
 > **For judges**
 >
-> - **Video:** (link coming)
+> - **Video:** [youtu.be/h0JAV_tsDVY](https://youtu.be/h0JAV_tsDVY)
 > - **Try it:** the [live demo](https://sohamjuneja.github.io/parachute/) (no wallet, about 2.5 minutes), [protect a loan of your own](https://sohamjuneja.github.io/parachute/protect/) with a testnet wallet, and [try to break it](https://sohamjuneja.github.io/parachute/break/): twenty-four attacks on the live contracts, Parachute accounts and OpenZeppelin smart accounts, simulated, so nothing is spent.
 > - **Real:** Blend v2.1's own contracts, unmodified ([which Blend](#which-blend)); every rescue, auction and fill is a testnet transaction you can open; the mainnet numbers come from Stellar's public data. Parachute also rescued a loan on **Blend's own TestnetV2 pool**, HF 1.0399 to 1.1500 ([54d68981](https://stellar.expert/explorer/testnet/tx/54d68981626bf63ff1b69896e1c5c53b444b4b3bed5c970134b8ce323f8c09cb)).
 > - **Mocked:** the demo pool is our own deployment of Blend's contracts, its oracle is a demo oracle we can crash, PUSD stands in for USDC, and the web demo projects the unprotected loan's fill instead of waiting 15 minutes for one (a full run did wait, see [below](#what-it-looks-like)).
