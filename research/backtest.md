@@ -12,7 +12,7 @@ It reads `blend_mainnet_liquidations.csv` and the committed price cache `backtes
 
 ## Results
 
-243 fills, May 2025 to December 2026, all of them priced. USD, rounded.
+243 fills, June 2025 to December 2026, all of them priced. USD, rounded.
 
 | | Fills | Debt cleared | Borrower loss to the discount | Median loss per fill | Rescue fee at 25 bps | Median | Rescue fee at 200 bps | Median |
 |---|---|---|---|---|---|---|---|---|

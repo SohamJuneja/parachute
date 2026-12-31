@@ -57,7 +57,7 @@ Stellar RPC keeps about 7 days of events (testnet's `getHealth` reports a `ledge
 ## Drills
 
 - **Failover** (2026-12-26, `drill-failover.sh`). Italy North was stopped and Malaysia West rescued a fresh protected loan 12 seconds after XLM dropped to $0.245, HF 1.0208 to 1.1500, fee 2.1953 PUSD ([fd6b3762](https://stellar.expert/explorer/testnet/tx/fd6b37623bdb164cb83771e41c58f93799651e721ef7acb5455d7ada8cf96a0b)). The reverse drill had Italy North rescue in 12 seconds ([248c64ce](https://stellar.expert/explorer/testnet/tx/248c64ce47d5bf2bae18d4acea9000252dff47613e477f07dc360a76aa110980)).
-- **Both running** (2026-12-29, `npm run drill:keeper`). Italy North rescued a fresh protected loan 11 seconds after XLM dropped to $0.245, HF 1.0208 to 1.1500, fee 2.1953 PUSD ([21ed8571](https://stellar.expert/explorer/testnet/tx/21ed8571ac1ea954a918b261b3408e3c21d4e9e5d2c664b55b1a6b8628f76b2d)).
+- **Both running** (2026-12-27, `npm run drill:keeper`). Italy North rescued a fresh protected loan 11 seconds after XLM dropped to $0.245, HF 1.0208 to 1.1500, fee 2.1953 PUSD ([21ed8571](https://stellar.expert/explorer/testnet/tx/21ed8571ac1ea954a918b261b3408e3c21d4e9e5d2c664b55b1a6b8628f76b2d)).
 
 ## Choices
 
