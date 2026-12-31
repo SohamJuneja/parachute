@@ -173,6 +173,9 @@ export function KeeperNote({ s, txUrl }: { s: DemoState; txUrl: (h: string) => s
 
 // ---------- what the run shows ----------
 
+/** "-$2.20" as ["down", "$2.20"], so the sentence carries the sign once. */
+const upDown = (usd: string): [string, string] => (usd.startsWith("-") ? ["down", usd.slice(1)] : ["up", usd.replace(/^\+/, "")]);
+
 export function Result({ s }: { s: DemoState }) {
   const r = s.result;
   if (!r) {
@@ -180,8 +183,9 @@ export function Result({ s }: { s: DemoState }) {
       <section className="prose result" data-testid="result" aria-labelledby="result-h">
         <h2 id="result-h">What happened on testnet</h2>
         <p>
-          In our last full run ({FULL_RUN.date}), XLM came back to $0.30. The protected loan was down <strong className="num">{FULL_RUN.protectedChange}</strong>, which
-          is the rescue fee. The unprotected loan was down <strong className="num bad">{FULL_RUN.change}</strong>, lost when a liquidator filled its auction at k ={" "}
+          In our last full run ({FULL_RUN.date}), XLM came back to $0.30. The protected loan was {upDown(FULL_RUN.protectedChange)[0]}{" "}
+          <strong className="num">{upDown(FULL_RUN.protectedChange)[1]}</strong>, which is the rescue fee. The unprotected loan was {upDown(FULL_RUN.change)[0]}{" "}
+          <strong className="num bad">{upDown(FULL_RUN.change)[1]}</strong>, lost when a liquidator filled its auction at k ={" "}
           {FULL_RUN.k}
           {FULL_RUN.current ? "" : " on an earlier deployment"} (
           <a href={FULL_RUN.fillUrl} target="_blank" rel="noreferrer" data-testid="fill-link">
@@ -252,7 +256,6 @@ export function Result({ s }: { s: DemoState }) {
 // ---------- why early matters: mainnet fills and the backtest, computed at build time ----------
 
 const monthYear = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
-const dayMonth = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const dollars = (v: number) => `$${Math.round(v).toLocaleString("en-US")}`;
 
 export function Why() {
@@ -307,7 +310,7 @@ export function Why() {
             </tr>
             <tr data-testid="why-window">
               <th scope="row">
-                {dayMonth(w.first)} to {dayMonth(w.last)}, {w.last.slice(0, 4)}, the YieldBlox crash
+                Feb 2026 window (YieldBlox exploit)
               </th>
               <td className="n">{w.fills}</td>
               <td className="n">{w.auctions}</td>
@@ -323,7 +326,7 @@ export function Why() {
 
       <h3>What a rescue would have cost instead</h3>
       <p>
-        In the February 2026 crash the discount cost borrowers {dollars(feb.lossUsd)}. A rescue of the same debt at the trigger would have charged {dollars(feb.fee25Usd)}{" "}
+        In the Feb 2026 window (the YieldBlox exploit) the discount cost borrowers {dollars(feb.lossUsd)}. A rescue of the same debt at the trigger would have charged {dollars(feb.fee25Usd)}{" "}
         in fees, about {times} times less.
       </p>
       <div className="table-wrap">
@@ -350,9 +353,9 @@ export function Why() {
           </thead>
           <tbody>
             <tr>
-              <th scope="row">February 2026 crash</th>
+              <th scope="row">Feb 2026 window (YieldBlox exploit)</th>
               <td className="n">{feb.fills}</td>
-              <td className="n bad">{dollars(feb.lossUsd)}</td>
+              <td className="n">{dollars(feb.lossUsd)}</td>
               <td className="n">{dollars(feb.fee25Usd)}</td>
               <td className="n">{dollars(feb.fee200Usd)}</td>
             </tr>

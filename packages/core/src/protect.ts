@@ -367,8 +367,10 @@ export function readback(tx: Transaction, st: Deployment, names: Names): Readbac
       return `deploy an OpenZeppelin smart account (wasm ${wasm}...) from ${deployer}: Default rule signed by ${signers.join(", ") || "nobody"}, ${pols ? `${pols} policies` : "no policies"}`;
     }
     const owner = typeof args[0] === "string" ? name(args[0]) : "?";
-    const delegate = typeof args[1] === "string" ? name(args[1]) : "none";
-    return `deploy a Parachute account (wasm ${wasm}...) from ${deployer}: owner ${owner}, rescue delegate ${delegate}`;
+    // The deployment's own delegate is named "rescue delegate" (namesFor): say it once.
+    const named = typeof args[1] === "string" ? name(args[1]) : null;
+    const delegate = named === null ? "no rescue delegate" : named === "rescue delegate" ? "the Parachute rescue delegate" : `rescue delegate ${named}`;
+    return `deploy a Parachute account (wasm ${wasm}...) from ${deployer}: owner ${owner}, with ${delegate}`;
   };
 
   const tree = (inv: xdr.SorobanAuthorizedInvocation, depth: number, out: string[]) => {

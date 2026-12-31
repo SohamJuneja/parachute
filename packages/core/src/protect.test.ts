@@ -98,7 +98,7 @@ test("readback names the call, its arguments and the contracts", () => {
   assert.match(withdraw.calls.join("\n"), /50/);
 
   const deploy = readback(build(deployPlan(st, owner, 0)), st, names);
-  assert.match(deploy.calls.join("\n"), new RegExp(`deploy a Parachute account \\(wasm ${st.wasm.account!.slice(0, 8)}\\.\\.\\.\\) from your wallet: owner your wallet, rescue delegate rescue delegate`));
+  assert.match(deploy.calls.join("\n"), new RegExp(`deploy a Parachute account \\(wasm ${st.wasm.account!.slice(0, 8)}\\.\\.\\.\\) from your wallet: owner your wallet, with the Parachute rescue delegate`));
 
   const repay = readback(build(repayPlan(st, owner, account, 100_0000000n)), st, names);
   assert.match(repay.calls.join("\n"), /Blend pool\.submit for your account: repay 100 PUSD/);

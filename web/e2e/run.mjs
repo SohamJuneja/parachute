@@ -92,7 +92,8 @@ async function checkIdle(page) {
   for (const v of [String(RESEARCH.window.fills), String(RESEARCH.window.medianK), `${RESEARCH.window.shareAtOrPast200}%`]) has("why table, Feb 2026 row", windowRow, v);
   has("why strip", why, "research/README.md");
   // The backtest table, summed from research/backtest_fills.csv at build time.
-  has("backtest table", await text('[data-testid="backtest-table"]'), "February 2026 crash");
+  has("backtest table", await text('[data-testid="backtest-table"]'), "Feb 2026 window (YieldBlox exploit)");
+  has("why table, Feb 2026 row", windowRow, "Feb 2026 window (YieldBlox exploit)");
   out.why = why;
   out.how = await text('[data-testid="how"]');
   has("how it works", out.how, "Rescue delegate");
