@@ -30,6 +30,7 @@ import { describeError, ErrorNamer } from "./errors.ts";
 import { HF_NO_DEBT } from "./market.ts";
 import { LOCK_TTL_LEDGERS, OracleLock } from "./oracle-lock.ts";
 import { ensureFreshPrices, lastPrice, setPrice } from "./prices.ts";
+import { rescuesNeed } from "./stress.ts";
 import { NotWorthIt } from "./economics.ts";
 import { type AccountConfig, Keeper, type Report } from "./rescuer.ts";
 
@@ -65,6 +66,31 @@ export const LIMITS = { triggerMin: 10_200_000n, triggerMax: 12_000_000n, target
 export const DEFAULTS = { trigger: 10_500_000n, target: 11_500_000n, openHf: 12_500_000n } as const;
 
 export type Settings = AccountConfig;
+
+/** The settings form's starting values: the default trigger and target, and a cap of 30% of the debt in whole PUSD (100 PUSD with no debt). */
+export function defaultSettings(debtPusd: bigint): Settings {
+  return { trigger: DEFAULTS.trigger, target: DEFAULTS.target, cap: ((debtPusd * 3n) / 10n / S7) * S7 || 100n * S7 };
+}
+
+/** Rescues the suggested reserve covers if XLM keeps falling. */
+export const RESERVE_RESCUES = 2;
+
+/**
+ * The reserve /protect suggests: what the first RESERVE_RESCUES rescues take
+ * (repay plus fee) at the default settings, by the stress test (stress.ts
+ * rescuesNeed), rounded up to a whole PUSD. 0 with no debt.
+ */
+export function suggestedReserve(l: Pick<Loan, "collateralXlm" | "debtPusd" | "market">): bigint {
+  if (l.debtPusd === 0n) return 0n;
+  const need = rescuesNeed({ collateralXlm: l.collateralXlm, debtPusd: l.debtPusd, ...defaultSettings(l.debtPusd) }, l.market, RESERVE_RESCUES);
+  return ((need + S7 - 1n) / S7) * S7;
+}
+
+/** PUSD in the account beyond the suggested reserve, offered back to the wallet when it is over half as much again (a new loan's whole borrow); 0 otherwise. */
+export function reserveExcess(l: Pick<Loan, "collateralXlm" | "debtPusd" | "market" | "reservePusd">): bigint {
+  const keep = suggestedReserve(l);
+  return keep > 0n && l.reservePusd > keep + keep / 2n ? l.reservePusd - keep : 0n;
+}
 
 /** Problems with a proposed setting, as plain sentences; empty when it is valid. */
 export function settingsProblems(s: Settings): string[] {

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EST_RESCUE_NETWORK_FEE, NotWorthIt, rescueWorth } from "./economics.ts";
-import { DEMO_MARKET, feeBps, liquidatable, positionFor, stateAt, stressHf, stressTest } from "./stress.ts";
+import { DEMO_MARKET, feeBps, liquidatable, positionFor, rescuesNeed, stateAt, stressHf, stressTest } from "./stress.ts";
 
 const S7 = 10_000_000n;
 const DEMO = { collateralXlm: 10_000n * S7, debtPusd: 1_710n * S7, reservePusd: 400n * S7, trigger: 10_500_000n, target: 11_500_000n, cap: 500n * S7 };
@@ -133,4 +133,25 @@ test("stress: a small capped rescue waits for a fee rate that pays", () => {
   // The one it sends pays: one bps-step higher than the one it skips.
   for (const r of s.sent) assert.ok(r.fee * 2n >= ((EST_RESCUE_NETWORK_FEE * r.price) / S7) * 3n);
   assert.equal(s.sent.length, 3);
+});
+
+test("rescuesNeed: the first two rescues' repay plus fee; a reserve of exactly that pays both in full, half of the second does not", () => {
+  const S7 = 10_000_000n;
+  // The keeper drill's loan: 10,000 XLM, 1,710 PUSD, trigger 1.05, target 1.15, cap 500.
+  const loan = { collateralXlm: 10_000n * S7, debtPusd: 1_710n * S7, trigger: 10_500_000n, target: 11_500_000n, cap: 500n * S7 };
+  const need = rescuesNeed(loan, DEMO_MARKET);
+  const free = stressTest({ ...loan, reservePusd: 10n ** 15n }, DEMO_MARKET).sent;
+  assert.equal(need, free[0]!.amount + free[0]!.fee + free[1]!.amount + free[1]!.fee);
+  assert.equal(rescuesNeed(loan, DEMO_MARKET, 1), free[0]!.amount + free[0]!.fee);
+  assert.ok(need < loan.debtPusd / 2n, `two rescues need ${need}, far less than the ${loan.debtPusd} loan`);
+  const exact = stressTest({ ...loan, reservePusd: need }, DEMO_MARKET).sent;
+  // Both repay their full need. When the quote comes up a few stroops short of the need, the keeper takes the max, which can be a hair above it.
+  for (const i of [0, 1]) {
+    assert.equal(exact[i]!.limitedBy, "need");
+    assert.ok(exact[i]!.amount >= free[i]!.amount);
+  }
+  assert.ok(exact[1]!.reserveAfter >= 0n);
+  const short = stressTest({ ...loan, reservePusd: free[0]!.amount + free[0]!.fee + free[1]!.amount / 2n }, DEMO_MARKET).sent;
+  assert.equal(short[1]!.limitedBy, "reserve", "half the second rescue's need: it repays only what the reserve covers");
+  assert.equal(rescuesNeed({ ...loan, debtPusd: 0n }, DEMO_MARKET), 0n);
 });

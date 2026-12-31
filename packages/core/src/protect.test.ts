@@ -4,10 +4,12 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { Account, Keypair, Networks, StrKey, TransactionBuilder } from "@stellar/stellar-sdk";
 import { blendEmissionKeys, type Chain } from "./chain.ts";
+import { rescuesNeed, stressTest } from "./stress.ts";
 import type { Deployment } from "./deployment.ts";
 import {
   borrowFor,
   DEFAULTS,
+  defaultSettings,
   deployPlan,
   fmtAmount,
   hfFrom,
@@ -25,7 +27,10 @@ import {
   protectAccountId,
   readback,
   repayPlan,
+  reserveExcess,
+  RESERVE_RESCUES,
   settingsProblems,
+  suggestedReserve,
   trustlinePlan,
   withdrawPlan,
 } from "./protect.ts";
@@ -66,6 +71,28 @@ test("HF math: borrowFor gives a loan at or just above the asked HF", () => {
   assert.ok(hf < DEFAULTS.openHf + 200_000n, `hf ${hf} close to the ask`);
   assert.ok(hfFrom(coll, borrow + 10_000_000n, m) < hf, "more debt, lower HF");
   assert.ok(hfFrom(coll, 0n, m) > 10n ** 15n, "no debt");
+});
+
+test("reserve: /protect suggests the first two rescues' repay plus fee, not the whole loan, and offers the rest back", () => {
+  // A new loan as /protect opens it: 10,000 XLM on the demo pool at $0.30, borrowed to HF 1.25, the whole borrow in the account.
+  const m: LoanMarket = { cXlm: 7_500_000n, lPusd: 9_500_000n, bRateXlm: 1_000_000_000_000n, dRatePusd: 1_000_000_000_000n, xlmPrice: 3_000_000n, pusdPrice: 10_000_000n, priceTime: 0n };
+  const collateralXlm = 10_000n * 10_000_000n;
+  const debtPusd = borrowFor(collateralXlm, DEFAULTS.openHf, m);
+  const loan = { collateralXlm, debtPusd, market: m };
+  const keep = suggestedReserve(loan);
+  const need = rescuesNeed({ collateralXlm, debtPusd, ...defaultSettings(debtPusd) }, m, RESERVE_RESCUES);
+  assert.equal(RESERVE_RESCUES, 2);
+  assert.equal(keep % 10_000_000n, 0n, "whole PUSD");
+  assert.ok(keep >= need && keep - need < 10_000_000n, `${keep} is ${need} rounded up`);
+  assert.ok(keep < debtPusd / 2n, `keep ${fmtAmount(keep)} of a ${fmtAmount(debtPusd)} PUSD loan`);
+  // With that reserve, the stress test at the default settings pays two rescues before the reserve runs short.
+  const walk = stressTest({ collateralXlm, debtPusd, reservePusd: keep, ...defaultSettings(debtPusd) }, m).sent;
+  assert.ok(walk.slice(0, 2).every((r) => r.limitedBy !== "reserve"), JSON.stringify(walk.slice(0, 3).map((r) => r.limitedBy)));
+  assert.equal(reserveExcess({ ...loan, reservePusd: debtPusd }), debtPusd - keep, "the whole borrow in the account: offer the rest back");
+  assert.equal(reserveExcess({ ...loan, reservePusd: keep }), 0n);
+  assert.equal(reserveExcess({ ...loan, reservePusd: keep + keep / 2n }), 0n, "up to half as much again is left alone");
+  assert.equal(suggestedReserve({ ...loan, debtPusd: 0n }), 0n);
+  assert.deepEqual(defaultSettings(debtPusd), { trigger: DEFAULTS.trigger, target: DEFAULTS.target, cap: ((debtPusd * 3n) / 10n / 10_000_000n) * 10_000_000n });
 });
 
 test("account ids: deterministic per owner and index", () => {

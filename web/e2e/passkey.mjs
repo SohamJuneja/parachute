@@ -231,6 +231,9 @@ try {
 
   // ---------- open, protect ----------
   await signed("supply collateral and borrow", "open", ["supply collateral", "borrow", "your smart account"]);
+  // The whole borrow is in the account: keep it all (the protect e2e covers trimming it).
+  await until("reserve stage", () => document.body.dataset.stage === "reserve");
+  await page.click('[data-testid="skip-reserve"]');
   await until("protect stage", () => document.body.dataset.stage === "protect");
   await setInput("trigger", "1.05");
   await setInput("target", "1.15");

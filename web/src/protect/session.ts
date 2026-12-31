@@ -30,6 +30,7 @@ import {
   nextMigrateTx,
   waitForFreeOracle,
   readMigrateState,
+  reserveExcess,
   reservePlan,
   S7,
   walletLoanPlan,
@@ -184,6 +185,9 @@ const initial = ({ kind, ozOwner }: { kind: AccountKind; ozOwner: OzOwner } = { 
   ignoreWalletLoan: false,
 });
 
+/** The reserve is next to nothing while the wallet holds PUSD to put in it. */
+export const reserveLow = (l: Loan): boolean => l.reservePusd < l.debtPusd / 100n && (l.ownerPusd ?? 0n) > 0n;
+
 /** The stage the visitor is at, from what is on chain. */
 export function stageOf(s: ProtectState): Stage {
   if (!s.signer) return "connect";
@@ -201,7 +205,8 @@ export function stageOf(s: ProtectState): Stage {
   }
   if (walletLoan && !l.config) return "migrate"; // between the transactions of a move
   // A moved loan's reserve is only the borrow margin Blend refunded (a few stroops): ask for one while the wallet holds PUSD.
-  if (!l.config) return l.reservePusd < l.debtPusd / 100n && (l.ownerPusd ?? 0n) > 0n && !s.skipReserve ? "reserve" : "protect";
+  // A new loan's is the whole borrow: offer back what the first two rescues do not need (core suggestedReserve).
+  if (!l.config) return (reserveLow(l) || reserveExcess(l) > 0n) && !s.skipReserve ? "reserve" : "protect";
   return "dashboard";
 }
 
@@ -676,7 +681,27 @@ export class ProtectSession {
     await this.prepare(walletLoanPlan(st, owner, collateral, borrow, (TEST_LOAN_HF * market.xlmPrice) / sizedAt));
   }
 
-  /** Go to protection without a reserve (rescues need one, so the settings step warns). */
+  /**
+   * Keep `keep` PUSD in the reserve and send the rest to the wallet (to the
+   * fee key on the passkey path). Adds the PUSD trustline first when that
+   * address has none, then reads back the withdrawal.
+   */
+  trimReserve(keep: bigint): Promise<void> {
+    return this.guarded("Preparing the transaction...", async () => {
+      if (await this.hasPusdTrustline()) return this.prepareTrim(keep);
+      this.trimNext = keep;
+      this.push("info", "Your wallet has no PUSD trustline yet: add it first (it locks 0.5 XLM), then the withdrawal is read back for you to sign.");
+      await this.prepare(trustlinePlan(st));
+    });
+  }
+  private trimNext: bigint | null = null;
+  private async prepareTrim(keep: bigint): Promise<void> {
+    const l = this.state.loan!;
+    if (keep >= l.reservePusd) return this.skipTheReserve();
+    await this.prepare(withdrawPlan(st, this.owner(), this.acct(), l.reservePusd - keep));
+  }
+
+  /** Go to protection without a reserve, or with the reserve as it is (rescues need one, so the settings step warns when it is short). */
   skipTheReserve(): void {
     this.set({ skipReserve: true });
   }
@@ -799,6 +824,15 @@ export class ProtectSession {
   }
 
   private async after(plan: Plan, ledger: number): Promise<void> {
+    if (plan.id === "trustline" && this.trimNext !== null) {
+      const keep = this.trimNext;
+      this.trimNext = null;
+      this.set({ busy: "Preparing the withdrawal..." });
+      await this.refreshLoan();
+      return this.prepareTrim(keep);
+    }
+    // The reserve step is done once PUSD moved either way; the settings step follows.
+    if ((plan.id === "withdraw" || plan.id === "reserve") && !this.state.loan?.config) this.set({ skipReserve: true });
     if (plan.id === "trustline" && this.testLoanNext) {
       this.testLoanNext = false;
       this.set({ busy: "Preparing the test loan..." });

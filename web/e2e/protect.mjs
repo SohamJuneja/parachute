@@ -6,10 +6,11 @@
 // drives the whole flow the way a visitor would, reading back every
 // transaction before signing it:
 //   test key -> deploy account -> friendbot funds it -> supply + borrow ->
+//   reserve (keep 600 PUSD: PUSD trustline, then the rest to the wallet) ->
 //   set protection -> pause -> crash drill (the rescue must be refused while
 //   paused) -> resume -> crash drill (a rescue must land and show in the
 //   history with its tx link and the keeper's fee) -> change settings ->
-//   PUSD trustline -> withdraw reserve -> repay.
+//   withdraw reserve -> repay.
 // The dashboard's oracle check must say, calmly, that the demo oracle is off the
 // market and why that is expected on the demo pool. At the end the page is reloaded with the
 // providers' XLM price following the pool's (oracle.mjs), and it must say they agree.
@@ -93,12 +94,18 @@ async function setInput(testid, value) {
 async function signed(name, testid, expect = []) {
   const s0 = Date.now();
   await page.click(`[data-testid="${testid}"]`);
+  return signShown(name, expect, s0);
+}
+
+/** Signs the readback on screen (one the page prepared by itself, after the transaction before it landed). */
+async function signShown(name, expect = [], s0 = Date.now()) {
   await until(`${name}: readback`, () => !!document.querySelector('[data-testid="readback"]'));
   const readback = await page.$eval('[data-testid="readback"]', (el) => el.innerText);
   for (const e of expect) if (!readback.includes(e)) throw new Error(`${name}: readback lacks "${e}":\n${readback}`);
   const n = (await page.$$('[data-testid="log"] li a.txlink')).length;
   await page.click('[data-testid="sign"]');
-  await until(`${name}: landed`, (k) => !document.querySelector('[data-testid="readback"]') && document.querySelectorAll('[data-testid="log"] li a.txlink').length > k, STEP_TIMEOUT, n);
+  // The tx's log line is pushed after its readback closed; the page may open the next readback right after (the withdrawal after its trustline).
+  await until(`${name}: landed`, (k) => document.querySelectorAll('[data-testid="log"] li a.txlink').length > k, STEP_TIMEOUT, n);
   await until(`${name}: settled`, () => document.body.dataset.busy === "false", STEP_TIMEOUT);
   // The signed transaction's own line ("<title>: done."), not a follow-up such as friendbot funding the new account.
   const last = await page.$$eval(
@@ -174,7 +181,25 @@ try {
   await until("friendbot funds the account", () => document.body.dataset.stage === "open");
   const hfOpen = await text("hf-estimate");
   await signed("supply collateral and borrow", "open", ["supply collateral", "borrow", "__check_auth", "covered by this transaction's signature"]);
+
+  // ---------- the reserve: the whole borrow is in the account; keep what rescues need, send the rest to the wallet ----------
+  await until("reserve stage", () => document.body.dataset.stage === "reserve");
+  {
+    const why = await text("reserve-why");
+    const suggested = await page.$eval('[data-testid="reserve-amount"]', (el) => el.value);
+    const debt = Number((await text("step-reserve")).match(/holds all ([\d,.]+) PUSD/)?.[1]?.replace(/,/g, "") ?? NaN);
+    report.reserve = { suggested, why, borrowed: debt };
+    console.log(`[${secs()}] reserve suggested ${suggested} of ${debt} PUSD: ${why}`);
+    if (!new RegExp(`^${Number(suggested).toLocaleString("en-US")} PUSD covers the first 2 rescues if XLM keeps falling`).test(why)) throw new Error(`reserve line: ${why}`);
+    if (!(Number(suggested) > 0 && Number(suggested) < debt / 2)) throw new Error(`the suggested reserve ${suggested} is not a small part of the ${debt} PUSD borrowed`);
+  }
+  await checkWidth("reserve step");
+  // 600, not the suggestion: the steps below withdraw 50 and repay 100 from the reserve after a rescue has spent from it.
+  await setInput("reserve-amount", "600");
+  await signed("add PUSD trustline", "reserve-trim", ["trustline"]);
+  await signShown("keep 600 PUSD, send the rest to the wallet", ["PUSD token.transfer", "from your Parachute account"]);
   await until("protect stage", () => document.body.dataset.stage === "protect");
+  if ((await text("reserve-line")).indexOf("Reserve: 600 PUSD") < 0) throw new Error(`reserve after the step: ${await text("reserve-line")}`);
 
   await setInput("trigger", "1.05");
   await setInput("target", "1.15");
@@ -248,7 +273,7 @@ try {
   await signed("change settings", "settings-submit", ["trigger 1.080, target 1.200, cap 400 PUSD"]);
   await until("settings shown", () => /Trigger 1\.080, target 1\.200, cap 400 PUSD/.test(document.querySelector('[data-testid="dashboard"]')?.textContent ?? ""));
 
-  await signed("add PUSD trustline", "trustline", ["trustline"]);
+  // The trustline came with the reserve step.
   await until("withdraw available", () => !!document.querySelector('[data-testid="withdraw"]'));
   const reserveBefore = await text("reserve-value");
   await setInput("withdraw-amount", "50");

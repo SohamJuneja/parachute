@@ -3,6 +3,7 @@ import {
   alertsLink,
   borrowFor,
   DEFAULTS,
+  defaultSettings,
   fmtAmount,
   fmtHf,
   hfFrom,
@@ -19,18 +20,20 @@ import {
   parseAmount,
   PASSKEY_KIT,
   publicKeepers,
+  RESERVE_RESCUES,
   type Settings,
   settingsProblems,
   S7,
   type StressInput,
   stressTest,
+  suggestedReserve,
 } from "@parachute/core";
 import { Altimeter, type LaneState } from "../Altimeter.tsx";
 import { EventLog } from "../components.tsx";
 import { KeeperBadge } from "../KeeperBadge.tsx";
 import { StressPanel } from "../StressPanel.tsx";
 import { OracleCheckLine } from "./OracleCheckLine.tsx";
-import { EXPLORER, OZ, type ProtectSession, type ProtectState, short, stageOf, st } from "./session.ts";
+import { EXPLORER, OZ, type ProtectSession, type ProtectState, reserveLow, short, stageOf, st } from "./session.ts";
 import keeperConfig from "../../../deployments/public-keeper.json";
 import alertsConfig from "../../../deployments/alerts.json";
 
@@ -404,7 +407,7 @@ function OpenLoan({ loan, session, busy }: { loan: Loan; session: ProtectSession
           <strong data-testid="hf-estimate">{hf ? fmtHf(hf) : "-"}</strong>
         </div>
       </div>
-      <p className="muted">The borrowed PUSD stays in your account as the reserve rescues are paid from. You can withdraw part of it later.</p>
+      <p className="muted">The borrowed PUSD lands in your account. The next step keeps what the first rescues need as the reserve and offers to send you the rest.</p>
       {problems.map((p) => (
         <p className="warn-line" key={p}>
           {p}
@@ -670,9 +673,57 @@ function MoveLoan({ s, session }: { s: ProtectState; session: ProtectSession }) 
   );
 }
 
+/** Why the suggested reserve is what it is, in one line (core suggestedReserve). */
+function ReserveWhy({ loan, keep }: { loan: Loan; keep: bigint }) {
+  const d = defaultSettings(loan.debtPusd);
+  return (
+    <p className="muted" data-testid="reserve-why">
+      {fmtAmount(keep, 0)} PUSD covers the first {RESERVE_RESCUES} rescues if XLM keeps falling: their repay plus fee at the default settings (trigger {HF_TEXT(d.trigger)}, target{" "}
+      {HF_TEXT(d.target)}, cap {fmtAmount(d.cap, 0)} PUSD), by the stress test on the next step.
+    </p>
+  );
+}
+
 function Reserve({ s, loan, session }: { s: ProtectState; loan: Loan; session: ProtectSession }) {
+  return reserveLow(loan) ? <ReserveAdd s={s} loan={loan} session={session} /> : <ReserveTrim s={s} loan={loan} session={session} />;
+}
+
+/** A new loan: the whole borrow sits in the account. Keep what the first rescues need and send the rest to the wallet. */
+function ReserveTrim({ s, loan, session }: { s: ProtectState; loan: Loan; session: ProtectSession }) {
+  const keep = suggestedReserve(loan);
+  const [amount, setAmount] = useState(() => fmtAmount(keep, 0).replace(/,/g, ""));
+  const v = parseAmount(amount);
+  const to = s.signer?.kind === "passkey" ? "the fee key in this browser" : "your wallet";
+  const bad = v === null || v <= 0n ? "Enter an amount of PUSD." : v > loan.reservePusd ? `Your account holds ${fmtAmount(loan.reservePusd)} PUSD.` : null;
+  return (
+    <Panel title="Choose your PUSD reserve" testid="step-reserve">
+      <p>
+        Rescues repay your debt from PUSD held in your Parachute account, and the keeper's fee comes out of it too. Your account holds all {fmtAmount(loan.reservePusd)} PUSD you
+        borrowed. Keep what the first rescues need and the rest goes to {to}.
+      </p>
+      <label className="field">
+        <span>PUSD to keep in the reserve</span>
+        <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" data-testid="reserve-amount" />
+      </label>
+      <ReserveWhy loan={loan} keep={keep} />
+      {bad && <p className="warn-line">{bad}</p>}
+      <div className="row">
+        <button className="primary" disabled={s.busy !== null || bad !== null} onClick={() => v && void session.trimReserve(v)} data-testid="reserve-trim">
+          {v && !bad ? `Review: keep ${fmtAmount(v)}, send ${fmtAmount(loan.reservePusd - v)} PUSD to ${to}` : "Review: keep this reserve"}
+        </button>
+        <button disabled={s.busy !== null} onClick={() => session.skipTheReserve()} data-testid="skip-reserve">
+          Keep all {fmtAmount(loan.reservePusd)} PUSD
+        </button>
+      </div>
+    </Panel>
+  );
+}
+
+/** A moved loan: its reserve is next to nothing, and the PUSD it borrowed is in the wallet. */
+function ReserveAdd({ s, loan, session }: { s: ProtectState; loan: Loan; session: ProtectSession }) {
   const held = loan.ownerPusd ?? 0n;
-  const suggest = (loan.debtPusd * 15n) / 100n < held ? (loan.debtPusd * 15n) / 100n : held;
+  const keep = suggestedReserve(loan);
+  const suggest = keep < held ? keep : held;
   const [amount, setAmount] = useState(() => fmtAmount(suggest, 0).replace(/,/g, ""));
   const v = parseAmount(amount);
   const bad = v === null || v <= 0n ? "Enter an amount of PUSD." : v > held ? `Your wallet holds ${fmtAmount(held)} PUSD.` : null;
@@ -682,6 +733,7 @@ function Reserve({ s, loan, session }: { s: ProtectState; loan: Loan; session: P
         Rescues repay your debt from PUSD held in your Parachute account, and the keeper's fee comes out of it too. Your account holds {fmtAmount(loan.reservePusd, 4)} PUSD: the PUSD you borrowed is in your wallet ({fmtAmount(held)}{" "}
         PUSD).
       </p>
+      <ReserveWhy loan={loan} keep={keep} />
       <label className="field">
         <span>PUSD to put in the reserve</span>
         <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" data-testid="reserve-amount" />
@@ -724,7 +776,7 @@ function SettingsWithStress(props: { loan: Loan; busy: boolean; onSubmit: (s: Se
 
 function SettingsForm(props: { loan: Loan; busy: boolean; onSubmit: (s: Settings) => void; submitLabel: string; initial?: Settings; onValues?: (v: Settings) => void }) {
   const { loan } = props;
-  const init = props.initial ?? { trigger: DEFAULTS.trigger, target: DEFAULTS.target, cap: ((loan.debtPusd * 3n) / 10n / S7) * S7 || 100n * S7 };
+  const init = props.initial ?? defaultSettings(loan.debtPusd);
   const [trigger, setTrigger] = useState(HF_TEXT(init.trigger));
   const [target, setTarget] = useState(HF_TEXT(init.target));
   const [cap, setCap] = useState(fmtAmount(init.cap, 0).replace(/,/g, ""));

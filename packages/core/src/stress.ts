@@ -288,6 +288,18 @@ export function oneRescueNeed(p: Omit<StressPosition, "reserve">, cfg: Pick<Stre
   return step ? step.r.amount + step.r.fee : null;
 }
 
+/**
+ * What the first `n` rescues a keeper sends take from the reserve (repay plus
+ * fee), if XLM keeps falling: the stress walk with the reserve unbounded, so
+ * no rescue is cut short by it. 0 with no debt. /protect suggests it as the
+ * reserve (n = 2).
+ */
+export function rescuesNeed(i: Omit<StressInput, "reservePusd">, m: StressMarket = DEMO_MARKET, n = 2): bigint {
+  return stressTest({ ...i, reservePusd: 2n ** 100n }, m, 10 * n)
+    .sent.slice(0, n)
+    .reduce((a, r) => a + r.amount + r.fee, 0n);
+}
+
 /** The loan at XLM `price` after every rescue that fired at that price or above. */
 export function stateAt(s: StressResult, price: bigint): { hf: bigint | null; debt: bigint; reserve: bigint; rescuesDone: number; liquidatable: boolean } {
   let pos = s.start;
