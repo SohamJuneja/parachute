@@ -58,7 +58,7 @@ function ago(s: number): string {
 }
 
 /**
- * The badge's line for all public keepers: "2 keepers watching 3 loans, heartbeats 34s and 1m ago".
+ * The badge's line for all public keepers: "2 keepers watching 3 loans (mostly demo and test loans), heartbeats 34s and 1m ago".
  * A keeper is online when its newest heartbeat is at most HEARTBEAT_STALE_S old. Tone: "ok" when
  * all are online, "warn" when some are, "bad" when none is, "wait" before the first read.
  * The loan count is the largest any online keeper reports (each watches every registered loan).
@@ -80,5 +80,7 @@ export function keepersLine(beats: (KeeperBeat | null)[], nowMs: number): { tone
   const beatsText = online.length === 1 ? `heartbeat ${ago(age(online[0]!))}` : `heartbeats ${online.map((b) => ago(age(b)).replace(/ ago$/, "")).join(" and ")} ago`;
   const head = offline.length === 0 ? `${keepers(online.length)} watching` : `${online.length} of ${keepers(all.length)} watching`;
   const down = offline.length ? ` (${offline.map((b) => b.name).join(", ")} offline)` : "";
-  return { tone: offline.length ? "warn" : "ok", text: `${head} ${loans(watching)}, ${beatsText}${down}` };
+  // Testnet: nearly every protected loan is one a demo, a drill or an e2e run opened, and the count says so.
+  const whose = watching > 1 ? " (mostly demo and test loans)" : watching === 1 ? " (on testnet)" : "";
+  return { tone: offline.length ? "warn" : "ok", text: `${head} ${loans(watching)}${whose}, ${beatsText}${down}` };
 }

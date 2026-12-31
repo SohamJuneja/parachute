@@ -1,4 +1,5 @@
-// "2 keepers watching 3 loans, heartbeats 34s and 1m ago", plus the rescues
+// "2 keepers watching 3 loans (mostly demo and test loans), heartbeats 34s and
+// 1m ago", plus the rescues
 // they have landed, each counted under the keeper that landed it. Shown on the
 // demo page and on /protect.
 //

@@ -37,11 +37,11 @@ test("keepers line: all online, one offline, none online, waiting", () => {
   const at = (s: number) => now - s * 1000;
   assert.deepEqual(keepersLine([{ name: "A", at: at(34), watching: 3 }, { name: "B", at: at(70), watching: 4 }], now), {
     tone: "ok",
-    text: "2 keepers watching 4 loans, heartbeats 34s and 1m ago",
+    text: "2 keepers watching 4 loans (mostly demo and test loans), heartbeats 34s and 1m ago",
   });
   assert.deepEqual(keepersLine([{ name: "A", at: at(34), watching: 1 }, { name: "B", at: at(HEARTBEAT_STALE_S + 1), watching: 9 }], now), {
     tone: "warn",
-    text: "1 of 2 keepers watching 1 loan, heartbeat 34s ago (B offline)",
+    text: "1 of 2 keepers watching 1 loan (on testnet), heartbeat 34s ago (B offline)",
   });
   assert.equal(keepersLine([{ name: "A", error: "Horizon HTTP 500" }, { name: "B", at: at(7_300) }], now).tone, "bad");
   assert.equal(keepersLine([{ name: "A", error: "Horizon HTTP 500" }, { name: "B", at: at(7_300) }], now).text, "Public keepers: offline (A Horizon HTTP 500; B last heartbeat 2h ago)");
