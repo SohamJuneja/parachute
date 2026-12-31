@@ -46,6 +46,22 @@ export function loadKey(name: string): Keypair | undefined {
   return Keypair.fromSecret(JSON.parse(readFileSync(f, "utf8")).secret);
 }
 
+/**
+ * The maintainer's .keys/<role>.json for every role when all of them are
+ * there; otherwise, as on a fresh clone, a throwaway key per role that
+ * friendbot funds (npm run demo does the same). The demo oracle's set_price is
+ * open to whoever holds its lock, so any funded key can move the price.
+ */
+export async function savedOrThrowawayKeys<R extends string>(roles: readonly R[], fund: (address: string) => Promise<{ txHash: string }>, say: (m: string) => void): Promise<{ keys: Record<R, Keypair>; saved: boolean }> {
+  const saved = roles.map((r) => loadKey(r));
+  if (saved.every((k) => k !== undefined)) return { keys: Object.fromEntries(roles.map((r, i) => [r, saved[i]!])) as Record<R, Keypair>, saved: true };
+  say(`no .keys/ here: using ${roles.length} throwaway testnet keys funded by friendbot (${roles.join(", ")})`);
+  const keys = roles.map(() => Keypair.random());
+  const funded = await Promise.all(keys.map((k) => fund(k.publicKey())));
+  roles.forEach((r, i) => say(`  friendbot funded ${r} ${keys[i]!.publicKey()}: tx ${funded[i]!.txHash}`));
+  return { keys: Object.fromEntries(roles.map((r, i) => [r, keys[i]!])) as Record<R, Keypair>, saved: false };
+}
+
 export function createKey(name: string): Keypair {
   mkdirSync(KEYS_DIR, { recursive: true });
   const kp = Keypair.random();

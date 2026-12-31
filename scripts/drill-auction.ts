@@ -1,6 +1,8 @@
 // npm run drill:auction
 //
 // Auction-window drill on testnet, sent for real (not simulated):
+// Keys: the maintainer's .keys/ (admin, user_owner, keeper, liquidator) when all
+// are there, otherwise throwaway keys friendbot funds (savedOrThrowawayKeys).
 //   1. deploy and fund a new Parachute account (owner: user_owner), supply
 //      10,000 XLM, borrow 1,710 PUSD, keep 400, register with the guard;
 //   2. under the shared oracle lock, move XLM to $0.225 (HF about 0.94, below
@@ -14,9 +16,8 @@
 // Then XLM goes back to $0.30 and the lock is released, also on failure.
 // Prints every transaction link.
 
-import { type Keypair } from "@stellar/stellar-sdk";
 import * as core from "../packages/core/src/index.ts";
-import { chain, explain, loadKey, loadState, log, REQ, request, S7, saltFor, sv, txLink } from "./lib/net.ts";
+import { chain, explain, loadState, log, REQ, request, S7, saltFor, savedOrThrowawayKeys, sv, txLink } from "./lib/net.ts";
 
 const COLLATERAL = 10_000n * S7;
 const BORROW = 1_710n * S7;
@@ -33,11 +34,8 @@ function need<T>(v: T | undefined, what: string): T {
 
 async function main(): Promise<void> {
   const st = need(loadState(), "deployments/testnet.json");
-  const key = (n: string): Keypair => need(loadKey(n), `.keys/${n}.json`);
-  const admin = key("admin");
-  const owner = key("user_owner");
-  const keeperKp = key("keeper");
-  const liqKp = key("liquidator");
+  const { keys } = await savedOrThrowawayKeys(["admin", "user_owner", "keeper", "liquidator"] as const, (a) => chain.server.fundAddress(a), log);
+  const { admin, user_owner: owner, keeper: keeperKp, liquidator: liqKp } = keys;
   const pool = need(st.contracts.pool, "pool");
   const guard = need(st.contracts.guard, "guard");
   const delegate = need(st.contracts.rescue_delegate, "rescue_delegate");
@@ -75,7 +73,8 @@ async function main(): Promise<void> {
     const self3 = [sv.addr(account), sv.addr(account), sv.addr(account)];
     sent("supply 10,000 XLM", await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.SUPPLY_COLLATERAL, XLM, COLLATERAL)])], sign()));
     sent("borrow 1,710 PUSD", await core.invoke(chain, owner, pool, "submit", [...self3, sv.vec([request(REQ.BORROW, PUSD, BORROW)])], sign()));
-    sent("spend 1,310 PUSD", await core.invoke(chain, owner, PUSD, "transfer", [sv.addr(account), sv.addr(owner.publicKey()), sv.i128(BORROW - KEEP)], sign()));
+    // Spent by sending it to its issuer, which burns it: a throwaway owner has no PUSD trustline.
+    sent("spend 1,310 PUSD", await core.invoke(chain, owner, PUSD, "transfer", [sv.addr(account), sv.addr(need(st.assets.pusd!.issuer, "PUSD issuer")), sv.i128(BORROW - KEEP)], sign()));
     sent("guard.register", await core.invoke(chain, owner, guard, "register", [sv.addr(account), sv.i128(TRIGGER), sv.i128(TARGET), sv.i128(CAP)], sign()));
 
     const keeper = new core.Keeper(chain, st, keeperKp);
