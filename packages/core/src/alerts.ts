@@ -11,11 +11,16 @@
 //   contracts/account/src/lib.rs PausedChanged). A fourth is about the pool: its
 //   oracle more than 5% off the median of Stellar's oracle providers
 //   (oracle-check.ts), sent to accounts with a debt there. It is a warning only;
-//   rescues follow the pool's oracle. A check that could not be made neither
-//   sends nor ends a spell.
+//   rescues follow the pool's oracle. A check that could not be made (the HF,
+//   or what one rescue needs, unreadable) neither sends nor ends a spell.
 // - At most one alert per kind per account per hour (ALERT_MIN_GAP_MS). A
 //   condition that stays true is repeated once a day (ALERT_REPEAT_MS), not
-//   every hour; it can fire again after it clears and comes back.
+//   every hour. A spell ends only once the condition has been false for a day
+//   (ALERT_REPEAT_MS): on the demo pool every visitor's crash demo drops XLM
+//   for about 30 s, so the same loan comes near its trigger and back many
+//   times a day, and that is one spell, not many. Within a spell only a worse
+//   level is sent before the day is up (near_trigger: under the trigger, or
+//   paused), still at most once an hour.
 // - The oracle warning on a pool whose oracle is a test oracle (the demo pool,
 //   Blend's TestnetV2) is always true and no risk, so each subscription gets it
 //   once, ever (Subs `told`); on any other pool it is limited like the rest.
@@ -71,6 +76,10 @@ export type AlertState = {
   sent: Record<string, number>;
   /** conditions already announced during the spell they are true for */
   announced: Record<string, boolean>;
+  /** when an announced condition was first seen false again, ms; the spell ends a day later if it stays false */
+  cleared: Record<string, number>;
+  /** the level last sent in the spell (conditionLevel) */
+  level: Record<string, number>;
   /** next ledger to read rescue events from, by guard */
   next: Record<string, number>;
   /** getUpdates offset: last update_id handled + 1 */
@@ -78,7 +87,7 @@ export type AlertState = {
 };
 
 export const emptySubs = (): Subs => ({ version: 1, chats: {} });
-export const emptyAlertState = (): AlertState => ({ version: 1, sent: {}, announced: {}, next: {}, offset: 0 });
+export const emptyAlertState = (): AlertState => ({ version: 1, sent: {}, announced: {}, cleared: {}, level: {}, next: {}, offset: 0 });
 
 /** A file's contents, or a fresh object when the file is missing or not ours. */
 export function adoptSubs(v: unknown): Subs {
@@ -96,7 +105,15 @@ export function adoptSubs(v: unknown): Subs {
 export function adoptAlertState(v: unknown): AlertState {
   const s = v as Partial<AlertState> | null;
   if (!s || s.version !== 1) return emptyAlertState();
-  return { version: 1, sent: { ...(s.sent ?? {}) }, announced: { ...(s.announced ?? {}) }, next: { ...(s.next ?? {}) }, offset: Number(s.offset ?? 0) || 0 };
+  return {
+    version: 1,
+    sent: { ...(s.sent ?? {}) },
+    announced: { ...(s.announced ?? {}) },
+    cleared: { ...(s.cleared ?? {}) },
+    level: { ...(s.level ?? {}) },
+    next: { ...(s.next ?? {}) },
+    offset: Number(s.offset ?? 0) || 0,
+  };
 }
 
 export const isContractId = (a: unknown): boolean => typeof a === "string" && /^C[A-Z2-7]{55}$/.test(a) && StrKey.isValidContract(a);
@@ -121,27 +138,48 @@ export function rescueDue(st: AlertState, account: string, now: number): boolean
 }
 
 /**
- * A condition alert. `active` is whether the condition holds now. Due when it
- * holds and the last alert of this kind for this account is at least an hour
- * old, or a day old when it was already announced during this spell. A false
- * condition ends the spell. Records the send when it is due.
+ * A condition alert. `active` is whether the condition holds now, `level` how
+ * bad it is (conditionLevel). Due when it holds and the last alert of this
+ * kind for this account is at least an hour old, or a day old when it was
+ * already announced during this spell and is no worse now. The spell ends
+ * once the condition has been false for a day, so a condition that keeps
+ * coming back is reminded daily, not on each return. Records the send when it
+ * is due.
  */
-export function conditionDue(st: AlertState, account: string, kind: Exclude<AlertKind, "rescued">, active: boolean, now: number): boolean {
+export function conditionDue(st: AlertState, account: string, kind: Exclude<AlertKind, "rescued">, active: boolean, now: number, level = 1): boolean {
   const k = key(account, kind);
   if (!active) {
-    delete st.announced[k];
+    if (st.announced[k]) {
+      st.cleared[k] ??= now;
+      if (now - st.cleared[k] >= ALERT_REPEAT_MS) endSpell(st, k);
+    }
     return false;
   }
-  const gap = st.announced[k] ? ALERT_REPEAT_MS : ALERT_MIN_GAP_MS;
+  delete st.cleared[k];
+  const worse = level > (st.level[k] ?? 1);
+  const gap = st.announced[k] && !worse ? ALERT_REPEAT_MS : ALERT_MIN_GAP_MS;
   if (now - (st.sent[k] ?? -Infinity) < gap) return false;
   st.sent[k] = now;
   st.announced[k] = true;
+  st.level[k] = level;
   return true;
+}
+
+const endSpell = (st: AlertState, k: string): void => {
+  delete st.announced[k];
+  delete st.cleared[k];
+  delete st.level[k];
+};
+
+/** How bad a condition is, for conditionDue: near_trigger is 1 near, 2 under the trigger, 3 paused near or under it; the rest are 1. */
+export function conditionLevel(l: LoanStatus, kind: Exclude<AlertKind, "rescued">): number {
+  if (kind !== "near_trigger" || l.hf === null) return 1;
+  return l.paused ? 3 : l.hf < l.trigger ? 2 : 1;
 }
 
 /** Forget rate-limit entries for accounts nobody watches any more. */
 export function pruneState(st: AlertState, watched: ReadonlySet<string>): void {
-  for (const m of [st.sent, st.announced]) for (const k of Object.keys(m)) if (!watched.has(k.split("|")[0]!)) delete m[k];
+  for (const m of [st.sent, st.announced, st.cleared, st.level]) for (const k of Object.keys(m)) if (!watched.has(k.split("|")[0]!)) delete m[k];
 }
 
 // ---------- what the service reads ----------
@@ -160,6 +198,8 @@ export type LoanStatus = {
   reserve: bigint;
   /** repay plus fee of one rescue at the trigger (oneRescueNeed); null when unknown or no debt */
   oneRescue: bigint | null;
+  /** set when the reads for `oneRescue` failed, so null means unknown, not no debt */
+  oneRescueError?: string;
   paused: boolean;
   /** when the pause began, ms; when it is older than the RPC's history this is the start of that history */
   pausedSince: number | null;
@@ -245,7 +285,7 @@ export const HELP = [
   "/unwatch <account>: stop one; /unwatch alone stops all",
   "/list: what this chat watches",
   "",
-  "Alerts: a rescue landed; health factor within 0.02 of your trigger; the reserve below what one rescue needs; protection paused for over 24 h; your pool's oracle more than 5% off the market. At most one of each kind per account an hour.",
+  "Alerts: a rescue landed; health factor within 0.02 of your trigger; the reserve below what one rescue needs; protection paused for over 24 h; your pool's oracle more than 5% off the market. A rescue alert at most once an hour per account; the others once a day while the condition holds or keeps coming back, sooner only if it gets worse.",
 ].join("\n");
 
 /** The commands the bot registers with setMyCommands. */
@@ -539,11 +579,14 @@ export class AlertBot {
       const c = conditions(l, now);
       for (const kind of ["near_trigger", "low_reserve", "paused_long", "oracle_off"] as const) {
         if (kind === "oracle_off" && oracleUnknown(l)) continue;
+        // An HF or rescue need that could not be read says nothing either way: no alert, and the spell goes on.
+        if ((kind === "near_trigger" || kind === "low_reserve") && l.hfError !== undefined) continue;
+        if (kind === "low_reserve" && l.oneRescueError !== undefined) continue;
         if (kind === "oracle_off" && l.oracle?.expected) {
           if (c.oracle_off !== null) sent += await this.tellOnce(account, chats, c.oracle_off);
           continue;
         }
-        if (!conditionDue(this.state, account, kind, c[kind] !== null, now)) continue;
+        if (!conditionDue(this.state, account, kind, c[kind] !== null, now, conditionLevel(l, kind))) continue;
         for (const chat of chats) if (await this.send(chat, c[kind]!)) sent++;
         this.o.log("alert sent", { kind, account, chats: chats.length });
       }
@@ -678,6 +721,7 @@ export function chainAlertSource(c: Chain, pools: AlertPool[]): AlertSource {
         oracleOf(p),
       ]);
       let oneRescue: bigint | null = null;
+      let oneRescueError: string | undefined;
       if (hf !== null) {
         try {
           const [rx, rd, pos, m] = await Promise.all([
@@ -689,8 +733,9 @@ export function chainAlertSource(c: Chain, pools: AlertPool[]): AlertSource {
           const bXlm = BigInt(pos.collateral[String(rx.config.index)] ?? 0n);
           const dPusd = BigInt(pos.liabilities[String(rd.config.index)] ?? 0n);
           oneRescue = oneRescueNeed({ bXlm, dPusd }, cfg, { cXlm: m.cXlm, lPusd: m.lPusd, bRateXlm: m.bRateXlm, dRatePusd: m.dRatePusd, pusdPrice: m.pusdPrice });
-        } catch {
+        } catch (e) {
           oneRescue = null;
+          oneRescueError = e instanceof Error ? e.message.slice(0, 200) : String(e);
         }
       }
       let since: { since: number; exact: boolean } | null = null;
@@ -698,7 +743,7 @@ export function chainAlertSource(c: Chain, pools: AlertPool[]): AlertSource {
         since = pauseSeen.get(account) ?? (await pausedSince(account));
         pauseSeen.set(account, since);
       } else pauseSeen.delete(account);
-      return { account, pool: p.name, code: p.st.assets.pusd!.code, hf, hfError, trigger: cfg.trigger, reserve, oneRescue, paused, pausedSince: since?.since ?? null, pausedSinceExact: since?.exact ?? false, oracle };
+      return { account, pool: p.name, code: p.st.assets.pusd!.code, hf, hfError, trigger: cfg.trigger, reserve, oneRescue, ...(oneRescueError ? { oneRescueError } : {}), paused, pausedSince: since?.since ?? null, pausedSinceExact: since?.exact ?? false, oracle };
     },
   };
 }

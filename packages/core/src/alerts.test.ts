@@ -9,6 +9,8 @@ import {
   ALERT_REPEAT_MS,
   AlertBot,
   type AlertRescue,
+  type AlertState,
+  adoptAlertState,
   type AlertSource,
   adoptSubs,
   alertsLink,
@@ -291,7 +293,7 @@ test("condition alerts: within 0.02 of the trigger, reserve short of one rescue,
   for (const text of Object.values(conditions(loan({ hf: 10_600_000n, reserve: 0n, paused: true, pausedSince: 0, pausedSinceExact: true, oracle: oracleAt(30_000_000_000_000n) }), t))) assert.doesNotMatch(text!, /[\u2013\u2014]/);
 });
 
-test("rate limit: one per kind per account per hour; a condition that stays true repeats daily; a new spell after an hour", () => {
+test("rate limit: one per kind per account per hour; a condition that stays true or keeps coming back repeats daily; a new spell after a clear day", () => {
   const st = emptyAlertState();
   let t = 1_000_000;
   assert.equal(conditionDue(st, A, "near_trigger", true, t), true);
@@ -302,7 +304,13 @@ test("rate limit: one per kind per account per hour; a condition that stays true
   t += ALERT_REPEAT_MS;
   assert.equal(conditionDue(st, A, "near_trigger", false, t + 60_000), false);
   assert.equal(conditionDue(st, A, "near_trigger", true, t + 30 * 60_000), false, "back within the hour: held");
-  assert.equal(conditionDue(st, A, "near_trigger", true, t + ALERT_MIN_GAP_MS), true, "back after an hour: a new spell");
+  assert.equal(conditionDue(st, A, "near_trigger", true, t + ALERT_MIN_GAP_MS), false, "back after an hour: the same spell");
+  assert.equal(conditionDue(st, A, "near_trigger", false, t + 2 * ALERT_MIN_GAP_MS), false);
+  assert.equal(conditionDue(st, A, "near_trigger", false, t + 2 * ALERT_MIN_GAP_MS + ALERT_REPEAT_MS - 1), false);
+  assert.equal(st.announced[`${A}|near_trigger`], true, "false for less than a day: the spell goes on");
+  assert.equal(conditionDue(st, A, "near_trigger", false, t + 2 * ALERT_MIN_GAP_MS + ALERT_REPEAT_MS), false);
+  assert.equal(st.announced[`${A}|near_trigger`], undefined, "false for a day: the spell ends");
+  assert.equal(conditionDue(st, A, "near_trigger", true, t + 2 * ALERT_MIN_GAP_MS + ALERT_REPEAT_MS + 1), true, "a new spell");
   assert.equal(rescueDue(st, A, 0), true);
   assert.equal(rescueDue(st, A, ALERT_MIN_GAP_MS - 1), false);
   assert.equal(rescueDue(st, A, ALERT_MIN_GAP_MS), true);
@@ -326,6 +334,116 @@ test("conditionTick sends to every watcher once, then holds; 429 waits retry_aft
   assert.equal(await bot.conditionTick(), 1);
   assert.equal(bot.subs.chats["43"], undefined);
   assert.deepEqual(bot.subs.chats["42"]?.accounts, [A]);
+});
+
+// The bot chat's near-trigger alerts for one demo-pool loan (HF 1.056, trigger
+// 1.050) on 28 to 31 Dec 2026, in UTC: each came seconds after another run of
+// the shared demo oracle set XLM to $0.225, and the price was back at $0.30
+// about 30 s later (the oracle's price_set events). So the condition was true
+// for half a minute at a time, and each return after an hour was a new spell.
+const DEMO_CRASHES = ["2026-12-28T21:12:19Z", "2026-12-29T01:02:29Z", "2026-12-29T06:25:44Z", "2026-12-29T17:32:14Z", "2026-12-29T18:54:14Z", "2026-12-31T09:47:44Z"].map(Date.parse);
+
+test("near trigger on the demo pool: brief returns with every visitor's crash are one spell, reminded at most daily", async () => {
+  const { tg, source, bot, now } = setup({ t: DEMO_CRASHES[0]! });
+  bot.subs.chats["42"] = { accounts: [A], since: "" };
+  const sentAt: number[] = [];
+  for (const crash of DEMO_CRASHES) {
+    now.t = crash;
+    source.loans.set(A, loan({ hf: 10_560_000n }));
+    if (await bot.conditionTick()) sentAt.push(crash);
+    now.t = crash + 30_000;
+    source.loans.set(A, loan({ hf: 14_080_000n }));
+    await bot.conditionTick();
+  }
+  assert.deepEqual(sentAt, [DEMO_CRASHES[0], DEMO_CRASHES[5]], "the first one, then the first return a day or more after it");
+  assert.ok(tg.sent().every((m) => /1\.056 is within 0\.02 of your trigger 1\.050/.test(m.text)));
+  for (let i = 1; i < sentAt.length; i++) assert.ok(sentAt[i]! - sentAt[i - 1]! >= ALERT_REPEAT_MS);
+});
+
+test("a restart does not resend: the spell, its last send and when it cleared come back from the saved state", async () => {
+  const disk: { state?: string } = {};
+  const now = { t: DEMO_CRASHES[0]! };
+  const start = (state: AlertState) => {
+    const tg = new FakeTelegram();
+    const source = new FakeSource();
+    const bot = new AlertBot({
+      tg: new TelegramApi(TOKEN, tg.fetch),
+      source,
+      subs: adoptSubs({ version: 1, chats: { "42": { accounts: [A], since: "" } } }),
+      state,
+      saveSubs: () => {},
+      saveState: (s) => void (disk.state = JSON.stringify(s)),
+      log: () => {},
+      keeperName: () => undefined,
+      txUrl: (h) => h,
+      now: () => now.t,
+      sleep: async () => {},
+    });
+    return { tg, source, bot };
+  };
+  let run = start(adoptAlertState(null));
+  run.source.loans.set(A, loan({ hf: 10_560_000n }));
+  assert.equal(await run.bot.conditionTick(), 1);
+  now.t += 30_000;
+  run.source.loans.set(A, loan({ hf: 14_080_000n }));
+  await run.bot.conditionTick();
+  for (const gap of [HOUR, 2 * HOUR, 11 * HOUR]) {
+    // The service restarts (a deploy), reads state.json and finds the loan near its trigger again.
+    now.t += gap;
+    run = start(adoptAlertState(JSON.parse(disk.state!)));
+    run.source.loans.set(A, loan({ hf: 10_560_000n }));
+    assert.equal(await run.bot.conditionTick(), 0, `restarted ${gap / HOUR} h later`);
+    assert.equal(run.tg.sent().length, 0);
+  }
+  // An old state.json, written before `cleared` and `level` existed, still holds the spell.
+  const old = JSON.parse(disk.state!) as Partial<AlertState>;
+  delete old.cleared;
+  delete old.level;
+  now.t += HOUR;
+  run = start(adoptAlertState(old));
+  run.source.loans.set(A, loan({ hf: 10_560_000n }));
+  assert.equal(await run.bot.conditionTick(), 0, "a state file from before this change");
+  now.t = DEMO_CRASHES[0]! + ALERT_REPEAT_MS;
+  assert.equal(await run.bot.conditionTick(), 1, "a day after the first: the daily reminder");
+});
+
+test("a check that could not be made neither sends nor ends the spell: HF or rescue need unreadable", async () => {
+  const { tg, source, bot, now } = setup();
+  bot.subs.chats["42"] = { accounts: [A], since: "" };
+  source.loans.set(A, loan({ hf: 10_600_000n, reserve: 0n }));
+  assert.equal(await bot.conditionTick(), 2, "near the trigger and the reserve short");
+  for (let i = 0; i < 3; i++) {
+    now.t += 2 * HOUR;
+    source.loans.set(A, loan({ hf: null, hfError: "RPC simulateTransaction: preflight queue full", oneRescue: null, reserve: 0n }));
+    assert.equal(await bot.conditionTick(), 0);
+    now.t += 2 * HOUR;
+    source.loans.set(A, loan({ hf: 10_600_000n, oneRescue: null, oneRescueError: "get_positions failed", reserve: 0n }));
+    assert.equal(await bot.conditionTick(), 0);
+    source.loans.set(A, loan({ hf: 10_600_000n, reserve: 0n }));
+    assert.equal(await bot.conditionTick(), 0, "readable again within the day: the same spell");
+  }
+  assert.equal(tg.sent().length, 2);
+  assert.equal(bot.state.cleared[`${A}|near_trigger`], undefined, "an unreadable HF does not start the clear day");
+});
+
+test("within a spell a worse level goes out after an hour: near, then under the trigger, then paused", async () => {
+  const { tg, source, bot, now } = setup();
+  bot.subs.chats["42"] = { accounts: [A], since: "" };
+  const at = (o: Partial<LoanStatus>) => {
+    source.loans.set(A, loan(o));
+    return bot.conditionTick();
+  };
+  assert.equal(await at({ hf: 10_600_000n }), 1);
+  now.t += 10 * 60_000;
+  assert.equal(await at({ hf: 10_400_000n }), 0, "worse, but within the hour");
+  now.t += HOUR;
+  assert.equal(await at({ hf: 10_400_000n }), 1, "under the trigger");
+  assert.match(tg.sent().at(-1)!.text, /is under your trigger/);
+  now.t += HOUR;
+  assert.equal(await at({ hf: 10_600_000n }), 0, "better again: no news");
+  assert.equal(await at({ hf: 10_400_000n }), 0, "under again: already told");
+  assert.equal(await at({ hf: 10_400_000n, paused: true }), 1, "paused, so no keeper will rescue it");
+  assert.match(tg.sent().at(-1)!.text, /protection is paused, so no keeper will rescue it/);
 });
 
 test("oracle alert: names the gap and both prices, says it is a warning only, labels a test oracle", () => {
@@ -362,7 +480,12 @@ test("oracle alert on any other pool: rate-limited like the others, and a check 
   now.t += ALERT_REPEAT_MS;
   assert.equal(await tick(off), 1, "a day later: reminded");
   now.t += 2 * HOUR;
-  assert.equal(await tick(oracleAt(10_000_000_000_000n)), 0, "they agree again: the spell ends");
+  assert.equal(await tick(oracleAt(10_000_000_000_000n)), 0, "they agree again");
+  now.t += 2 * HOUR;
+  assert.equal(await tick(off), 0, "off again after 2 h: the same spell");
+  assert.equal(await tick(oracleAt(10_000_000_000_000n)), 0);
+  now.t += ALERT_REPEAT_MS;
+  assert.equal(await tick(oracleAt(10_000_000_000_000n)), 0, "they agreed for a day: the spell ends");
   assert.equal(await tick(off), 1, "a new spell");
 });
 
