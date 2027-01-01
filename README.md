@@ -24,12 +24,32 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 | What | Figure | Evidence |
 |---|---|---|
 | Public keeper rescue | 11 s after the price drop, both keepers running | [21ed8571](https://stellar.expert/explorer/testnet/tx/21ed8571ac1ea954a918b261b3408e3c21d4e9e5d2c664b55b1a6b8628f76b2d), [deploy/azure/README.md](deploy/azure/README.md#L60) |
-| Rescue CPU | about 16 million instructions, 4.0% of the limit (18.7 million, 4.7%, during an auction) | [scripts/measure-rescue.ts](scripts/measure-rescue.ts), [SECURITY.md](SECURITY.md#resource-use) |
+| Rescue CPU | about 16.8 million instructions, 4.2% of the limit (19.7 million, 4.9%, during an auction), measured 2027-01-01 | [scripts/measure-rescue.ts](scripts/measure-rescue.ts), [SECURITY.md](SECURITY.md#resource-use) |
 | Demo | about 2.5 minutes, from `npm run demo` or the [live demo](https://sohamjuneja.github.io/parachute/) | [AGENTS.md](AGENTS.md#commands) |
 | Attacks refused | 24 of 24, each with the error we expected | [/break](https://sohamjuneja.github.io/parachute/break/), [screenshot](docs/screenshot-break.png) |
-| Tests | 112 Rust tests (`cargo test`, four of them property tests with 256 cases each) and 172 TypeScript tests (`npm test`), counted 2026-12-31 | [contracts/guard/tests/](contracts/guard/tests), [packages/core/src/](packages/core/src) |
+| Tests | 112 Rust tests (`cargo test`, four of them property tests with 256 cases each) and 178 TypeScript tests (`npm test`), counted 2027-01-01 | [contracts/guard/tests/](contracts/guard/tests), [packages/core/src/](packages/core/src) |
 | Public keepers | 2, in two Azure regions (Italy North and Malaysia West) | [deploy/azure/README.md](deploy/azure/README.md) |
-| Alert delivery | Telegram had the alert 2 s after the rescue ledger closed | [03cf1b1f](https://stellar.expert/explorer/testnet/tx/03cf1b1fdb10fe994cf7b4f84a80d83b50a21d84158b2ded569d90562f31ae96), [docs/alerts.md](docs/alerts.md) |
+| Alert delivery | Telegram dated the alert 2 s after the rescue ledger's close time | [03cf1b1f](https://stellar.expert/explorer/testnet/tx/03cf1b1fdb10fe994cf7b4f84a80d83b50a21d84158b2ded569d90562f31ae96), [docs/alerts.md](docs/alerts.md) |
+
+## The problem
+
+**Blend's auctions protect lenders. Parachute protects borrowers.**
+
+Blend's live pool holds $23.8M of open debt ([research/live-risk.md](research/live-risk.md)). In the week to 2026-12-28, liquidations hit 2 borrowers, and Blend's mainnet pools have had 449 liquidation fills since May 2025 ([research/README.md](research/README.md)).
+
+Every lending market has to close a loan before its collateral stops covering its debt, or the lenders lose money. On Blend, as on most lending markets, that is a liquidation: when a loan's health factor drops below 1.0, anyone can open an auction on it, and the auction offers its collateral at a discount that grows every ledger until a liquidator decides it is worth taking. The discount is what pays liquidators to step in, and it keeps the pool whole. For the borrower it is the cost: you lose the discount, and you are forced to sell at the bottom of the move.
+
+Across the 243 liquidation fills on Blend's mainnet pools that we could price, borrowers lost **$35,180** to the auction discount. A Parachute rescue of the same debt at the default trigger would have charged **$1,021** in fees (25 bps), about 34 times less. Even at the 200 bps maximum fee it is $8,165.
+
+| 243 priced fills, USD | Lost to the discount | Rescue fee at trigger 1.05 (25 bps) | At the 200 bps maximum |
+|---|---|---|---|
+| All fills, June 2025 to Dec 2026 | $35,180 | $1,021 | $8,165 |
+| Feb 2026 window (YieldBlox exploit) | $25,562 | $601 | $4,809 |
+| Median per fill | $0.72 | $0.08 | $0.61 |
+
+To be straight about it: losses are concentrated. Five fills carry 72.5% of the total, and the median fill lost less than a dollar. This is a what-if, not a claim about what happened: it assumes every borrower had kept a reserve in a Parachute account and a keeper was live, and the dollar amounts are lower bounds. We priced the fills with free daily prices (Kraken and the SDEX through Horizon). Method and caveats: [research/backtest.md](research/backtest.md), rerun with `npm run backtest`.
+
+Where the fills come from: every user-liquidation auction ever filled on Blend's mainnet pools (the v2 and v2.1 deployments), from Stellar's public Hubble dataset: 449 fills from 331 auctions in 6 pools (13 scanned), May 2025 to Dec 2026, 53 of them in the February 2026 window. Liquidators waited a median of 182 ledgers (k) before filling, 218 in that window; 19.2% of all fills came at the full discount or later (k >= 200), and 62.3% in that window. The median borrower discount was 2.9% of the debt repaid outside that window and 7.9% in it. Method, queries, caveats and the raw CSV are in [research/](research/README.md). The short version of the caveats: the discount is computed for the 243 fills whose auction incentive we could reconstruct, and it assumes prices did not move between auction start and fill.
 
 ## Which Blend
 
@@ -62,26 +82,6 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 - **PUSD:** our test stablecoin on testnet, standing in for USDC.
 - **CAP-71:** the Stellar protocol change, live since protocol 27, that lets a contract account hand an authorization check to another contract ([Authentication delegation and address-bound Soroban credentials](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0071.md)). It is how the rescue delegate can approve a rescue without your keys.
 - **Reverse Dutch auction:** a price that gets better for the taker as time passes. Here the keeper's fee bound rises as your HF falls, so the first keeper willing to work for a small fee rescues you early.
-
-## The problem
-
-**Blend's auctions protect lenders. Parachute protects borrowers.**
-
-Blend's live pool holds $23.8M of open debt ([research/live-risk.md](research/live-risk.md)). In the week to 2026-12-28, liquidations hit 2 borrowers, and Blend's mainnet pools have had 449 liquidation fills since May 2025 ([research/README.md](research/README.md)).
-
-Every lending market has to close a loan before its collateral stops covering its debt, or the lenders lose money. On Blend, as on most lending markets, that is a liquidation: when a loan's health factor drops below 1.0, anyone can open an auction on it, and the auction offers its collateral at a discount that grows every ledger until a liquidator decides it is worth taking. The discount is what pays liquidators to step in, and it keeps the pool whole. For the borrower it is the cost: you lose the discount, and you are forced to sell at the bottom of the move.
-
-Across the 243 liquidation fills on Blend's mainnet pools that we could price, borrowers lost **$35,180** to the auction discount. A Parachute rescue of the same debt at the default trigger would have charged **$1,021** in fees (25 bps), about 34 times less. Even at the 200 bps maximum fee it is $8,165.
-
-| 243 priced fills, USD | Lost to the discount | Rescue fee at trigger 1.05 (25 bps) | At the 200 bps maximum |
-|---|---|---|---|
-| All fills, June 2025 to Dec 2026 | $35,180 | $1,021 | $8,165 |
-| Feb 2026 window (YieldBlox exploit) | $25,562 | $601 | $4,809 |
-| Median per fill | $0.72 | $0.08 | $0.61 |
-
-To be straight about it: losses are concentrated. Five fills carry 72.5% of the total, and the median fill lost less than a dollar. This is a what-if, not a claim about what happened: it assumes every borrower had kept a reserve in a Parachute account and a keeper was live, and the dollar amounts are lower bounds. We priced the fills with free daily prices (Kraken and the SDEX through Horizon). Method and caveats: [research/backtest.md](research/backtest.md), rerun with `npm run backtest`.
-
-Where the fills come from: every user-liquidation auction ever filled on Blend's mainnet pools (the v2 and v2.1 deployments), from Stellar's public Hubble dataset: 449 fills from 331 auctions in 6 pools (13 scanned), May 2025 to Dec 2026, 53 of them in the February 2026 window. Liquidators waited a median of 182 ledgers (k) before filling, 218 in that window; 19.2% of all fills came at the full discount or later (k >= 200), and 62.3% in that window. The median borrower discount was 2.9% of the debt repaid outside that window and 7.9% in it. Method, queries, caveats and the raw CSV are in [research/](research/README.md). The short version of the caveats: the discount is computed for the 243 fills whose auction incentive we could reconstruct, and it assumes prices did not move between auction start and fill.
 
 ## What Parachute does
 
@@ -269,7 +269,7 @@ The full notes, with every test and transaction link, and the three review round
 - **What a stranger can cost a public keeper**, and what they cannot make it do: [SECURITY.md](SECURITY.md#what-a-stranger-can-cost-a-public-keeper).
 - **The demo oracle is the weak spot, on purpose.** Anyone holding its lock can move testnet prices, and an attacker rotating keys can hold that lock; this affects only the demo pool, never Parachute's contracts ([details](SECURITY.md#b3-the-lock-and-key-rotation)).
 
-A normal rescue uses about 16 million CPU instructions, 4.0% of the limit (`npm run measure:rescue`).
+A normal rescue uses about 16.8 million CPU instructions, 4.2% of the limit (`npm run measure:rescue`).
 
 ## Testnet deployment
 
@@ -298,7 +298,7 @@ The official tools Parachute uses, from the hackathon's [Resources tab](https://
 | Property testing ([fuzzing and property testing](https://developers.stellar.org/docs/build/guides/testing/fuzzing)) | proptest 1.11.0: four properties, 256 cases each, against Blend's pool wasm with real delegated auth (a rescue never lowers HF, the fee stays under the curve, an arm is never used twice, the guard never panics) | [guard/tests/properties.rs:245](contracts/guard/tests/properties.rs#L245) |
 | Hubble ([docs](https://developers.stellar.org/docs/data/analytics/hubble)) | Every user-liquidation fill on Blend's mainnet pools, from `crypto-stellar.crypto_stellar.history_contract_events_v2` | [research/README.md:77-97](research/README.md#L77-L97), [research/hubble_decode.ts](research/hubble_decode.ts) |
 | Horizon ([docs](https://developers.stellar.org/docs/data/apis/horizon)) | The keeper status badge reads each keeper's heartbeat memo; the backtest prices assets with SDEX trade aggregations | [packages/core/src/heartbeat.ts](packages/core/src/heartbeat.ts), [research/backtest.ts:128](research/backtest.ts#L128) |
-| Stellar RPC ([docs](https://developers.stellar.org/docs/data/apis/rpc)) | Every simulation, send, ledger entry read and event read, in the keepers, the scripts and the web app | [packages/core/src/chain.ts:65](packages/core/src/chain.ts#L65), [packages/core/src/alerts.ts:620](packages/core/src/alerts.ts#L620) |
+| Stellar RPC ([docs](https://developers.stellar.org/docs/data/apis/rpc)) | Every simulation, send, ledger entry read and event read, in the keepers, the scripts and the web app | [packages/core/src/chain.ts:65](packages/core/src/chain.ts#L65), [packages/core/src/alerts.ts:663](packages/core/src/alerts.ts#L663) |
 | Stellar Registry ([12 Nov 2026 developer meeting](https://developers.stellar.org/meetings/2026/11/12)) | The five contracts' wasm is published by name and version on the testnet registry's `unverified` channel | [deployments/README.md](deployments/README.md#stellar-registry-testnet) |
 | Stellar Lab ([lab.stellar.org](https://lab.stellar.org)) | Every deployed contract has a Lab link for its storage, spec and calls | [deployments/README.md](deployments/README.md) |
 

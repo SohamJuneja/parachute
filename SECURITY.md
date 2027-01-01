@@ -140,4 +140,4 @@ SDF also asks decentralized protocols for safeguards that do not depend on someo
 
 ## Resource use
 
-Measured on testnet by simulation (`npm run measure:rescue`, [scripts/measure-rescue.ts](scripts/measure-rescue.ts)): a normal rescue uses about 16 million CPU instructions (4.0% of the limit) and 26 footprint entries. A rescue during an auction uses about 18.7 million (4.7%).
+Measured on testnet by simulation (`npm run measure:rescue`, [scripts/measure-rescue.ts](scripts/measure-rescue.ts)): a normal rescue uses about 16.8 million CPU instructions (4.2% of the limit) and 26 footprint entries. A rescue during an auction uses about 19.7 million (4.9%). Measured 2027-01-01.
