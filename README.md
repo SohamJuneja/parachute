@@ -12,7 +12,7 @@ Built for Stellar Hacks: Full Orbit. Testnet only, test money only, not audited.
 
 > **For judges**
 >
-> - **Video:** [youtu.be/h0JAV_tsDVY](https://youtu.be/h0JAV_tsDVY)
+> - **Video:** [youtu.be/b45xJTr89Cc](https://youtu.be/b45xJTr89Cc)
 > - **Try it:** the [live demo](https://sohamjuneja.github.io/parachute/) (no wallet, about 2.5 minutes), [protect a loan of your own](https://sohamjuneja.github.io/parachute/protect/) with a testnet wallet, and [try to break it](https://sohamjuneja.github.io/parachute/break/): twenty-four attacks on the live contracts, Parachute accounts and OpenZeppelin smart accounts, simulated, so nothing is spent.
 > - **Real and mocked:** Blend v2.1's own contracts, unmodified ([which Blend](#which-blend)), and every rescue, auction and fill is a testnet transaction you can open; the demo pool, its oracle and PUSD are ours. One list: [what is real and what is not](#what-is-real-and-what-is-not).
 > - **OpenZeppelin smart accounts:** a policy lets the same guard rescue an OpenZeppelin smart account, with no change to our contracts; /protect has an option for it. In `npm run drill:oz` a public keeper rescued one on the demo pool ([75c16d7e](https://stellar.expert/explorer/testnet/tx/75c16d7ed84a8512121dfe35ea278bcedbccc8469486766c976965fa8d35d55b)) and on Blend's TestnetV2 pool ([d1a4d99d](https://stellar.expert/explorer/testnet/tx/d1a4d99d298ac945d117aedca9e3a5f460a8a91099a5f50bd0df631c5d1c2c6c)), and the other keeper took over when the first was stopped ([4ed07fb0](https://stellar.expert/explorer/testnet/tx/4ed07fb0ee9deb9a76feb9bf14c411bba0a141c4b30e66f9cdd9e23f9f491422)); [how](#works-with-openzeppelin-smart-accounts).
